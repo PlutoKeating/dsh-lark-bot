@@ -878,7 +878,10 @@ describe('runAgentBatch', () => {
     expect(observedPrompt).toContain('what did I just say?');
   });
 
-  it('falls back to a fresh session when a native resume fails', async () => {
+  it.each([
+    'session "session-1" already has a persisted log on disk that does not match this live session (id collision)',
+    'session "session-1" already exists',
+  ])('falls back to a fresh session when a native resume fails: %s', async (resumeError) => {
     const calls: Array<{ prompt: string; sessionId: string | undefined }> = [];
     let first = true;
     const adapter: AgentAdapter = {
@@ -904,9 +907,7 @@ describe('runAgentBatch', () => {
                 cwd: '/tmp/project',
                 model: undefined,
               };
-              throw new Error(
-                'session "session-1" already has a persisted log on disk that does not match this live session (id collision)',
-              );
+              throw new Error(resumeError);
             })(),
             stop: vi.fn().mockResolvedValue(undefined),
             waitForExit: async () => true,

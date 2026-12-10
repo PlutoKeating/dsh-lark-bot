@@ -22,7 +22,7 @@ import { join } from 'node:path';
 export type SessionHealKind = 'corrupt' | 'broken';
 
 const BROKEN_ANCHORED =
-  /session\s+["'`]?[A-Za-z0-9_-]+["'`]?\s+already has a persisted log(?: on disk)? that does not match this live session(?: \(id collision\))?|does not match this live session\s*\(id collision\)/i;
+  /session\s+["'`]?[A-Za-z0-9_-]+["'`]?\s+already has a persisted log(?: on disk)? that does not match this live session(?: \(id collision\))?|does not match this live session\s*\(id collision\)|session\s+["'`][A-Za-z0-9_-]+["'`]\s+already exists\b/i;
 
 const CORRUPT_ANCHORED =
   /corrupt(?:ed)? session log|session log[^\n]{0,80}?\bseq(?:uence)? gap\b|\bseq(?:uence)? gap\b[^\n]{0,80}?session log/i;

@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 describe('classifySessionError', () => {
-  it('classifies the canonical id-collision resume error as broken', () => {
+  it('classifies canonical stale-session resume errors as broken', () => {
     expect(
       classifySessionError(
         'session "session-1" already has a persisted log on disk that does not match this live session (id collision)',
@@ -24,6 +24,9 @@ describe('classifySessionError', () => {
       classifySessionError(
         "session 'session-1' already has a persisted log that does not match this live session",
       ),
+    ).toBe('broken');
+    expect(
+      classifySessionError('session "session-1" already exists'),
     ).toBe('broken');
   });
 
@@ -38,6 +41,9 @@ describe('classifySessionError', () => {
     ).toBeUndefined();
     expect(
       classifySessionError('my notes mention a "seq gap" in the roadmap'),
+    ).toBeUndefined();
+    expect(
+      classifySessionError('session session-1 already exists'),
     ).toBeUndefined();
     expect(classifySessionError('does not match this live session')).toBeUndefined();
     expect(classifySessionError('')).toBeUndefined();
