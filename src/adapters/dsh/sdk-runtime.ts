@@ -1,4 +1,5 @@
 import { dirname } from 'node:path';
+import { readUserPlugins } from '../../config/dsh-user-plugins.js';
 import { BRIDGE_RUNTIME_PERSONA } from './bridge-persona.js';
 import {
   bridgeRows,
@@ -34,7 +35,7 @@ export interface SdkRuntimeOptions {
   /** Profile name for the SDK runtime composition. */
   profile?: string;
   /**
-   * Mount the bridge server extension and callback tools. The guardian's
+   * Mount the bridge server extension, callback tools and the user's own plugins. The guardian's
    * core-only safe profile sets this to false: it has no callback server and
    * must keep working when the bridge package is broken. Defaults to `true`.
    */
@@ -103,14 +104,20 @@ function describeProfile(
   root: string,
   profile: string,
   own: OwnPackageInfo,
-  bridgeTools: boolean | undefined,
+  bridgeTools: boolean,
 ): ManagedProfile {
+  const dshHome = dirname(dirname(root));
+  const base = `${patchYamlFor({ own, bridgeTools })}\n${modelRows(dshHome)}`;
+  if (!bridgeTools) return { root, profile, bundles: SDK_BUNDLES, patch: base, own };
+  const { plugins, rows, exemptions } = readUserPlugins(dshHome);
   return {
     root,
     profile,
     bundles: SDK_BUNDLES,
-    patch: `${patchYamlFor({ own, ...(bridgeTools === undefined ? {} : { bridgeTools }) })}\n${modelRows(dirname(dirname(root)))}`,
+    patch: rows === '' ? base : `${base}\n${rows}`,
     own,
+    plugins,
+    exemptions,
   };
 }
 
@@ -121,7 +128,7 @@ export function ensureSdkProfile(options: SdkRuntimeOptions): Promise<SdkProfile
     managedProfileRoot(options.home, profile, options.env),
     profile,
     options.ownPackage ?? ownPackageInfo(),
-    options.bridgeTools,
+    options.bridgeTools ?? true,
   ));
 }
 
