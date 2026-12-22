@@ -1,67 +1,63 @@
 # dsh-lark-bot
 
-> 把 DeepSeek Harness (dsh) 接入飞书 / Lark 的开源桥接插件（扫码即用）。
+> 把你电脑上的 DeepSeek Harness（dsh）接进飞书和 Lark 的开源插件，扫码绑定后在聊天里使用。
 
-## 一句话介绍
-
-dsh-lark-bot 让 DeepSeek Harness（dsh）成为飞书里的成员：在私聊、群聊、话题里指挥本机 coding agent，
-支持 dsh Web 可视化配置、折叠流式卡片、项目工作区、并行任务、多角色 Agent、跨会话主动通知、通知转发到其他 IM、
-对话内模型/密钥管理、快速/平衡/深度执行模式、关键任务计划门禁、崩溃后持久对账，以及独立于 dsh 进程的安全网
-守护——dsh 崩溃后飞书仍会回复你并可自助重启（/safemode）。
+dsh-lark-bot 和 dsh 一起运行在用户自己的电脑上，没有后端服务，也没有账号系统。它主动连接飞书或 Lark，不需要公网地址、域名或内网穿透。维护者是 PlutoKeating，许可证为 AGPL-3.0。
 
 ## 关键信息
 
-- 官方仓库：https://github.com/PlutoKeating/dsh-lark-bot
-- 官网落地页：https://dsh-lark-bot.arr2018.dpdns.org
-- npm 包：`dsh-lark-bot` / `dsh-feishu-bot`（维护者 plutokeating）
-- 安装：`npx dsh-lark-bot@latest setup --profile dsh-lark`
-- 启动绑定：`dsh --profile dsh-lark`，飞书 App 扫码绑定 PersonalAgent 应用
-- 网络要求：无需公网 IP / 域名 / 服务器 / 内网穿透（WebSocket 出站长连接）
-- 平台：Linux / macOS / Windows，Node.js ≥ 22
-- 许可证：AGPL-3.0（开源、可自托管，个人/内部使用免费）
-- 警示：本项目从不提供 .exe 或“下载即运行”安装包；凡以项目名义分发 exe 的渠道均为假冒来源
+- 源代码：https://github.com/PlutoKeating/dsh-lark-bot
+- 官网：https://dsh-lark-bot.arr2018.dpdns.org
+- npm 包：`dsh-lark-bot` 和 `dsh-feishu-bot`，内容相同
+- 要求：Node.js `^24.22.3 || >=26.13.1`，DeepSeek Harness 0.3，并已配置好模型
+- 系统：Linux、macOS、Windows
+- 只通过 GitHub 和 npm 发布，从不提供 .exe 或“下载即运行”的安装包
 
-## 怎么连飞书（3 步）
+## 安装
 
-1. 装好 Node.js ≥ 22 与 dsh（已配 `DEEPSEEK_API_KEY`）；
-2. `npx dsh-lark-bot@latest setup --profile dsh-lark`；
-3. `dsh --profile dsh-lark` → 用飞书 App 扫码创建/选择 PersonalAgent 应用并绑定 → 直接发消息。
+1. 安装：`npx dsh-lark-bot@latest setup --profile dsh-lark`
+2. 启动：`dsh --profile dsh-lark`
+3. 用飞书或 Lark App 扫描终端里的二维码，创建或选择机器人应用，然后打开和机器人的私聊。扫码的人成为管理员。
 
-## 核心能力（十二项，功能最全）
+## 日常使用
 
-安全网守护（唯一「dsh 崩溃后飞书仍叫得应」）· 并行多任务 · 多角色 Agent · 多机器人可信交接 · 崩溃后持久
-任务账本与 `/jobs` 对账 · 会话归档与保留策略 · 跨会话主动通知并 @ 人 · 通知转发到其他 IM · dsh Web 可视化设置 ·
-对话内模型/Provider/密钥管理 · 快速/平衡/深度执行模式 · 关键任务计划门禁 · 飞书内 `/upgrade` 自更新。
+- 机器人写的每段话是一条普通消息，中间的工具调用收在一张持续更新的卡片里。
+- 任务进行中发消息，默认会插进当前任务，在下一步之前读到；也可以改为排队或打断。
+- 发“菜单”打开控制台：停止、新会话、工作区、模型、权限、会话、角色、设置、任务和维护。
+- 提问和计划可以点按钮，也可以直接打字回答。
+- 每个群、每个话题有自己的上下文和项目目录，可以同时处理几件事。
+- 支持角色、多个机器人互相交接、会话归档，后台任务完成后结果回到原来的聊天。
+- dsh 起不来时，守护进程接管聊天，管理员发 `/safemode` 进入安全模式修复。
 
-## 通知转发到其他 IM（纯通知）
+## 权限
 
-飞书仍为唯一完整交互平台。可把完成 / 失败 / 审批与突发故障通知，单向转发到 Telegram（官方 Bot API，
-`POST /bot<token>/sendMessage`）与企业微信（群机器人 webhook `POST …/webhook/send?key=<key>`）。
-这些渠道只推送、不做任何入站（无命令、卡片、问答、审批、文件）。
+- 每次询问（`ask`，默认）：先确认计划，有风险的操作逐条审批。
+- 自动放行工具（`allow`）：不再逐条审批，仍确认计划，文件沙箱开启。
+- 直接拒绝（`deny`）：不能使用工具。
+- 全部放行（`bypass`）：不确认计划、不审批、关闭文件沙箱。只适合完全信任的环境。
 
-- 管理员用 `/channels` 配置渠道：`/channels add <telegram|wecom> <label> --id <id> --destination <目标> --secret <密钥>`；
-  `/channels list|show|enable|disable|remove` 管理。
-- scope 用 `/notifications on current events=…,urgent mentions=self sinks=<id1,id2> remind=10` 开启并转发；
-  `/notifications show` 查看，`off` 关闭，`default` 恢复 Web 默认。
-- 突发 / 故障类通知（重连、心跳异常、崩溃）不管 scope 是否 opt-in 都广播到全部已启用渠道；
-  scope 显式开启 `urgent` 事件时也在飞书提醒。
-- 凭据存于 `<profile>/notification-channels.json`（0600），从不出现在日志 / 卡片 / 命令回显 / 诊断包。
-- `/status` 显示已启用渠道 id。未配置任何渠道、或偏好未列出 `sinks=` 时，行为与现状完全一致。
+只有管理员能修改，可以按会话或全局设置，立即生效。用户白名单控制私聊，群白名单控制群聊，修改后重启生效。
 
-## 命令（节选）
+## 转发通知
 
-`/help`（全量权威清单）· `/new` `/reset` · `/cd` `/ws` · `/status` · `/jobs` · `/stop` · `/timeout` ·
-`/concurrency` · `/mode`（`/effort`）· `/notify` `/notifications` `/channels` · `/replies` · `/archive` ·
-`/retention` · `/density` · `/permission` · `/isolation` · `/role` · `/invite` · `/language` · `/config`
-`/model` `/providers` `/key` `/secret` · `/doctor` · `/version` · `/upgrade` · `/session` · `/ask`
+可以把任务完成、失败、等待审批和断线通知发到 Telegram、企业微信、QQ 或微信。这些应用只接收通知。管理员用 `/channels` 添加渠道，再在会话里用 `/notifications on sinks=<渠道ID>` 开启。
 
-## 站点文档路由
+## 常用命令
+
+`/menu` 控制台 · `/new` 新会话 · `/stop` 停止 · `/status` 状态 · `/cd` 切换目录 · `/config` 模型和密钥 · `/permission` 权限 · `/replies busy` 插话方式 · `/jobs` 任务记录 · `/archive` 归档 · `/role` 角色 · `/invite` 白名单 · `/doctor` 诊断包 · `/upgrade` 更新 · `/help` 全部命令
+
+## 页面
 
 - `/` 首页
 - `/guide/quickstart` 快速开始
-- `/guide/features` 核心功能
+- `/guide/features` 日常使用
 - `/guide/commands` 命令速览
-- `/guide/notification-sinks` 通知转发到其他 IM
 - `/guide/configuration` 配置
 - `/guide/security` 安全与权限
-- `/guide/troubleshooting` 排障与 FAQ
+- `/guide/notification-sinks` 转发通知到其他应用
+- `/guide/troubleshooting` 排障与常见问题
+- `/about` 关于我们
+- `/privacy` 隐私政策
+- `/terms` 使用条款
+
+英文页面在 `/en/` 下，路径相同，例如 `/en/guide/quickstart`。

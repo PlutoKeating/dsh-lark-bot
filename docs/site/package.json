@@ -1,20 +1,21 @@
 {
   "name": "dsh-lark-bot-site",
   "private": true,
-  "version": "0.19.13",
+  "version": "0.20.0",
   "type": "module",
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
     "preview": "vitepress preview",
-    "typecheck": "tsc --noEmit -p .vitepress/tsconfig.json"
+    "typecheck": "vue-tsc --noEmit -p .vitepress/tsconfig.json"
   },
   "dependencies": {
     "vue": "^3.5.13"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@types/node": "^24.0.0",
     "typescript": "^5.6.3",
-    "vitepress": "^1.6.3"
+    "vitepress": "^1.6.3",
+    "vue-tsc": "^2.2.12"
   }
 }
