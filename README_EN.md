@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/PlutoKeating/dsh-lark-bot/main/docs/site/docs/public/logo.svg" width="96" alt="dsh-lark-bot"></p>
+
 <h1 align="center">dsh-lark-bot</h1>
 
 <p align="center">🌏 <a href="README.md">中文</a> · 🌐 Official wiki <a href="https://dsh-lark-bot.arr2018.dpdns.org">dsh-lark-bot.arr2018.dpdns.org</a></p>
@@ -9,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Feishu%20%2F%20Lark-3370FF" alt="Platform">
   <img src="https://img.shields.io/badge/agent-DeepSeek%20Harness-4D6BFE" alt="Agent">
-  <img src="https://img.shields.io/badge/runtime-Node.js%20%E2%89%A5%2022-339933" alt="Node">
+  <img src="https://img.shields.io/badge/runtime-Node.js%20%5E24.22.3-339933" alt="Node">
   <img src="https://img.shields.io/badge/License-AGPLv3-blue" alt="License">
   <img src="https://img.shields.io/badge/status-released-blue" alt="Status">
   <a href="https://dshfind.com/zh/plugins/PlutoKeating/dsh-lark-bot?ref=badge"><img src="https://dshfind.com/api/badge/PlutoKeating/dsh-lark-bot?lang=en" alt="dshfind"></a>
@@ -20,13 +22,13 @@
 
 ## Overview
 
-Make DeepSeek Harness a member of your Feishu/Lark and drive your local coding agent directly from phone, group, or thread. It uses a Feishu WebSocket long connection, so you need **no public IP, domain, server, or NAT-tunnelling**; Linux / macOS / Windows, Node.js ≥ 22.
+Make DeepSeek Harness a member of your Feishu/Lark and drive your local coding agent directly from phone, group, or thread. It uses a Feishu WebSocket long connection, so you need **no public IP, domain, server, or NAT-tunnelling**; Linux / macOS / Windows.
 
 ---
 
 ## Quick start
 
-**Prerequisites:** DeepSeek Harness (`dsh`) is installed with `DEEPSEEK_API_KEY` configured; Node.js ≥ 22.19; a Feishu / Lark account.
+**Prerequisites:** DeepSeek Harness (`dsh`) is installed with `DEEPSEEK_API_KEY` configured; Node.js 24.22.3+ (or 26.13.1+); a Feishu / Lark account.
 
 ```bash
 npx dsh-lark-bot@latest setup --profile dsh-lark   # ① one-command install (into a dsh profile + safety-net guardian by default)
@@ -43,13 +45,23 @@ app → once bound, message the bot directly; groups / threads default to `@bot`
 
 ---
 
+## Using it in Feishu
+
+- **Just talk**: every passage the agent writes is an ordinary message, sent as soon as it is finished. The tool calls between two passages fold into one live card; open it to see each step, or stop the task from it.
+- **Interject at any time**: a message sent during a task reaches the agent before its next step. The emoji on your message shows whether it is waiting, being worked on, or read. The console lets you queue or interrupt instead.
+- **No commands to remember**: send “menu” for the console card. Stop, new session, workspace, model, permissions, roles and settings are buttons and dropdowns.
+- **Your permission level**: ask every time, auto-allow tools, always deny, or **bypass all permissions**. Bypass skips plan approval, tool approval and the dsh file sandbox, for one conversation or globally. Admins set it.
+- **Answer by typing**: reply to a question card with text, approve a plan with “ok”, or type what should change.
+
+---
+
 ## Core capabilities
 
 **Unique to the ecosystem**
 
 - **Safety-net guardian**: Feishu still replies if dsh crashes; `/safemode` opens a core-only safe mode to self-heal, queued tasks are restored on restart, and `/jobs` retries explicitly. Most bridges are "serial single chat + lost on crash".
 - **Multi-bot trusted hand-off**: `bot add` adds independent instances and trusted bots hand off with a real @ in the same group, capped.
-- **Full workspace & session management**: an isolated git worktree is auto-created per session; `/session` lists / binds sessions and `/archive` + `/retention` auto-archive and clean up, so the session list never gets cluttered.
+- **Full workspace & session management**: an isolated git worktree is auto-created per session; `/archive` + `/retention` auto-archive and clean up, so the session list never gets cluttered.
 - **Robust version management**: an admin just sends `/upgrade` in Feishu to update, verify, and reload in the background; you're only nudged when a new version exists, with no interruption to current work.
 - **dsh Web visual settings**: point-and-click work dir, model, concurrency, and reminders in Settings → Plugins — no env vars to memorize.
 
@@ -61,9 +73,7 @@ app → once bound, message the bot directly; groups / threads default to `@bot`
 - **Quick / balanced / deep mode**: `/mode` picks the strength for the next turn without interrupting the current task.
 - **Plan gate for key tasks**: `lark_request_plan_approval` sends the full plan first, then approves or revises.
 - **Cross-session notify + @**: a task finishing in group A can push to group B / DM and @ you.
-- **Forward notifications to other IMs (notification-only)**: after `/channels` is configured, completion / failure / approval and urgent/fault notifications can be pushed one-way to Telegram / WeCom group robots and more. Push-only, no inbound interaction; Feishu stays the sole full-interaction platform and the default behavior is unchanged when no channel is configured. **`/channels add --qr <wechat|qq|telegram>` shows a QR code image in the Feishu session — scanning it with the matching IM app creates and binds the notification channel.**
-
-> Streaming process cards render in a native Feishu collapsible panel.
+- **Forward notifications to other IMs (notification-only)**: after `/channels` is configured, completion / failure / approval and urgent/fault notifications can be pushed one-way to Telegram / WeCom group robots and more. Push-only, no inbound interaction; Feishu stays the sole full-interaction platform and the default behavior is unchanged when no channel is configured. **`/channels add --qr <wechat|qq>` shows a QR code image in the Feishu session — scanning it with the matching IM app creates and binds the notification channel.**
 
 ## Command reference
 
@@ -71,6 +81,8 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 
 | Command | What it does |
 | --- | --- |
+| `/menu` (or send “menu”) | Open the console card |
+| `/permission [ask\|allow\|deny\|bypass\|default] [global]` | Show / set permissions (admin to set) |
 | `/config` | Model / provider / credential management card (`/model`, `/provider(s)`, `/key` are aliases of the same card) |
 | `/new` `/reset` | Start a new session |
 | `/status` | Status card (workspace / model / session / run / token / job ledger) |
@@ -78,11 +90,10 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 | `/cd <path>` | Switch to an independent session in that directory |
 | `/ws list\|save\|use\|remove` | Manage named workspaces |
 | `/jobs [list\|show\|retry]` | Reconcile and retry queued/running/failed/interrupted jobs |
-| `/session`、`/session bind` | Browse / explicitly bind a DSH session |
 | `/role list\|show\|set\|clear` | View / bind roles |
 | `/notify <scope\|chatId> <text>` | Cross-session notification (admin) |
 | `/notifications [show\|off\|on …]` | Configure completion / failure / approval / urgent reminders (`sinks=` forwards to other IM channels) |
-| `/channels [list\|show\|add\|accept\|remove\|enable\|disable …]` | Manage outbound notification channels (admin); `add --qr <wechat\|qq\|telegram>` is scan-to-bind |
+| `/channels [list\|show\|add\|accept\|remove\|enable\|disable …]` | Manage outbound notification channels (admin); `add --qr <wechat\|qq>` is scan-to-bind |
 | `/stop` | Stop current tasks |
 | `/upgrade` | Self-update (admin) |
 | `/doctor` | Generate a redacted diagnostic bundle (admin) |
@@ -99,7 +110,7 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 ## FAQ
 
 **Q: How do I connect DeepSeek Harness to Feishu?**
-**A:** With Node ≥ 22 and dsh installed (and `DEEPSEEK_API_KEY` set), run `npx dsh-lark-bot@latest setup --profile dsh-lark`, then `dsh --profile dsh-lark` and scan the QR code. DM the bot directly; groups / threads default to `@bot`.
+**A:** With Node 24 and dsh installed (and `DEEPSEEK_API_KEY` set), run `npx dsh-lark-bot@latest setup --profile dsh-lark`, then `dsh --profile dsh-lark` and scan the QR code. DM the bot directly; groups / threads default to `@bot`.
 
 **Q: Do I need a public IP, domain, or server?**
 **A:** No. Feishu uses a WebSocket long connection (outbound), so it works behind NAT — no public server, domain, or NAT-tunnelling.
@@ -114,8 +125,8 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 
 ## Compatibility
 
-- **DeepSeek Harness (`dsh`)**: verified against **0.1.0-rc.8** (2026-08-25) via the official `@deepseek-ai/dsh-sdk-client` / `dsh-acp`; locked versions & upgrade policy in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
-- **Runtime**: Node.js ≥ 22.19; **Platforms**: Linux / macOS / Windows. Default adapter `sdk` (native resume / streaming / image blocks); switchable to `acp` / `headless` / `web`.
+- **DeepSeek Harness (`dsh`)**: verified against **0.3.0-rc.4** (2026-12-22) via the official `@deepseek-ai/dsh-sdk-client` / `dsh-acp`; locked versions & upgrade policy in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
+- **Runtime**: Node.js `^24.22.3` or `>=26.13.1`, like dsh 0.3; **Platforms**: Linux / macOS / Windows. Default adapter `sdk` (mid-task messages / native resume / streaming / images); switchable to `acp` / `headless`.
 
 ## Configuration
 

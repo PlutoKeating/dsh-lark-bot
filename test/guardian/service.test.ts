@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -41,12 +41,7 @@ type Handlers = Record<string, (...args: never[]) => unknown>;
 function makeChannel() {
   const handlers: Handlers = {};
   const sent: Array<{ chatId: string; input: unknown; options: SendOptions | undefined }> = [];
-  const streamed: object[] = [];
-  const streamCalls: Array<{
-    chatId: string;
-    input: unknown;
-    options: SendOptions | undefined;
-  }> = [];
+  const patched: Array<{ messageId: string; card: object }> = [];
   let createOptions: Record<string, unknown> | undefined;
   const channel = {
     on(next: Handlers) {
@@ -60,33 +55,15 @@ function makeChannel() {
         return { messageId: 'sent-' + sent.length };
       },
     ),
-    stream: vi.fn().mockImplementation(
-      async (chatId: string, input: unknown, options?: SendOptions) => {
-        streamCalls.push({ chatId, input, options });
-        const card = (input as {
-          card?: {
-            initial: object;
-            producer: (controller: { update: (card: object) => Promise<void> }) => Promise<void>;
-          };
-        }).card;
-        if (card) {
-          streamed.push(card.initial);
-          await card.producer({
-            update: async (next: object) => {
-              streamed.push(next);
-            },
-          });
-        }
-        return { messageId: 'stream-' + streamed.length };
-      },
-    ),
+    updateCard: vi.fn().mockImplementation(async (messageId: string, card: object) => {
+      patched.push({ messageId, card });
+    }),
   } as unknown as LarkChannel;
   return {
     channel,
     handlers,
     sent,
-    streamed,
-    streamCalls,
+    patched,
     get createOptions() {
       return createOptions;
     },
@@ -97,9 +74,15 @@ function makeChannel() {
   };
 }
 
-function makeAdapter(prompts: string[]): AgentAdapter {
+const TOOL_CALL: AgentEvent[] = [
+  { type: 'tool_use', id: 'call-1', name: 'read_file', input: { path: 'cordis.patch.yml' } },
+  { type: 'tool_result', id: 'call-1', output: 'ok', isError: false },
+];
+
+function makeAdapter(prompts: string[], work: AgentEvent[] = []): AgentAdapter {
   const events: AgentEvent[] = [
     { type: 'system', sessionId: undefined, cwd: undefined, model: undefined },
+    ...work,
     { type: 'text', delta: 'fake ' },
     { type: 'final_text', content: 'fake answer' },
     { type: 'done', sessionId: undefined, terminationReason: 'normal' },
@@ -151,8 +134,12 @@ function makeHangingAdapter(): {
         runId: options.runId,
         events: (async function* () {
           yield { type: 'system', sessionId: undefined, cwd: undefined, model: undefined };
-          yield { type: 'text', delta: 'working…' };
+          yield { type: 'tool_use', id: 'call-1', name: 'bash', input: { command: 'sleep 999' } };
           await gate;
+          if (stopCalls > 0) {
+            yield { type: 'done', sessionId: undefined, terminationReason: 'interrupted' };
+            return;
+          }
           yield { type: 'final_text', content: 'done' };
           yield { type: 'done', sessionId: undefined, terminationReason: 'normal' };
         })(),
@@ -282,14 +269,21 @@ async function makeHarness(
     channel: channelMock.channel,
     handlers: channelMock.handlers,
     sent: channelMock.sent,
-    streamed: channelMock.streamed,
-    streamCalls: channelMock.streamCalls,
+    patched: channelMock.patched,
     prompts,
     adapter,
     spawnDetachedFn,
     probeSafeProfileFn,
     saved,
   };
+}
+
+/** Process cards among the sent messages, oldest first. */
+function cardsOf(harness: { sent: Array<{ input: unknown }> }): object[] {
+  return harness.sent.flatMap(({ input }) => {
+    const card = (input as { card?: object }).card;
+    return card ? [card] : [];
+  });
 }
 
 async function until(condition: () => boolean, timeoutMs = 2_000): Promise<void> {
@@ -438,6 +432,19 @@ describe('GuardianService', () => {
     expect(harness.spawnDetachedFn.mock.calls.length).toBe(0);
   });
 
+  it('takes over when the engine never beat since the guardian started', async () => {
+    const harness = await makeHarness({
+      state: { profileSeenUp: true },
+      engineDeadMs: 150,
+      findProcess: async () => ({ pid: 9, cmdline: 'dsh --profile dsh-lark' }),
+    });
+    await writeFile(harness.heartbeatFile, JSON.stringify({ pid: 8, startedAt: new Date(0).toISOString(), ts: 1 }));
+    await harness.service.start();
+    expect(harness.service.snapshot().mode).toBe('standby');
+    await until(() => harness.service.snapshot().mode === 'takeover');
+    expect(harness.service.snapshot().mode).toBe('takeover');
+  });
+
   it('takes over when the bridge engine is dead even though the dsh process survives', async () => {
     const harness = await makeHarness({
       state: { profileSeenUp: true },
@@ -479,10 +486,8 @@ describe('GuardianService', () => {
       message({ messageId: 'm2', content: 'which plugin looks broken?' }) as never,
     );
     expect(harness.prompts[0]).toContain('which plugin looks broken?');
-    // The process stays in the card while the answer is a separate reply.
-    expect(harness.streamCalls.at(-1)?.options).toEqual({ replyTo: 'm2' });
-    expect(JSON.stringify(harness.streamed.at(-1))).not.toContain('fake answer');
-    expect(JSON.stringify(harness.streamed.at(-1))).toContain('已完成');
+    // A quick answer without tool calls is a plain bubble and needs no card.
+    expect(cardsOf(harness)).toEqual([]);
     expect(harness.sent).toContainEqual(
       expect.objectContaining({
         chatId: 'chat-1',
@@ -499,7 +504,36 @@ describe('GuardianService', () => {
     expect(harness.prompts[1]).toContain('disable it');
   });
 
-  it('marks a failed safe-mode final reply on the process card', async () => {
+  it('folds safe-mode tool calls into a process card above the answer', async () => {
+    const harness = await makeHarness({
+      state: { profileSeenUp: true },
+      adapter: makeAdapter([], TOOL_CALL),
+    });
+    await harness.service.start();
+    await until(() => harness.handlers.message !== undefined);
+    await harness.handlers.message?.(message({ content: '/safemode' }) as never);
+    const before = harness.sent.length;
+    await harness.handlers.message?.(
+      message({ messageId: 'm2', content: 'diagnose it' }) as never,
+    );
+
+    const [card, answer, ...rest] = harness.sent.slice(before);
+    expect(JSON.stringify(card?.input)).toContain('read_file');
+    expect(card?.options).toEqual({ replyTo: 'm2' });
+    expect(answer).toEqual({
+      chatId: 'chat-1',
+      input: { markdown: 'fake answer' },
+      options: { replyTo: 'm2' },
+    });
+    expect(rest).toEqual([]);
+    const settled = harness.patched.at(-1);
+    expect(settled?.messageId).toBe(`sent-${before + 1}`);
+    expect(JSON.stringify(settled?.card)).toContain('✅ 1 步');
+    expect(JSON.stringify(settled?.card)).not.toContain('fake answer');
+    expect(JSON.stringify(settled?.card)).not.toContain('"cmd":"stop"');
+  });
+
+  it('resends a refused safe-mode answer as plain card text', async () => {
     const harness = await makeHarness({ state: { profileSeenUp: true } });
     await harness.service.start();
     await until(() => harness.handlers.message !== undefined);
@@ -511,27 +545,72 @@ describe('GuardianService', () => {
       message({ messageId: 'm2', content: 'diagnose it' }) as never,
     );
 
-    expect(JSON.stringify(harness.streamed.at(-1))).toContain('最终回答发送失败');
-    expect(JSON.stringify(harness.streamed.at(-1))).not.toContain('final reply rejected');
-    expect(JSON.stringify(harness.streamed.at(-1))).toContain('fake answer');
+    const resent = harness.sent.at(-1);
+    expect(resent?.options).toEqual({ replyTo: 'm2' });
+    expect(resent?.input).toMatchObject({
+      card: { body: { elements: [{ text: { tag: 'plain_text', content: 'fake answer' } }] } },
+    });
   });
 
-  it('falls back to a legacy safe-mode process card and still sends the answer', async () => {
-    const harness = await makeHarness({ state: { profileSeenUp: true } });
+  it('falls back to a process card without folding and still sends the answer', async () => {
+    const harness = await makeHarness({
+      state: { profileSeenUp: true },
+      adapter: makeAdapter([], TOOL_CALL),
+    });
     await harness.service.start();
     await until(() => harness.handlers.message !== undefined);
     await harness.handlers.message?.(message({ content: '/safemode' }) as never);
-    const stream = harness.channel.stream as ReturnType<typeof vi.fn>;
-    stream.mockRejectedValueOnce(new Error('collapsible_panel unsupported'));
+    const send = harness.channel.send as ReturnType<typeof vi.fn>;
+    send.mockRejectedValueOnce(new Error('collapsible_panel unsupported'));
 
     await harness.handlers.message?.(
       message({ messageId: 'm2', content: 'diagnose it' }) as never,
     );
 
-    expect(JSON.stringify(harness.streamCalls.at(-1)?.input)).not.toContain('collapsible_panel');
+    expect(JSON.stringify(send.mock.calls.at(-3)?.[1])).toContain('collapsible_panel');
+    expect(cardsOf(harness)).toHaveLength(1);
+    expect(JSON.stringify(cardsOf(harness)[0])).toContain('read_file');
+    expect(JSON.stringify(cardsOf(harness)[0])).not.toContain('collapsible_panel');
+    expect(JSON.stringify(harness.patched.at(-1)?.card)).not.toContain('collapsible_panel');
     expect(harness.sent).toContainEqual(
       expect.objectContaining({ input: { markdown: 'fake answer' }, options: { replyTo: 'm2' } }),
     );
+  });
+
+  it('reports a failed safe task without leaking secrets and starts the next one fresh', async () => {
+    const sessionIds: Array<string | undefined> = [];
+    const adapter: AgentAdapter = {
+      ...makeAdapter([]),
+      run(options: AgentRunOptions): AgentRun {
+        sessionIds.push(options.sessionId);
+        return {
+          runId: options.runId,
+          events: (async function* () {
+            yield { type: 'system', sessionId: 'broken-session', cwd: undefined, model: undefined };
+            yield {
+              type: 'error',
+              message: 'session refused, api_key=sk-1234567890abcdef1234567890',
+              terminationReason: 'failed',
+            };
+          })(),
+          stop: async () => {},
+          waitForExit: async () => true,
+        };
+      },
+    };
+    const harness = await makeHarness({ state: { profileSeenUp: true }, adapter });
+    await harness.service.start();
+    await until(() => harness.handlers.message !== undefined);
+    await harness.handlers.message?.(message({ content: '/safemode' }) as never);
+    await harness.handlers.message?.(message({ messageId: 'm2', content: 'first' }) as never);
+    const report = JSON.stringify(harness.sent.at(-1)?.input);
+    expect(report).toContain('运行失败');
+    expect(report).toContain('session refused');
+    expect(report).not.toContain('sk-1234567890abcdef1234567890');
+
+    // dsh refused the session before any work, so it must not be resumed.
+    await harness.handlers.message?.(message({ messageId: 'm3', content: 'second' }) as never);
+    expect(sessionIds).toEqual([undefined, undefined]);
   });
 
   it('rejects unauthorized senders silently', async () => {
@@ -648,16 +727,17 @@ describe('GuardianService', () => {
     const first = harness.handlers.message?.(
       message({ messageId: 'm2', content: 'first task' }) as never,
     );
-    await until(() => harness.streamed.length > 1);
+    await until(() => harness.service.snapshot().safeRuns === 1);
     await harness.handlers.message?.(
       message({ messageId: 'm3', content: 'second task' }) as never,
     );
-    expect(JSON.stringify(harness.sent.at(-1)?.input)).toContain('仍在处理中');
+    expect(harness.sent.some(({ input, options }) =>
+      options?.replyTo === 'm3' && JSON.stringify(input).includes('仍在处理中'))).toBe(true);
     hang.release();
     await first;
   });
 
-  it('stops a safe task that exceeds the run timeout and renders a timeout card', async () => {
+  it('stops a silent safe task after the run timeout and says so', async () => {
     const hang = makeHangingAdapter();
     const harness = await makeHarness({
       state: { profileSeenUp: true },
@@ -670,7 +750,8 @@ describe('GuardianService', () => {
     await harness.handlers.message?.(
       message({ messageId: 'm2', content: 'slow task' }) as never,
     );
-    await until(() => JSON.stringify(harness.streamed.at(-1)).includes('已超时'));
+    expect(JSON.stringify(harness.patched.at(-1)?.card)).toContain('长时间无响应，已停止');
+    expect(JSON.stringify(harness.sent.at(-1)?.input)).toContain('没有任何进展，任务已停止');
     expect(hang.stopCalls()).toBeGreaterThan(0);
     expect(harness.service.snapshot().safeRuns).toBe(0);
   });
@@ -724,17 +805,19 @@ describe('GuardianService', () => {
     const task = harness.handlers.message?.(
       message({ messageId: 'm2', content: 'long task' }) as never,
     );
-    await until(() => harness.streamed.length > 2);
+    await until(() => harness.service.snapshot().safeRuns === 1);
 
     // Still streaming well past several 40 ms timeout windows: the watchdog
     // must not have fired.
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(stopCalls).toBe(0);
-    expect(JSON.stringify(harness.streamed.at(-1))).not.toContain('已超时');
+    expect(harness.service.snapshot().safeRuns).toBe(1);
 
     release();
     await task;
     expect(stopCalls).toBe(0);
+    expect(harness.sent.at(-1)?.input).toEqual({ markdown: 'done' });
+    expect(JSON.stringify(harness.sent)).not.toContain('任务已停止');
     expect(harness.service.snapshot().safeRuns).toBe(0);
   });
 
@@ -750,16 +833,18 @@ describe('GuardianService', () => {
     const first = harness.handlers.message?.(
       message({ messageId: 'm2', content: 'long task' }) as never,
     );
-    await until(() => harness.streamed.length > 1);
+    await until(() => cardsOf(harness).length === 1);
+    const button = JSON.stringify(cardsOf(harness)[0]).match(/"value":(\{"cmd":"stop"[^}]*\})/u)?.[1];
+    expect(button).toBeDefined();
     await harness.handlers.cardAction?.({
       messageId: 'card-1',
       chatId: 'chat-1',
       operator: { openId: 'ou_admin' },
-      action: { value: { cmd: 'stop' }, tag: 'button' },
+      action: { value: JSON.parse(button!), tag: 'button' },
     } as never);
-    expect(hang.stopCalls()).toBeGreaterThan(0);
-    hang.release();
+    expect(hang.stopCalls()).toBe(1);
     await first;
+    expect(JSON.stringify(harness.patched.at(-1)?.card)).toContain('⏹ 已停止');
   });
 
   it('interrupts the active safe task via /safemode stop', async () => {
@@ -774,14 +859,15 @@ describe('GuardianService', () => {
     const first = harness.handlers.message?.(
       message({ messageId: 'm2', content: 'long task' }) as never,
     );
-    await until(() => harness.streamed.length > 1);
+    await until(() => cardsOf(harness).length === 1);
     await harness.handlers.message?.(
       message({ messageId: 'm3', content: '/safemode stop' }) as never,
     );
-    expect(hang.stopCalls()).toBeGreaterThan(0);
-    expect(JSON.stringify(harness.sent.at(-1)?.input)).toContain('已请求终止');
-    hang.release();
+    expect(hang.stopCalls()).toBe(1);
+    expect(harness.sent.some(({ input, options }) =>
+      options?.replyTo === 'm3' && JSON.stringify(input).includes('已请求终止'))).toBe(true);
     await first;
+    expect(JSON.stringify(harness.patched.at(-1)?.card)).toContain('⏹ 已停止');
   });
 
   it('falls back to headless when the safe SDK runtime cannot be provisioned', async () => {

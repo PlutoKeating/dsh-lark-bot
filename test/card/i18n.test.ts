@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bilingualMarkdown, localizedCard } from '../../src/card/i18n.js';
 import { renderQuestionCard } from '../../src/card/question-card.js';
-import { renderCard, renderLegacyCard } from '../../src/card/run-renderer.js';
-import { initialState, reduce } from '../../src/card/run-state.js';
 import { renderStatusCard } from '../../src/card/status-card.js';
 import { renderWorkspaceCard } from '../../src/card/workspace-card.js';
 import { renderApprovalCard } from '../../src/card/approval-card.js';
@@ -74,13 +72,6 @@ describe('card i18n', () => {
     }
   });
 
-  it('keeps a bilingual protocol fallback on the legacy run card', () => {
-    const card = renderLegacyCard(initialState) as Record<string, any>;
-    const content = card.body.elements[0].content as string;
-    expect(content).toContain('执行状态');
-    expect(content).toContain('Execution status');
-  });
-
   it('translates only fixed config chrome and preserves dynamic values', () => {
     expect(configEnglish('Provider：`显示名称`')).toBe('Provider: `显示名称`');
     expect(configEnglish('显示名称')).toBe('Display name');
@@ -90,20 +81,15 @@ describe('card i18n', () => {
       id: 'a-dynamic', toolName: 'custom', reason: undefined,
       options: [{ optionId: 'custom', name: adapterLabel, kind: 'allow_once' }],
     }) as Record<string, any>;
-    expect(i18nPairs(card.body).some((pair) =>
-      pair.zh_cn.includes(adapterLabel) && pair.en_us.includes(adapterLabel))).toBe(true);
+    expect(JSON.stringify(card.body)).toContain(adapterLabel);
+    // Text that is the same in both languages needs no translation entry.
+    expect(i18nPairs(card.body).some((pair) => pair.zh_cn === pair.en_us)).toBe(false);
   });
 
-  it('keeps intended agent content byte-identical but never localizes raw reasoning', () => {
+  it('keeps intended agent content byte-identical', () => {
     const question = '¿Deploy 版本 α now?';
     const questionCard = renderQuestionCard({ id: 'q-agent', kind: 'text', question }) as Record<string, any>;
-    expect(i18nPairs(questionCard.body).some((pair) =>
-      pair.zh_cn.includes(question) && pair.en_us.includes(question))).toBe(true);
-
-    const reasoning = '用户原文 / agent reasoning / 日本語';
-    const state = reduce(initialState, { type: 'thinking', delta: reasoning });
-    const runCard = renderCard(state) as Record<string, any>;
-    expect(JSON.stringify(runCard)).not.toContain(reasoning);
+    expect(JSON.stringify(questionCard.body)).toContain(question);
   });
 
   it('localizes every bot-owned interactive card surface', () => {

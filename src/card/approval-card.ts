@@ -77,6 +77,24 @@ export function renderApprovalCard(input: ApprovalCardInput): object {
           },
         ]
       : []),
+    ...(input.actionScope
+      ? [
+          {
+            tag: 'button',
+            text: { tag: 'plain_text', content: zh ? '⚠️ 之后全部放行' : '⚠️ Bypass from now on' },
+            value: { cmd: 'console', scope: input.actionScope, line: '/permission bypass', quiet: true },
+            confirm: {
+              title: { tag: 'plain_text', content: zh ? '全部放行？' : 'Bypass all permissions?' },
+              text: {
+                tag: 'plain_text',
+                content: zh
+                  ? '这个会话的所有命令会直接执行，不再审批，也不受文件沙箱限制。需要管理员操作。'
+                  : 'Every command in this conversation will run without approval and without the file sandbox. Admins only.',
+              },
+            },
+          },
+        ]
+      : []),
     ];
     return {
       elements: [

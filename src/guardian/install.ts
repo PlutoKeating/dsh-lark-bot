@@ -187,11 +187,16 @@ export function launchdPlist(
 export function windowsStartupCmd(
   nodeBin: string,
   cliEntry: string,
+  home: string = homedir(),
 ): string {
+  // cmd.exe reads batch files in the ANSI code page, so a user name outside
+  // ASCII must not appear in the file; the variable expands to it at run time.
+  const portable = (path: string): string =>
+    path.toLowerCase().startsWith(`${home.toLowerCase()}\\`) ? `%USERPROFILE%${path.slice(home.length)}` : path;
   return [
     '@echo off',
     'REM dsh-lark-bot safety-net guardian - keep the Feishu rescue entrance alive.',
-    `start "" /b "${nodeBin}" "${cliEntry}" guardian run`,
+    `start "" /b "${portable(nodeBin)}" "${portable(cliEntry)}" guardian run`,
     '',
   ].join('\r\n');
 }

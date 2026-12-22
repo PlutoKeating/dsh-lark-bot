@@ -14,9 +14,10 @@ import { WizardStore } from '../../bot/wizard-store.js';
 import { PendingQueue } from '../../bot/pending-queue.js';
 import { QuestionRegistry } from '../../bot/questions.js';
 import { RetentionStore } from '../../bot/retention-store.js';
-import { RoleStore } from '../../bot/role-store.js';
+import { RoleStore, type RoleDefinition } from '../../bot/role-store.js';
 import { RunPolicyStore } from '../../bot/run-policy.js';
 import { IsolationStore } from '../../bot/isolation-store.js';
+import { PermissionControl } from '../../bot/permission-control.js';
 import { PlanApprovalRegistry } from '../../bot/plan-approvals.js';
 import { PermissionPolicyStore } from '../../bot/permission-policy-store.js';
 import {
@@ -28,13 +29,14 @@ import { ExecutionModeStore } from '../../bot/execution-mode-store.js';
 import { LanguagePolicyStore } from '../../bot/language-policy-store.js';
 import { startChannel, type QueuedMessage } from '../../bridge/channel.js';
 import { adaptLarkChannel } from '../../bridge/lark-channel.js';
-import { runAgentBatch } from '../../bridge/run-flow.js';
-import { attachRunCardAnchors, RunCardAnchors } from '../../bridge/run-card-anchors.js';
+import { presentFollowUp, runAgentBatch, type RunFlowInput } from '../../bridge/run-flow.js';
+import { ChatBubbles } from '../../bridge/chat-bubbles.js';
+import { MessageReactions } from '../../bridge/message-reactions.js';
+import { Steering } from '../../bridge/steering.js';
 import { ScopeDirectory } from '../../bridge/scope-directory.js';
 import { memberOwnerForScope } from '../../bridge/scope-isolation.js';
 import type { StreamingChannel } from '../../bridge/types.js';
-import { WebDshAdapter } from '../../adapters/dsh/web-adapter.js';
-import { generateNotifyToken, NotifyServer } from '../../notify/server.js';
+import { generateNotifyToken, NotifyServer, resolveNotifyDestination } from '../../notify/server.js';
 import { buildAskHandler } from '../../notify/ask-handler.js';
 import { buildPlanHandler } from '../../notify/plan-handler.js';
 import { buildApprovalHandler } from '../../notify/approval-handler.js';
@@ -52,13 +54,12 @@ import { log } from '../../core/logger.js';
 import { onboardPersonalAgent } from '../../onboard/registration.js';
 import { prepareAttachments } from '../../media/attachments.js';
 import { SessionStore } from '../../session/store.js';
-import { SessionProjectionStore } from '../../session/projection-store.js';
-import { WebSessionProjectionSource } from '../../session/projection-protocol.js';
 import { archiveScopeSlug, SessionArchive } from '../../session/archive.js';
 import { GitWorktreeManager } from '../../workspace/git-worktree.js';
 import { WorkspaceStore } from '../../workspace/store.js';
 import { startHeartbeat } from '../../guardian/heartbeat.js';
 import { currentVersion } from '../../upgrade/update-check.js';
+import { redactSecrets } from '../../config/security.js';
 import { bilingualMarkdown } from '../../card/i18n.js';
 import { UpdateNotifier } from '../../upgrade/update-notifier.js';
 import { BotFleetStore } from '../../bot/fleet-store.js';
@@ -230,14 +231,16 @@ export async function startBridgeEngine(
   await mkdir(defaultWorkspace, { recursive: true });
 
   const sessions = new SessionStore(paths.sessionsFile(profileName));
-  const sessionProjections = new SessionProjectionStore(paths.sessionProjectionsFile(profileName));
   const jobs = new JobLedger(paths.jobsFile(profileName));
   const archiver = new SessionArchive(paths.archivesDir(profileName));
   const workspaces = new WorkspaceStore(paths.workspacesFile(profileName));
   const roleStore = new RoleStore(paths.profilePath(profileName, 'roles.json'));
   const scopeDirectory = new ScopeDirectory(paths.profilePath(profileName, 'scopes.json'));
   const isolationStore = new IsolationStore(paths.profilePath(profileName, 'isolation.json'));
-  const permissionPolicies = new PermissionPolicyStore(paths.permissionPoliciesFile(profileName));
+  const permissionPolicies = new PermissionPolicyStore(
+    paths.permissionPoliciesFile(profileName),
+    env.permissionDefault,
+  );
   const notificationPreferences = new NotificationPreferenceStore(paths.notificationPreferencesFile(profileName));
   const notificationChannels = new NotificationChannelStore(paths.notificationChannelsFile(profileName));
   const notificationSinks = new OutboundSinkRegistry(notificationChannels);
@@ -255,7 +258,6 @@ export async function startBridgeEngine(
   });
   await Promise.all([
     sessions.load(),
-    sessionProjections.load(),
     jobs.load(),
     workspaces.load(),
     roleStore.load(),
@@ -291,30 +293,15 @@ export async function startBridgeEngine(
     sessions.adoptLegacyWorkspace(scope, canonicalCwd);
   }
 
+  if (process.env.DSH_LARK_ADAPTER?.trim() === 'web') {
+    log.warn('cli', 'web-adapter-removed', { using: 'sdk', reason: 'dsh 0.3 has no Web API for this' });
+  }
   const adapter =
     options.adapter ??
     (await buildAgentAdapter(env, {
       stopGraceMs: activeProfile.preferences.stopGraceMs ?? env.stopGraceMs,
       model: activeProfile.preferences.model,
     }));
-  if (profileName !== 'default' && fleet.get(profileName) && adapter.id === 'dsh-web') {
-    await adapter.dispose?.();
-    throw new Error(
-      '多机器人实例不能共享 Web adapter 事件流；请将该实例配置为 sdk 或 acp。',
-    );
-  }
-  if (adapter instanceof WebDshAdapter) {
-    adapter.setPromptObserver(async ({ sessionId, rpcId, origin }) => {
-      const binding = sessionProjections.get(origin.scope, origin.workspaceCwd);
-      if (!binding || binding.sessionId !== sessionId) return;
-      await sessionProjections.recordCorrelation(
-        origin.scope,
-        origin.workspaceCwd,
-        sessionId,
-        { rpcId, feishuMessageId: origin.messageId, createdAt: Date.now() },
-      );
-    });
-  }
   const activeRuns = new ActiveRuns();
   const runPolicies = new RunPolicyStore();
   const concurrencyStore = new ConcurrencyStore();
@@ -322,8 +309,15 @@ export async function startBridgeEngine(
   const approvals = new ApprovalRegistry();
   const questions = new QuestionRegistry();
   const plans = new PlanApprovalRegistry();
+  const permissions = new PermissionControl({
+    store: permissionPolicies,
+    activeRuns,
+    approvals,
+    plans,
+    adapter,
+  });
   const densityStore = new DensityStore();
-  const runCardAnchors = new RunCardAnchors();
+  const chatBubbles = new ChatBubbles();
   const models = new ModelStore();
   const wizardStore = new WizardStore();
   const dshConfig = new DshProviderManager({ env: process.env });
@@ -359,16 +353,9 @@ export async function startBridgeEngine(
   });
   const notifyToken = generateNotifyToken();
   const notifyServer = new NotifyServer({
+    rootSessionId: (sessionId) => adapter.rootSessionId?.(sessionId) ?? sessionId,
     token: notifyToken,
-    resolve: (message) => {
-      if (message.scope) {
-        return scopeDirectory.resolve(message.scope);
-      }
-      if (message.chatId) {
-        return scopeDirectory.resolveChat(message.chatId);
-      }
-      return undefined;
-    },
+    resolve: (message) => resolveNotifyDestination(message, scopeDirectory, sessions),
     send: async (destination, payload) => {
       if (!streaming) throw new Error('bridge channel is not ready');
       await streaming.sendMarkdown(destination.chatId, payload.text, {
@@ -386,12 +373,14 @@ export async function startBridgeEngine(
           if (!streaming.sendCard) throw new Error('bridge channel does not support cards');
           return streaming.sendCard(chatId, card, options);
         },
+        updateCard: async (messageId, card) => { await streaming?.updateCard?.(messageId, card); },
       },
     }),
     plan: buildPlanHandler({
       sessions,
       scopeDirectory,
       plans,
+      permissionPolicies,
       channel: {
         sendMarkdown: async (chatId, markdown, options) => {
           if (!streaming) throw new Error('bridge channel is not ready');
@@ -402,10 +391,7 @@ export async function startBridgeEngine(
           if (!streaming.sendCard) throw new Error('bridge channel does not support cards');
           return streaming.sendCard(chatId, card, options);
         },
-        recallMessage: async (messageId: string) => {
-          if (!streaming?.recallMessage) throw new Error('bridge channel does not support recall');
-          await streaming.recallMessage(messageId);
-        },
+        updateCard: async (messageId, card) => { await streaming?.updateCard?.(messageId, card); },
       },
     }),
     approval: buildApprovalHandler({
@@ -424,10 +410,7 @@ export async function startBridgeEngine(
           if (!streaming) throw new Error('bridge channel is not ready');
           await streaming.sendMarkdown(chatId, markdown, options);
         },
-        recallMessage: async (messageId) => {
-          if (!streaming?.recallMessage) throw new Error('bridge channel does not support recall');
-          await streaming.recallMessage(messageId);
-        },
+        updateCard: async (messageId, card) => { await streaming?.updateCard?.(messageId, card); },
       },
     }),
     file: buildFileHandler({
@@ -463,6 +446,120 @@ export async function startBridgeEngine(
   });
   process.env.DSH_LARK_NOTIFY_TOKEN = notifyToken;
 
+  const reactions = new MessageReactions(() => streaming);
+  const prepareMessage = async (message: QueuedMessage): Promise<{ text: string; images: string[] }> => {
+    const attachments = await prepareAttachments(
+      larkChannel,
+      message,
+      paths.mediaDir(profileName),
+      { maxImageDimension: env.imageMaxDimension },
+    );
+    return {
+      text: [message.content, ...attachments.textFileNotes].filter(Boolean).join('\n\n'),
+      images: attachments.imagePaths,
+    };
+  };
+
+  /** The configured model of a scope; undefined after telling the user why there is none. */
+  const resolveModelRoute = async (
+    scope: string,
+    role: RoleDefinition | undefined,
+    first: Pick<QueuedMessage, 'chatId' | 'messageId'>,
+  ): Promise<{ provider?: string; model?: string } | undefined> => {
+    const dshDefault = await dshConfig.defaultModelSelection().catch(() => undefined);
+    const model =
+      models.get(scope) ??
+      role?.model ??
+      liveSettingsModel ??
+      activeProfile.preferences.model ??
+      (dshDefault ? `${dshDefault.provider}/${dshDefault.model}` : undefined) ??
+      defaultModel;
+    if (!model) return {};
+    const explain = async (zh: string, en: string): Promise<undefined> => {
+      await streaming?.sendMarkdown(first.chatId, bilingualMarkdown(zh, en), { replyTo: first.messageId });
+      return undefined;
+    };
+    let route: Awaited<ReturnType<DshProviderManager['resolveRuntimeModelRoute']>>;
+    try {
+      route = await dshConfig.resolveRuntimeModelRoute(model);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return explain(
+        `⚠️ 读取 dsh 配置失败，无法确定模型 \`${model}\` 走哪个服务商：${reason}`,
+        `⚠️ Could not read the dsh configuration to route model \`${model}\`: ${reason}`,
+      );
+    }
+    if (!route) {
+      return explain(
+        `⚠️ 没有任何已配置的服务商提供模型 \`${model}\`。发「菜单」打开控制台，在「模型」里换一个。`,
+        `⚠️ No configured provider offers model \`${model}\`. Send “menu” to open the console and pick another model.`,
+      );
+    }
+    // `/key set <provider>` stores a credential the provider entry may not reference yet.
+    if (route.provider !== DEEPSEEK_PROVIDER) {
+      await dshConfig.linkCredentialRefIfMissing(route.provider).catch(() => undefined);
+    }
+    return { provider: route.provider, model: route.model };
+  };
+
+  /** Everything a run needs besides its messages. */
+  const runInputFor = (
+    scope: string,
+    target: { chatId: string; messageId?: string; chatMode?: string; chatType?: string; workspaceCwd: string },
+  ): RunFlowInput => {
+    if (!streaming) throw new Error('bridge channel is not ready');
+    const role = roleStore.roleForScope(scope);
+    const scopeOwner = memberOwnerForScope(scope, target.chatId);
+    const chatMode = target.chatMode ?? target.chatType ?? 'group';
+    return {
+      scope,
+      chatId: target.chatId,
+      messages: [],
+      adapter,
+      sessions,
+      workspaces,
+      workspaceCwd: target.workspaceCwd,
+      workspaceManager: worktreeManager,
+      activeRuns,
+      runPolicies,
+      archiver,
+      ...(role === undefined ? {} : { role }),
+      approvals,
+      permissionPolicies,
+      onApprovalWaiting: (approvalScope, toolName) =>
+        notificationDispatcher.scheduleApprovalReminder(approvalScope, toolName),
+      questions,
+      plans,
+      densityStore,
+      channel: streaming,
+      chatBubbles,
+      defaultWorkspace,
+      ...(target.messageId ? { replyTo: target.messageId } : {}),
+      quoteOnce: chatMode === 'p2p',
+      deliverFinalReply: (replyScope, chatId, markdown, options) =>
+        replyDispatcher.deliver(replyScope, chatId, markdown, options),
+      ...(scopeOwner ? { scopeOwner } : {}),
+      runTimeoutMs: activeProfile.preferences.runTimeoutMs ?? env.runTimeoutMs,
+      maxConcurrency: concurrencyStore.get(scope) ?? defaultScopeConcurrency,
+      retention: retentionStore.get(scope) ?? env.retentionMsgs,
+      ...(activeProfile.preferences.stopGraceMs === undefined
+        ? {}
+        : { stopGraceMs: activeProfile.preferences.stopGraceMs }),
+      executionMode: executionModes.get(scope),
+      channelContext: {
+        channel: 'dsh-lark-bot',
+        tenant: activeProfile.tenant,
+        chatType: chatMode as 'p2p' | 'group' | 'topic',
+        scope,
+        bridgeProfile: profileName,
+        adapter: adapter.id,
+        tools: ['lark_notify', 'lark_send_file', 'lark_ask_user', 'lark_request_plan_approval', 'lark_request_secret'],
+        language: languagePolicies.get(),
+        secretCollection: 'available',
+      },
+    };
+  };
+
   const pending = new PendingQueue<QueuedMessage>(
     DEBOUNCE_MS,
     async (scope, batch) => {
@@ -473,6 +570,7 @@ export async function startBridgeEngine(
       let ledgerState: 'completed' | 'failed' | 'interrupted' = 'failed';
       let ledgerError: string | undefined;
       let ledgerClaimed = false;
+      const task = steering.prepareTask(scope, first.workspaceCwd);
       try {
         // Merge only messages captured for the same workspace. Messages for a
         // different project keep their immutable snapshot and return to the
@@ -482,6 +580,7 @@ export async function startBridgeEngine(
         for (const deferred of batch) {
           if (deferred.workspaceCwd !== first.workspaceCwd) pending.push(scope, deferred);
         }
+        await activeRuns.whenBelow(scope, concurrencyStore.get(scope) ?? defaultScopeConcurrency);
         ledgerClaimed = await claimJobDispatch({
           jobs,
           messageIds: ledgerMessageIds,
@@ -490,115 +589,21 @@ export async function startBridgeEngine(
           channel: streaming,
         });
         if (!ledgerClaimed) return;
-        const prepared = await Promise.all(selected.map(async (message) => ({
-          message,
-          attachments: await prepareAttachments(
-            larkChannel,
-            message,
-            paths.mediaDir(profileName),
-            { maxImageDimension: env.imageMaxDimension },
-          ),
-        })));
-        const messages = prepared.flatMap(({ message, attachments }) => [
-          message.content,
-          ...attachments.textFileNotes,
-        ]).filter(Boolean);
+        for (const message of selected) void reactions.set(message.messageId, 'Typing');
+        const prepared = await Promise.all(selected.map(prepareMessage));
         const role = roleStore.roleForScope(scope);
         const resumedSessionId = sessions.resumeFor(scope, first.workspaceCwd);
         if (first.senderId && resumedSessionId) sessionActors.set(resumedSessionId, first.senderId);
         const collaborationPeers = await fleet.peersFor(profileName);
-        const dshDefault = await dshConfig.defaultModelSelection().catch(() => undefined);
-        const resolvedModel =
-          models.get(scope) ??
-          role?.model ??
-          liveSettingsModel ??
-          activeProfile.preferences.model ??
-          (dshDefault ? `${dshDefault.provider}/${dshDefault.model}` : undefined) ??
-          defaultModel;
-        let modelRoute: Awaited<ReturnType<DshProviderManager['resolveRuntimeModelRoute']>>;
-        if (resolvedModel) {
-          try {
-            modelRoute = await dshConfig.resolveRuntimeModelRoute(resolvedModel);
-          } catch (error) {
-            // A settings read/parse failure is a different problem than a
-            // missing model; report it instead of a misleading "not found".
-            await streaming.sendMarkdown(
-              first.chatId,
-              bilingualMarkdown(
-                `⚠️ 读取或准备 dsh 运行时配置失败，无法解析模型 \`${resolvedModel}\` 的 provider 路由：${error instanceof Error ? error.message : String(error)}`,
-                `⚠️ Failed to read or prepare dsh runtime configuration, so the provider route for model \`${resolvedModel}\` could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
-              ),
-              { replyTo: first.messageId },
-            );
-            return;
-          }
-        }
-        if (resolvedModel && !modelRoute) {
-          // Surface a clear configuration error instead of letting the dsh
-          // runtime fail with an opaque provider/model mismatch.
-          await streaming.sendMarkdown(
-            first.chatId,
-            bilingualMarkdown(
-              `⚠️ 模型 \`${resolvedModel}\` 未在任何已配置 provider 中找到。可用 \`/model\` 查看列表，或用 \`/model add|remove\` 管理。`,
-              `⚠️ Model \`${resolvedModel}\` was not found in any configured provider. Use \`/model\` to list models or \`/model add|remove\` to manage them.`,
-            ),
-            { replyTo: first.messageId },
-          );
-          return;
-        }
-        // Heal the common "credential named after the provider id" setup
-        // (`/key set kingapi …`) where the provider lacks an apiKeyEnv link;
-        // otherwise the runtime would send unauthenticated requests.
-        if (modelRoute && modelRoute.provider !== DEEPSEEK_PROVIDER) {
-          await dshConfig.linkCredentialRefIfMissing(modelRoute.provider).catch(() => undefined);
-        }
-        const scopeOwner = memberOwnerForScope(scope, first.chatId);
-        const runInput: Parameters<typeof runAgentBatch>[0] = {
-          scope,
-          chatId: first.chatId,
-          messages,
-          adapter,
-          sessions,
-          workspaces,
-          workspaceCwd: first.workspaceCwd,
-          workspaceManager: worktreeManager,
-          activeRuns,
-          runPolicies,
-          archiver,
-          ...(role === undefined ? {} : { role }),
-          approvals,
-          permissionPolicies,
-          onApprovalWaiting: (approvalScope, toolName) => notificationDispatcher.scheduleApprovalReminder(approvalScope, toolName),
-          questions,
-          plans,
-          densityStore,
-          channel: streaming,
-          runCardAnchors,
-          defaultWorkspace,
-          replyTo: first.messageId,
-          deliverFinalReply: (replyScope, chatId, markdown, options) => replyDispatcher.deliver(replyScope, chatId, markdown, options),
-          ...(scopeOwner ? { scopeOwner } : {}),
+        const modelRoute = await resolveModelRoute(scope, role, first);
+        if (modelRoute === undefined) return;
+        const runInput: RunFlowInput = {
+          ...runInputFor(scope, { ...first, workspaceCwd: first.workspaceCwd }),
+          messages: prepared.map(({ text }) => text),
+          images: prepared.flatMap(({ images }) => images),
           ...(collaborationPeers.length > 0 ? { collaborationPeers } : {}),
-          runTimeoutMs: activeProfile.preferences.runTimeoutMs ?? env.runTimeoutMs,
-          maxConcurrency: concurrencyStore.get(scope) ?? defaultScopeConcurrency,
-          retention: retentionStore.get(scope) ?? env.retentionMsgs,
-          images: prepared.flatMap(({ attachments }) => attachments.imagePaths),
-          ...(modelRoute?.provider === undefined
-            ? {}
-            : { provider: modelRoute.provider }),
-          model: modelRoute?.model ?? resolvedModel,
-          executionMode: executionModes.get(scope),
-          channelContext: {
-            channel: 'dsh-lark-bot',
-            tenant: activeProfile.tenant,
-            chatType: first.chatMode ?? first.chatType,
-            scope,
-            bridgeProfile: profileName,
-            adapter: adapter.id,
-            tools: ['lark_notify', 'lark_send_file', 'lark_ask_user', 'lark_request_plan_approval', 'lark_request_secret'],
-            language: languagePolicies.get(),
-            secretCollection: 'available',
-          },
+          ...modelRoute,
+          onStarted: task.started,
           onCheckpoint: (checkpoint) => {
             if (first.senderId && checkpoint.nativeSessionId) sessionActors.set(checkpoint.nativeSessionId, first.senderId);
             return jobs.checkpoint(
@@ -614,9 +619,6 @@ export async function startBridgeEngine(
             );
           },
         };
-        if (activeProfile.preferences.stopGraceMs !== undefined) {
-          runInput.stopGraceMs = activeProfile.preferences.stopGraceMs;
-        }
         const outcome = await runAgentBatch(runInput);
         ledgerState = outcome === 'completed'
           ? 'completed'
@@ -625,8 +627,16 @@ export async function startBridgeEngine(
             : 'failed';
       } catch (error) {
         ledgerError = error instanceof Error ? error.message : String(error);
-        throw error;
+        log.fail('run', error, { scope, messageId: first.messageId });
+        const reason = redactSecrets(ledgerError).slice(0, 500);
+        await streaming.sendMarkdown(
+          first.chatId,
+          bilingualMarkdown(`⚠️ 这条消息没能处理：${reason}`, `⚠️ This message could not be processed: ${reason}`),
+          { replyTo: first.messageId },
+        );
       } finally {
+        task.ended();
+        for (const messageId of ledgerMessageIds) void reactions.clear(messageId);
         if (ledgerClaimed) {
           await persistJobTerminalAndNotify({
             jobs,
@@ -643,6 +653,29 @@ export async function startBridgeEngine(
     },
     (scope) => concurrencyStore.get(scope) ?? defaultScopeConcurrency,
   );
+  const steering = new Steering({
+    activeRuns,
+    pending,
+    jobs,
+    policies: replyPolicies,
+    reactions,
+    prepare: prepareMessage,
+  });
+  adapter.onFollowUp?.((followUp) => {
+    const scope = sessions.scopeForSession(followUp.sessionId);
+    const workspaceCwd = sessions.workspaceForSession(followUp.sessionId);
+    const target = scope === undefined ? undefined : scopeDirectory.entry(scope);
+    if (scope === undefined || workspaceCwd === undefined || target === undefined) {
+      log.warn('follow-up', 'no-destination', { sessionId: followUp.sessionId });
+      return;
+    }
+    void presentFollowUp({
+      ...runInputFor(scope, { ...target, workspaceCwd }),
+      provider: followUp.provider,
+      model: followUp.model,
+    }, { run: followUp.run, sessionId: followUp.sessionId, workspaceCwd })
+      .catch((error: unknown) => log.fail('follow-up', error, { scope }));
+  });
 
   const channelInput: Parameters<typeof startChannel>[0] = {
     appId: activeProfile.accounts.appId,
@@ -665,6 +698,10 @@ export async function startBridgeEngine(
     archiveMaxAgeDays: env.archiveMaxAgeDays,
     approvals,
     permissionPolicies,
+    permissions,
+    chatBubbles,
+    reactions,
+    steer: (scope, message) => steering.accept(scope, message),
     notificationPreferences,
     notificationChannels,
     notificationSinks,
@@ -712,19 +749,6 @@ export async function startBridgeEngine(
     handoffGuard,
     channelUpdates,
     jobs,
-    ...(env.sessionProjectionEnabled && adapter instanceof WebDshAdapter
-      ? {
-          sessionProjectionStore: sessionProjections,
-          sessionProjectionSource: new WebSessionProjectionSource(adapter),
-          sessionProjectionLimits: {
-            backfillMessages: env.sessionBackfillMessages,
-            backfillBytes: env.sessionBackfillBytes,
-            historyPageMessages: Math.max(env.sessionBackfillMessages, 100),
-            streamUpdateMs: env.sessionStreamUpdateMs,
-            reconnectMs: 5_000,
-          },
-        }
-      : {}),
     createDiagnosticBundle: async (request) => {
       const service = new ServiceManager({
         profile: dshProfileName,
@@ -747,8 +771,6 @@ export async function startBridgeEngine(
           allowedChats: activeProfile.access.allowedChats.length,
           admins: activeProfile.access.admins.length,
           groupNoAt: env.groupNoAt,
-          sessionProjectionEnabled: env.sessionProjectionEnabled && adapter instanceof WebDshAdapter,
-          projectionBindings: sessionProjections.list().length,
         },
         request,
         ...(serviceStatus
@@ -770,8 +792,6 @@ export async function startBridgeEngine(
         homeDir: homedir(),
       });
     },
-    allowedUsers: activeProfile.access.allowedUsers,
-    allowedChats: activeProfile.access.allowedChats,
     ...(options.createChannel ? { createChannel: options.createChannel } : {}),
     channelPingTimeoutSec: env.channelPingTimeoutSec,
     channelKeepalive: env.channelKeepalive,
@@ -794,7 +814,12 @@ export async function startBridgeEngine(
   if (activeProfile.preferences.stopGraceMs !== undefined) {
     channelInput.stopGraceMs = activeProfile.preferences.stopGraceMs;
   }
-  const bridge = await startChannel(channelInput);
+  const bridge = await startChannel(channelInput).catch(async (error: unknown) => {
+    await adapter.dispose?.();
+    throw error;
+  });
+  streaming = chatBubbles.watch(adaptLarkChannel(bridge.channel));
+  larkChannel = bridge.channel;
   if (typeof bridge.channel.getBotIdentity === 'function') {
     const identity = bridge.channel.getBotIdentity();
     try {
@@ -813,8 +838,7 @@ export async function startBridgeEngine(
       error: 'channel does not expose getBotIdentity',
     });
   }
-  streaming = attachRunCardAnchors(adaptLarkChannel(bridge.channel), runCardAnchors);
-  larkChannel = bridge.channel;
+  
   const deliverUpdateResult = async (): Promise<void> => {
     await updateHandoff.deliverResult(async (state) => {
       if (!streaming) throw new Error('channel is not ready');
@@ -934,7 +958,6 @@ export async function startBridgeEngine(
       await adapter.dispose?.();
       await Promise.all([
         sessions.flush(),
-        sessionProjections.flush(),
         workspaces.flush(),
         roleStore.flush(),
         scopeDirectory.flush(),

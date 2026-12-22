@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { COMMAND_CATALOG } from '../../src/commands/catalog.js';
 import {
   REQUIRED_IM_SCOPES,
   adminLoginUrl,
@@ -8,7 +9,6 @@ import {
 } from '../../src/onboard/open-platform.js';
 import {
   QUICK_COMMANDS,
-  quickCommandSynopsis,
   registerQuickCommands,
 } from '../../src/onboard/quick-commands.js';
 
@@ -48,27 +48,63 @@ describe('open-platform', () => {
 });
 
 describe('quick-commands', () => {
-  it('exposes a non-empty catalog including /channels', () => {
-    expect(QUICK_COMMANDS.length).toBeGreaterThan(0);
-    expect(QUICK_COMMANDS.map((command) => command.name)).toContain('channels');
+  function fakeClient(respond: (method: string) => unknown) {
+    const request = vi.fn(async ({ method }: { method: string }) => respond(method));
+    return {
+      request,
+      client: { request } as unknown as Parameters<typeof registerQuickCommands>[0],
+      created: () => request.mock.calls.map(([call]) => call).filter(({ method }) => method === 'POST'),
+    };
+  }
+
+  it('offers only commands the bridge handles, each with both languages', () => {
+    const handled = COMMAND_CATALOG.flatMap((command) => command.names).map((name) => name.replace(/^\//u, ''));
+    expect(QUICK_COMMANDS.map((command) => command.name)).toContain('menu');
+    for (const command of QUICK_COMMANDS) {
+      expect(handled).toContain(command.name);
+      expect(command.zh).toMatch(/\p{Script=Han}/u);
+      expect(command.en).toMatch(/^[A-Z]/u);
+    }
   });
 
-  it('renders a bilingual synopsis for /help', () => {
-    const synopsis = quickCommandSynopsis();
-    expect(synopsis.zh).toContain('`/channels');
-    expect(synopsis.en).toContain('`/channels');
+  it('creates only the commands the app does not have yet', async () => {
+    const { client, created } = fakeClient((method) => method === 'GET'
+      ? { code: 0, data: { items: [{ command: '/menu' }, { command: 'stop' }, { command: 'custom' }] } }
+      : { code: 0 });
+    const expected = QUICK_COMMANDS.map(({ name }) => name)
+      .filter((name) => name !== 'menu' && name !== 'stop');
+
+    expect(await registerQuickCommands(client)).toEqual({ registered: expected });
+    expect(created()).toHaveLength(expected.length);
+    expect(created()[0]).toMatchObject({
+      url: '/open-apis/application/v7/app_slash_commands',
+      data: {
+        command: 'new',
+        description: {
+          default_value: '开始新会话',
+          i18n: { zh_cn: '开始新会话', en_us: 'Start a new session' },
+        },
+      },
+    });
   });
 
-  it('degrades to a graceful skip without a user token', async () => {
-    const result = await registerQuickCommands({ appId: 'cli_x' });
-    expect(result.ok).toBe(false);
-    expect(result.registered).toBe(0);
-    expect(result.manualSteps).toContain('快捷指令');
+  it('writes nothing when every command is already registered', async () => {
+    const { client, created } = fakeClient(() => ({
+      code: 0,
+      data: { commands: QUICK_COMMANDS.map(({ name }) => ({ command: name })) },
+    }));
+    expect(await registerQuickCommands(client)).toEqual({ registered: [] });
+    expect(created()).toEqual([]);
   });
 
-  it('reports a skip even with a token when the contract is unverified', async () => {
-    const result = await registerQuickCommands({ appId: 'cli_x', userToken: 't' });
-    expect(result.ok).toBe(false);
-    expect(result.manualSteps).toContain('channels');
+  it('reports the API as unavailable instead of throwing', async () => {
+    const refused = fakeClient(() => ({ code: 99991672, msg: 'scope missing' }));
+    expect(await registerQuickCommands(refused.client)).toEqual({
+      unavailable: expect.stringMatching(/99991672.*scope missing/),
+    });
+    expect(refused.created()).toEqual([]);
+
+    const offline = fakeClient(() => { throw new Error('404 page not found'); });
+    expect(await registerQuickCommands(offline.client)).toEqual({ unavailable: '404 page not found' });
   });
 });

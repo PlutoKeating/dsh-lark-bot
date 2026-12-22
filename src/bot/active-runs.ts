@@ -1,6 +1,12 @@
+import type { SteerInput, SteerReceipt } from '../adapters/types.js';
+
 export interface ActiveRunHandle {
   runId: string;
   workspaceCwd?: string;
+  /** Native session once the runtime reported it. */
+  sessionId?(): string | undefined;
+  /** Insert a message between this run's tool calls; undefined when it no longer can. */
+  steer?(input: SteerInput): Promise<SteerReceipt | undefined>;
   stop(): Promise<void>;
 }
 
@@ -11,6 +17,7 @@ export interface ActiveRunHandle {
  */
 export class ActiveRuns {
   private readonly runs = new Map<string, Map<string, ActiveRunHandle>>();
+  private readonly waiting = new Set<() => void>();
 
   set(scope: string, handle: ActiveRunHandle): void {
     const scoped = this.runs.get(scope) ?? new Map<string, ActiveRunHandle>();
@@ -21,6 +28,11 @@ export class ActiveRuns {
   /** First active run for the scope, if any (backward-compatible accessor). */
   get(scope: string): ActiveRunHandle | undefined {
     return this.runs.get(scope)?.values().next().value;
+  }
+
+  entries(): Array<[scope: string, run: ActiveRunHandle]> {
+    return [...this.runs].flatMap(([scope, runs]) =>
+      [...runs.values()].map((run): [string, ActiveRunHandle] => [scope, run]));
   }
 
   list(scope: string): ActiveRunHandle[] {
@@ -48,7 +60,21 @@ export class ActiveRuns {
     if (!scoped) return false;
     const removed = scoped.delete(runId);
     if (scoped.size === 0) this.runs.delete(scope);
+    this.wake();
     return removed;
+  }
+
+  /** Resolves once the scope has room for another run, including runs dsh started itself. */
+  async whenBelow(scope: string, limit: number): Promise<void> {
+    while (this.count(scope) >= limit) {
+      await new Promise<void>((resolve) => { this.waiting.add(resolve); });
+    }
+  }
+
+  private wake(): void {
+    const waiting = [...this.waiting];
+    this.waiting.clear();
+    for (const resolve of waiting) resolve();
   }
 
   /** Stop every active run in the scope. Returns how many were interrupted. */
@@ -58,6 +84,7 @@ export class ActiveRuns {
     const handles = [...scoped.values()];
     this.runs.delete(scope);
     await Promise.allSettled(handles.map((handle) => handle.stop()));
+    this.wake();
     return handles.length;
   }
 
@@ -69,6 +96,7 @@ export class ActiveRuns {
     for (const handle of handles) scoped.delete(handle.runId);
     if (scoped.size === 0) this.runs.delete(scope);
     await Promise.allSettled(handles.map((handle) => handle.stop()));
+    this.wake();
     return handles.length;
   }
 
@@ -80,6 +108,7 @@ export class ActiveRuns {
     scoped?.delete(runId);
     if (scoped?.size === 0) this.runs.delete(scope);
     await handle.stop();
+    this.wake();
     return true;
   }
 }

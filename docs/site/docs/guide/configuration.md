@@ -1,61 +1,100 @@
 ---
 title: 配置
-description: 环境变量、profile、dsh Web 可视化设置与出站通知渠道。
+description: 在聊天、dsh Web 和环境变量里修改设置，配置机器人菜单，以及了解数据保存在哪里。
 ---
 
 # 配置
 
-环境变量、profile、dsh Web 可视化设置与出站通知渠道。
+装好就能用，需要调整时先从控制台开始。
+
+## 在聊天里设置
+
+发“菜单”，打开“设置”，从下拉框里选。改动只影响当前会话。
+
+| 设置 | 默认值 |
+| --- | --- |
+| 任务进行中发消息 | 插进当前任务 |
+| 任务强度 | 均衡 |
+| 过程卡内容 | 工具和参数 |
+| 完成后提醒 | 关 |
+| 无进展自动停止 | 5 分钟 |
+| 同时运行任务数 | 2 |
+| 提示语言 | 中英双语，对所有会话生效，修改需要管理员 |
+| 群内会话划分 | 按话题，修改需要管理员 |
+
+## 换模型
+
+点控制台“模型”，或发 `/config`。选一个模型，下一条消息就会使用它，上下文保留。
+
+管理员还可以在这张卡片里添加模型服务和密钥。这里的改动写入 dsh 自己的配置，终端和 dsh Web 里也能看到。
+
+## 在 dsh Web 里设置
+
+打开本机 dsh Web 的插件页，找到 dsh-lark-bot 的配置卡。这里可以修改：
+
+- 服务区域、应用 ID 和应用密钥
+- 新会话默认打开的项目文件夹
+- 默认模型、并行任务数、提醒和权限
+- 运行方式，一般保持 `sdk`
+
+模型、并行任务数和提醒从下一次任务或提醒开始生效。其他改动保存后会自动重连。在聊天里单独改过的设置优先于这里的默认值。
+
+## 机器人菜单和快捷命令
+
+可以在私聊输入框旁固定几个菜单按钮。这需要在开放平台配置一次：
+
+1. 打开开发者后台：[飞书](https://open.feishu.cn/app)或 [Lark](https://open.larksuite.com/app)，进入这个机器人的应用。
+2. 打开“机器人”能力页，编辑“机器人自定义菜单”，把状态设为开启。
+3. 添加菜单项，响应动作选“推送事件”，事件标识填下表里的值。
+4. 进入“事件与回调”，添加“机器人自定义菜单事件”（`application.bot.menu_v6`）。
+5. 创建版本并发布，几分钟后就能在私聊里看到。
+
+| 菜单名称 | 事件标识 |
+| --- | --- |
+| 控制台 | `menu` |
+| 停止 | `stop` |
+| 新会话 | `new` |
+| 状态 | `status` |
+| 模型和密钥 | `config` |
+| 权限 | `permission` |
+
+先给机器人发过一条私聊消息，菜单才能找到对应的会话。
+
+同一个后台里还有两组可选权限，添加后也要发布新版本：
+
+| 权限 | 作用 |
+| --- | --- |
+| `im:message.reactions:write_only` | 在你的消息上用表情表示已收到、处理中、已读入 |
+| `application:app_slash_command:read`<br>`application:app_slash_command:write` | 输入 `/` 时显示常用命令 |
 
 ## 环境变量
 
-运行时读取 `DSH_LARK_*` 变量并与 `~/.dsh-lark/config.json` 合并。完整模板见仓库 `.env.example`。常用项：
+适合自动部署。在启动 dsh 之前设置：
 
 ```bash
-# 应用凭据（优先首次扫码绑定，以下为自动化部署的覆盖项）
-# DSH_LARK_APP_ID=
-# DSH_LARK_APP_SECRET=
-DSH_LARK_TENANT=feishu
-
-# agent 后端模式：sdk（默认）| acp | headless | web
-DSH_LARK_ADAPTER=sdk
-
-# provider/model 路由
-# DSH_LARK_PROVIDER=provider-id
-# DSH_LARK_MODEL=model-id
-
-# 默认主动提醒：off | completed(完成+失败) | all(+审批)
-DSH_LARK_NOTIFICATION_DEFAULT=off
-
-# 安全网守护心跳间隔（ms）
-DSH_LARK_HEARTBEAT_MS=5000
-```
-
-::: info 出站通知渠道无需环境变量
-Telegram / 企业微信等出站通知渠道**不需要环境变量**——在聊天里用管理员 `/channels` 配置，scope 用 `/notifications … sinks=<id>` 开启。凭据存于 0600 文件，永不回显。
-:::
-
-## Profile 与安装
-
-```bash
-# 安装并注册为 dsh profile
-npx dsh-lark-bot@latest setup --profile dsh-lark
-
-# 启动并按 profile 管理
+export DSH_LARK_WORKSPACE="$HOME/projects/my-app"
 dsh --profile dsh-lark
-dsh-lark-bot service install|start|status|logs|restart|stop|uninstall --profile dsh-lark
 ```
 
-## dsh Web 可视化设置
+| 变量 | 作用 |
+| --- | --- |
+| `DSH_LARK_APP_ID`、`DSH_LARK_APP_SECRET` | 使用已有应用，跳过扫码 |
+| `DSH_LARK_TENANT` | `feishu` 或 `lark`，默认 `feishu` |
+| `DSH_LARK_WORKSPACE` | 新会话默认打开的目录 |
+| `DSH_LARK_PERMISSION_DEFAULT` | 默认权限：`ask`、`allow`、`deny`、`bypass` |
+| `DSH_LARK_NOTIFICATION_DEFAULT` | 默认提醒：`off`、`completed`、`all` |
+| `DSH_LARK_SCOPE_CONCURRENCY` | 每个会话同时运行的任务数 |
+| `DSH_LARK_RUN_TIMEOUT_MS` | 多少毫秒没有进展就停止 |
+| `DSH_LARK_ACCESS_DEFAULT_DENY` | 设为 `true` 时，没有白名单就拒绝私聊 |
 
-在官方 Settings → Plugins 页面（dsh Web）用浏览器卡片集中呈现应用、workspace、模型、并行数、adapter 与提醒默认值，并逐项标注「重连 / 下一任务生效」；诊断区直接检查脱敏 settings 快照。`/status` 与 `/doctor` 保留为运行态降级路径。密钥永不进入 Host → Web 响应。
+已经装成后台服务的，改完变量后在同一个终端里重启服务：
 
-## Scope 级覆盖
+```bash
+npx dsh-lark-bot@latest service restart --profile dsh-lark
+```
 
-- `/concurrency`、`/notifications`、`/mode`、`/density`、`/replies` 等 scope 覆盖优先于 Web 默认。
-- 模型优先级：每会话 `/model use` > 角色 > profile > dsh 默认 > 环境。
-- 通知默认：无 override 时继承 profile 的 `notificationDefault`；`/notifications default` 删除 override 恢复继承。
+全部变量见[完整手册](https://github.com/PlutoKeating/dsh-lark-bot/blob/main/docs/MANUAL.md)。
 
-## 目录与状态文件
+## 数据保存在哪里
 
-默认根目录 `~/.dsh-lark/`，按 profile 存放：`sessions.json`、`jobs.json`、`scopes.json`、`roles.json`、`permission-policies.json`、`notification-preferences.json`、`notification-channels.json`（0600）、`archives/`、`logs/` 等。
+机器人的设置、会话、任务记录、归档和日志在 `~/.dsh-lark`。模型配置和模型密钥由 dsh 保存在 `~/.dsh`。备份或迁移时带上这两个目录，并妥善保管，里面有密钥。

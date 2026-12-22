@@ -2,14 +2,14 @@
  * Reviewed release baselines. The baseline itself is never announced: only
  * strictly newer versions become upstream-update issues.
  *
- * Verified against GitHub Releases and npm on 2026-08-23.
+ * dsh verified against npm on 2026-12-22, dsh-TUI on 2026-08-23.
  */
 export const UPSTREAMS = [
   {
     id: 'dsh',
     name: 'DeepSeek Harness (dsh)',
     repository: 'deepseek-ai/deepseek-harness',
-    trackFrom: '0.1.1-rc.2',
+    trackFrom: '0.3.0-rc.4',
     tagPrefix: 'dsh-v',
     npmPackages: [
       '@deepseek-ai/dsh',

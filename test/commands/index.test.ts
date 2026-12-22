@@ -29,7 +29,8 @@ import type { SessionArchive } from '../../src/session/archive.js';
 import { WorkspaceStore } from '../../src/workspace/store.js';
 import { latestVersion } from '../../src/upgrade/update-check.js';
 import { JobLedger } from '../../src/bot/job-ledger.js';
-import type { PermissionPolicyStore } from '../../src/bot/permission-policy-store.js';
+import type { PermissionPolicy } from '../../src/bot/permission-policy-store.js';
+import type { PermissionControl } from '../../src/bot/permission-control.js';
 import type { NotificationPreference, NotificationPreferenceStore } from '../../src/bot/notification-preference-store.js';
 import type { ReplyPolicy, ReplyPolicyStore } from '../../src/bot/reply-policy-store.js';
 import { ExecutionModeStore } from '../../src/bot/execution-mode-store.js';
@@ -168,7 +169,7 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
 
 describe('command router', () => {
   it('lets everyone inspect reply flow control and only admins persist changes', async () => {
-    let policy: ReplyPolicy = { mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 };
+    let policy: ReplyPolicy = { whileBusy: 'steer', mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 };
     let configured = false;
     const replyPolicies = {
       get: () => ({ ...policy }), isConfigured: () => configured,
@@ -185,7 +186,7 @@ describe('command router', () => {
 
     const admin = makeContext({ replyPolicies, senderId: 'admin', channel: { sendMarkdown }, accessManager: makeAccessManager({ admins: ['admin'] }) });
     await tryHandleCommand('/replies set merge=5 batch=3 interval=10 dedupe=60', admin);
-    expect(replyPolicies.set).toHaveBeenCalledWith('chat-a', { mergeWindowMs: 5_000, maxBatchSize: 3, minIntervalMs: 10_000, dedupeWindowMs: 60_000 });
+    expect(replyPolicies.set).toHaveBeenCalledWith('chat-a', { whileBusy: 'steer', mergeWindowMs: 5_000, maxBatchSize: 3, minIntervalMs: 10_000, dedupeWindowMs: 60_000 });
     await tryHandleCommand('/replies', regular);
     expect(sendMarkdown).toHaveBeenLastCalledWith('chat-a', expect.stringContaining('合并 5 秒'), { replyTo: 'msg-1' });
     await tryHandleCommand('/replies default', admin);
@@ -194,7 +195,7 @@ describe('command router', () => {
 
   it('lets a current Feishu group administrator change reply flow control', async () => {
     const replyPolicies = {
-      get: () => ({ mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 }),
+      get: () => ({ whileBusy: 'steer', mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 }),
       isConfigured: () => false,
       set: vi.fn().mockResolvedValue(undefined),
     } as unknown as ReplyPolicyStore;
@@ -209,6 +210,7 @@ describe('command router', () => {
     await tryHandleCommand('/replies set merge=5', ctx);
 
     expect(replyPolicies.set).toHaveBeenCalledWith('chat-a', {
+      whileBusy: 'steer',
       mergeWindowMs: 5_000,
       maxBatchSize: 1,
       minIntervalMs: 0,
@@ -218,7 +220,7 @@ describe('command router', () => {
 
   it('fails closed when current-group administrator verification is unavailable', async () => {
     const replyPolicies = {
-      get: () => ({ mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 }),
+      get: () => ({ whileBusy: 'steer', mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 }),
       isConfigured: () => false,
       set: vi.fn().mockResolvedValue(undefined),
     } as unknown as ReplyPolicyStore;
@@ -266,22 +268,28 @@ describe('command router', () => {
   });
 
   it('shows permission policy and restricts policy changes to admins', async () => {
-    let policy = 'ask' as 'ask' | 'allow' | 'deny';
+    let policy = 'ask' as PermissionPolicy;
     const permissionPolicies = {
-      get: () => policy,
+      get: () => policy, global: () => 'ask', inherits: () => false,
+      setGlobal: vi.fn(),
       set: vi.fn(async (_scope: string, next: typeof policy) => { policy = next; }),
-    } as unknown as PermissionPolicyStore;
+    } as unknown as PermissionControl;
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
-    const regular = makeContext({ permissionPolicies, senderId: 'user', channel: { sendMarkdown }, accessManager: makeAccessManager() });
+    const regular = makeContext({ permissions: permissionPolicies, senderId: 'user', channel: { sendMarkdown }, accessManager: makeAccessManager() });
     await tryHandleCommand('/permission allow', regular);
     expect(permissionPolicies.set).not.toHaveBeenCalled();
     expect(sendMarkdown).toHaveBeenLastCalledWith('chat-a', expect.stringContaining('仅管理员'), { replyTo: 'msg-1' });
 
-    const admin = makeContext({ permissionPolicies, senderId: 'admin', channel: { sendMarkdown }, accessManager: makeAccessManager({ admins: ['admin'] }) });
+    const admin = makeContext({ permissions: permissionPolicies, senderId: 'admin', channel: { sendMarkdown }, accessManager: makeAccessManager({ admins: ['admin'] }) });
     await tryHandleCommand('/permission deny', admin);
     expect(permissionPolicies.set).toHaveBeenCalledWith('chat-a', 'deny');
     await tryHandleCommand('/permission', admin);
-    expect(sendMarkdown).toHaveBeenLastCalledWith('chat-a', expect.stringContaining('deny'), { replyTo: 'msg-1' });
+    expect(sendMarkdown).toHaveBeenLastCalledWith('chat-a', expect.stringContaining('直接拒绝'), { replyTo: 'msg-1' });
+
+    await tryHandleCommand('/permission bypass global', regular);
+    expect(permissionPolicies.setGlobal).not.toHaveBeenCalled();
+    await tryHandleCommand('/permission bypass global', admin);
+    expect(permissionPolicies.setGlobal).toHaveBeenCalledWith('bypass');
 
     await tryHandleCommand('/permission allow chat-a:member:user', admin);
     expect(permissionPolicies.set).toHaveBeenLastCalledWith('chat-a:member:user', 'allow');
@@ -295,10 +303,10 @@ describe('command router', () => {
     const ctx = makeContext({
       senderId: 'admin',
       accessManager: makeAccessManager({ admins: ['admin'] }),
-      permissionPolicies: {
+      permissions: {
         get: () => 'ask',
         set: vi.fn().mockRejectedValue(new Error('disk full')),
-      } as unknown as PermissionPolicyStore,
+      } as unknown as PermissionControl,
       channel: { sendMarkdown },
     });
     await expect(tryHandleCommand('/permission deny', ctx)).rejects.toThrow('disk full');

@@ -1,7 +1,5 @@
 import type { Theme } from 'vitepress';
-import DefaultTheme from 'vitepress/theme';
-import './custom.css';
+import SiteLayout from './SiteLayout.vue';
+import './site.css';
 
-export default {
-  extends: DefaultTheme,
-} satisfies Theme;
+export default { Layout: SiteLayout } satisfies Theme;

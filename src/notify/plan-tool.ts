@@ -5,6 +5,7 @@ import {
   type RawToolExecution,
   type ToolPluginContext,
 } from './raw-tool.js';
+import { isPermissionPolicy, type PermissionPolicy } from '../bot/permission-policy-store.js';
 import {
   isHighRiskTool,
   planGateDenial,
@@ -49,6 +50,7 @@ export function apply(ctx: Context, config: Config = {}) {
   const policyCtx = ctx as PlanPolicyContext;
   const currentTurns = new WeakMap<object, number>();
   const approvedCalls = new WeakMap<object, number>();
+  const approvedTurns = new WeakMap<object, number>();
   const gateDisabled = planGateMode(config.mode ?? process.env.DSH_LARK_PLAN_GATE) === 'off';
 
   policyCtx.on('agent/pre-step', async (payload, next) => {
@@ -60,10 +62,11 @@ export function apply(ctx: Context, config: Config = {}) {
     if (policyDecision?.denial) {
       return { kind: 'deny', reason: policyDenialText(policyDecision.denial) };
     }
-    if (gateDisabled) return next();
-    if (!isHighRiskTool(policyCtx, execution)) return next();
+    if (gateDisabled || policyDecision?.policy === 'bypass') return next();
+    if (!isHighRiskTool(execution)) return next();
     const agent = execution.agent;
     const turn = agent ? currentTurns.get(agent) : undefined;
+    if (agent && turn !== undefined && approvedTurns.get(agent) === turn) return next();
     if (agent && turn !== undefined && approvedCalls.get(agent) === turn) {
       approvedCalls.delete(agent);
       return next();
@@ -141,6 +144,7 @@ export function apply(ctx: Context, config: Config = {}) {
         ok?: boolean;
         decision?: 'approved' | 'revise';
         feedback?: string;
+        wholeTurn?: boolean;
         error?: string;
       };
       if (!response.ok || body.ok !== true || !body.decision) {
@@ -151,12 +155,14 @@ export function apply(ctx: Context, config: Config = {}) {
       }
       if (body.decision === 'approved' && exec?.agent) {
         const turn = currentTurns.get(exec.agent);
-        if (turn !== undefined) approvedCalls.set(exec.agent, turn);
+        if (turn !== undefined) (body.wholeTurn ? approvedTurns : approvedCalls).set(exec.agent, turn);
       }
       return {
         resolved: true,
         decision: body.decision,
-        ...(body.feedback ? { feedback: body.feedback } : {}),
+        ...(body.wholeTurn
+          ? { feedback: [body.feedback, 'This approval covers the rest of this turn.'].filter(Boolean).join(' ') }
+          : body.feedback ? { feedback: body.feedback } : {}),
       };
     },
   });
@@ -165,7 +171,7 @@ export function apply(ctx: Context, config: Config = {}) {
 async function checkPermissionPolicy(
   config: Config,
   execution: PlanPolicyExecution,
-): Promise<{ policy: 'ask' | 'allow' | 'deny'; denial?: PolicyDenial } | undefined> {
+): Promise<{ policy: PermissionPolicy; denial?: PolicyDenial } | undefined> {
   const endpoint = config.policyEndpoint ?? process.env.DSH_LARK_APPROVAL_URL;
   const token = config.token ?? process.env.DSH_LARK_NOTIFY_TOKEN;
   const sessionId = (execution.agent as { session?: { id?: unknown } } | undefined)?.session?.id;
@@ -200,10 +206,6 @@ function unavailablePolicyDenial(toolName: string): PolicyDenial {
     reason: `the bridge could not verify the scope policy before tool ${toolName}`,
     toChange: 'restore the local bridge approval callback before retrying the tool',
   };
-}
-
-function isPermissionPolicy(value: unknown): value is 'ask' | 'allow' | 'deny' {
-  return value === 'ask' || value === 'allow' || value === 'deny';
 }
 
 function isPolicyDenial(value: unknown): value is PolicyDenial {

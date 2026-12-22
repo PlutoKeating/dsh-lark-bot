@@ -33,7 +33,7 @@ describe('PermissionPolicyStore', () => {
     await expect(stat(path).then((value) => value.mode & 0o777)).resolves.toBe(0o600);
   });
 
-  it('drops invalid entries and removes an override when reset to ask', async () => {
+  it('drops invalid entries, keeps an explicit ask and removes the override on reset', async () => {
     const path = await storePath();
     await writeFile(path, JSON.stringify({ schemaVersion: 1, scopes: { good: 'allow', bad: 'maybe' } }));
     const store = new PermissionPolicyStore(path);
@@ -42,7 +42,29 @@ describe('PermissionPolicyStore', () => {
     expect(store.get('bad')).toBe('ask');
     await store.set('good', 'ask');
     await store.flush();
+    expect(JSON.parse(await readFile(path, 'utf8')).scopes).toEqual({ good: 'ask' });
+    await store.set('good', undefined);
+    await store.flush();
     expect(JSON.parse(await readFile(path, 'utf8')).scopes).toEqual({});
+  });
+
+  it('follows the global default until a scope chooses for itself', async () => {
+    const path = await storePath();
+    const store = new PermissionPolicyStore(path, 'allow');
+    await store.load();
+    expect(store.get('chat-a')).toBe('allow');
+    await store.setGlobal('bypass');
+    expect(store.get('chat-a')).toBe('bypass');
+    expect(store.inherits('chat-a')).toBe(true);
+    await store.set('chat-a', 'ask');
+    expect(store.get('chat-a')).toBe('ask');
+    expect(store.inherits('chat-a')).toBe(false);
+
+    const restored = new PermissionPolicyStore(path, 'allow');
+    await restored.load();
+    expect(restored.global()).toBe('bypass');
+    expect(restored.get('chat-a')).toBe('ask');
+    expect(restored.get('chat-b')).toBe('bypass');
   });
 
   it('rolls back and reports a persistence failure', async () => {

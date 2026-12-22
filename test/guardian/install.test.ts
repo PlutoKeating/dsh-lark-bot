@@ -59,6 +59,14 @@ describe('guardian service units', () => {
     expect(cmd).toContain('start "" /b "node.exe" "C:\\app\\dist\\cli.js" guardian run');
   });
 
+  it('keeps a user name outside ASCII out of the Windows startup script', () => {
+    const cmd = windowsStartupCmd(
+      'C:\\Users\\测试\\node\\node.exe', 'c:\\users\\测试\\.dsh\\cli.js', 'C:\\Users\\测试',
+    );
+    expect(cmd).toContain('"%USERPROFILE%\\node\\node.exe" "%USERPROFILE%\\.dsh\\cli.js"');
+    expect(Buffer.from(cmd).every((byte) => byte < 128)).toBe(true);
+  });
+
   it('persists the profile mapping without touching the service manager (dry run)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-install-dry-'));
     tempDirs.push(dir);

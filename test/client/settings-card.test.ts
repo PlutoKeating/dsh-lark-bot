@@ -21,6 +21,7 @@ describe('dsh Web settings card', () => {
       'scopeConcurrency',
       'adapter',
       'notificationDefault',
+      'permissionDefault',
     ]);
     expect(SETTINGS_FIELDS.every((field) => /生效/.test(field.timing))).toBe(true);
   });
@@ -42,25 +43,44 @@ describe('dsh Web settings card', () => {
       status: 'ready',
       value: { tenant: 'feishu', adapter: 'sdk' },
       writable: false,
-      mode: 'memory',
     })).toMatch(/App ID.*远端只读/s);
   });
 
-  it('mounts through the official settings scope and keyed plugin slot', () => {
-    const scope = { getSnapshot: vi.fn(), subscribe: vi.fn(), set: vi.fn(), unset: vi.fn() };
-    const bind = vi.fn(() => scope);
-    const register = vi.fn(() => undefined);
-    const inject = vi.fn((_name: string, install: () => unknown) => install());
+  it('mounts on the bundle page only while dsh serves the bridge configuration', () => {
+    const scope = { getSnapshot: vi.fn(), subscribe: vi.fn(), mutate: vi.fn() };
+    const get = vi.fn(() => scope);
+    const unregister = vi.fn();
+    const register = vi.fn((_options: { inject(): unknown }, _component: unknown) => unregister);
+    const inject = vi.fn((_name: string, install: () => () => void) => install());
+    let serve: (() => () => void) | undefined;
+    const stopWatching = vi.fn();
+    const whileServed = vi.fn((_entries: readonly string[], install: () => () => void) => {
+      serve = install;
+      return stopWatching;
+    });
+    const disposers: Array<() => void> = [];
     apply({
-      settingsScope: { bind },
+      configForms: { get, whileServed },
       slots: { inject, register },
+      effect: (install: () => () => void) => { disposers.push(install()); },
     } as never);
-    expect(bind).toHaveBeenCalledWith({ namespace: 'dsh-lark-bot' });
-    expect(inject).toHaveBeenCalledWith('settings.plugin.item', expect.any(Function));
+
+    expect(get).toHaveBeenCalledWith('dsh-lark-bot');
+    expect(whileServed).toHaveBeenCalledWith(['dsh-lark-bot'], expect.any(Function));
+    expect(register).not.toHaveBeenCalled();
+
+    const withdraw = serve!();
+    expect(inject).toHaveBeenCalledWith('plugins.bundle.config', expect.any(Function));
     expect(register).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'settings.plugin.item',
+      name: 'plugins.bundle.config',
       key: 'dsh-lark-bot',
     }), expect.any(Function));
+    expect(register.mock.calls[0]![0].inject()).toEqual({ scope });
+
+    withdraw();
+    expect(unregister).toHaveBeenCalledOnce();
+    disposers.forEach((dispose) => { dispose(); });
+    expect(stopWatching).toHaveBeenCalledOnce();
   });
 
   it('keeps a redacted secret empty, rejects remote writes, and sends only explicit mutations', async () => {
@@ -69,19 +89,43 @@ describe('dsh Web settings card', () => {
       appSecret: '',
     }));
     expect(canSaveSnapshot({ status: 'ready', writable: false })).toBe(false);
-    const set = vi.fn().mockResolvedValue(undefined);
-    const unset = vi.fn().mockResolvedValue(undefined);
+    const mutate = vi.fn().mockResolvedValue(true);
     await saveSettingsDraft(
-      { set, unset },
+      { mutate },
       {
         value: { appId: 'cli_old', workspace: '/old', adapter: 'sdk' },
         user: { workspace: '/old' },
+        revision: 7,
       },
       { appId: 'cli_new', appSecret: '', workspace: '', adapter: 'sdk' },
     );
-    expect(set).toHaveBeenCalledTimes(1);
-    expect(set).toHaveBeenCalledWith('appId', 'cli_new');
-    expect(unset).toHaveBeenCalledWith('workspace');
-    expect(set).not.toHaveBeenCalledWith('appSecret', expect.anything());
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(mutate).toHaveBeenCalledWith([
+      { op: 'set', path: ['appId'], value: 'cli_new' },
+      { op: 'unset', path: ['workspace'] },
+    ], 7);
+  });
+
+  it('sends a typed secret, skips an unchanged form, and reports a refused save', async () => {
+    const mutate = vi.fn().mockResolvedValue(true);
+    const snapshot = {
+      value: { appId: 'cli_same', permissionDefault: 'ask' as const },
+      user: {},
+      revision: 3,
+    };
+    await saveSettingsDraft({ mutate }, snapshot, {
+      appId: 'cli_same', appSecret: '', permissionDefault: 'ask',
+    });
+    expect(mutate).not.toHaveBeenCalled();
+
+    const change = { appId: 'cli_same', appSecret: 'new-secret', permissionDefault: 'bypass' };
+    await saveSettingsDraft({ mutate }, snapshot, change);
+    expect(mutate).toHaveBeenCalledWith([
+      { op: 'set', path: ['appSecret'], value: 'new-secret' },
+      { op: 'set', path: ['permissionDefault'], value: 'bypass' },
+    ], 3);
+
+    mutate.mockResolvedValue(false);
+    await expect(saveSettingsDraft({ mutate }, snapshot, change)).rejects.toThrow('没有接受这次修改');
   });
 });

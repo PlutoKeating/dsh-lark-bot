@@ -7,10 +7,17 @@ export interface AccessSnapshot {
 }
 
 export class AccessManager {
+  private onChange: () => void = () => undefined;
+
   constructor(
     private readonly store: ConfigStore,
     private readonly profileName: string,
   ) {}
+
+  /** Called after every change, so that the connected channel follows it. */
+  subscribe(onChange: () => void): void {
+    this.onChange = onChange;
+  }
 
   snapshot(): AccessSnapshot {
     const profile = this.profile();
@@ -71,5 +78,6 @@ export class AccessManager {
       appSecret: profile.accounts.appSecret,
       access: snapshot,
     });
+    this.onChange();
   }
 }

@@ -19,7 +19,6 @@ import {
   runAgentBatch,
 } from '../../src/bridge/run-flow.js';
 import type { StreamingChannel } from '../../src/bridge/types.js';
-import { attachRunCardAnchors, RunCardAnchors } from '../../src/bridge/run-card-anchors.js';
 import { SessionStore } from '../../src/session/store.js';
 import { WorkspaceStore } from '../../src/workspace/store.js';
 
@@ -67,20 +66,19 @@ function makeChannel(): {
     async sendMarkdown(_chatId, markdown) {
       messages.push(markdown);
     },
-    async streamCard(_chatId, initial, producer) {
+    async openCard(_chatId, initial) {
       updates.push(initial);
-      await producer({
-        update: async (card) => {
-          updates.push(card);
-        },
-      });
+      return {
+        update: (card) => { updates.push(card); },
+        settle: async (card) => { updates.push(card); },
+      };
     },
   };
   return { channel, updates, messages };
 }
 
 describe('runAgentBatch', () => {
-  it.each(['sdk', 'acp', 'web'] as const)('injects secret-free %s channel context on every turn', async (adapterId) => {
+  it.each(['sdk', 'acp'] as const)('injects secret-free %s channel context on every turn', async (adapterId) => {
     let prompt = '';
     const base = fakeAdapter([{ type: 'done', sessionId: `session-${adapterId}`, terminationReason: 'normal' }]);
     const adapter = { ...base, id: adapterId, run: (options: Parameters<AgentAdapter['run']>[0]) => { prompt = options.prompt; return base.run(options); } } as AgentAdapter;
@@ -119,7 +117,7 @@ describe('runAgentBatch', () => {
 
     expect(prompt).toContain(`[Execution mode: ${executionMode}]`);
     expect(prompt).toContain(instruction);
-    expect(prompt).toContain('Do not bypass safety, permission, or plan-approval requirements');
+    expect(prompt).toContain('The mode changes neither the permission rules nor the scope');
   });
 
   it('reports durable stage checkpoints and a terminal outcome without storing hidden content', async () => {
@@ -141,7 +139,7 @@ describe('runAgentBatch', () => {
 
     expect(outcome).toBe('completed');
     expect(checkpoints.map((entry) => [entry.stage, entry.detail])).toEqual([
-      ['starting', undefined], ['thinking', undefined], ['tool', 'bash'],
+      ['starting', undefined], ['starting', undefined], ['thinking', undefined], ['tool', 'bash'],
       ['responding', undefined], ['finalizing', undefined],
     ]);
     expect(JSON.stringify(checkpoints)).not.toContain('private chain content');
@@ -353,7 +351,8 @@ describe('runAgentBatch', () => {
       replyTo: 'om_source',
     });
     expect(sent).toEqual([{ markdown: '**Final answer**', options: { replyTo: 'om_source' } }]);
-    expect(JSON.stringify(fake.updates.at(-1))).not.toContain('**Final answer**');
+    expect(JSON.stringify(fake.updates)).not.toContain('**Final answer**');
+    expect(JSON.stringify(fake.updates)).not.toContain('reasoning detail');
   });
 
   it('routes a final answer through the configured reply dispatcher seam', async () => {
@@ -373,94 +372,7 @@ describe('runAgentBatch', () => {
     expect(deliverFinalReply).toHaveBeenCalledWith('chat-batched', 'chat-batched', 'batched answer', { replyTo: 'm-source' });
   });
 
-  it('marks final delivery failure on the process card while preserving the exchange', async () => {
-    const sessions = new SessionStore(':memory:');
-    const fake = makeChannel();
-    fake.channel.sendMarkdown = async () => {
-      throw new Error('message rejected');
-    };
-    await runAgentBatch({
-      scope: 'chat-final-fail',
-      chatId: 'chat-final-fail',
-      messages: ['answer me'],
-      adapter: fakeAdapter([
-        { type: 'final_text', content: 'durable answer' },
-        { type: 'done', sessionId: 's-final', terminationReason: 'normal' },
-      ]),
-      sessions,
-      workspaces: new WorkspaceStore(':memory:'),
-      activeRuns: new ActiveRuns(),
-      channel: fake.channel,
-      defaultWorkspace: '/tmp/project',
-    });
-    expect(JSON.stringify(fake.updates.at(-1))).toContain('最终回答发送失败');
-    expect(JSON.stringify(fake.updates.at(-1))).toContain('durable answer');
-    expect(sessions.historyFor('chat-final-fail', '/tmp/project')).toContainEqual({
-      role: 'assistant',
-      content: 'durable answer',
-    });
-  });
-
-  it('delivers the final answer even when process-card updates fail', async () => {
-    const messages: string[] = [];
-    const channel: StreamingChannel = {
-      sendMarkdown: async (_chatId, markdown) => { messages.push(markdown); },
-      streamCard: async (_chatId, _initial, producer) => {
-        await producer({ update: async () => { throw new Error('card update rejected'); } });
-      },
-    };
-    await runAgentBatch({
-      scope: 'chat-card-update-fail',
-      chatId: 'chat-card-update-fail',
-      messages: ['answer me'],
-      adapter: fakeAdapter([
-        { type: 'final_text', content: 'answer survives' },
-        { type: 'done', sessionId: 's1', terminationReason: 'normal' },
-      ]),
-      sessions: new SessionStore(':memory:'),
-      workspaces: new WorkspaceStore(':memory:'),
-      activeRuns: new ActiveRuns(),
-      channel,
-      defaultWorkspace: '/tmp/project',
-    });
-    expect(messages).toEqual(['answer survives']);
-  });
-
-  it('retries with the legacy process card when collapsible delivery is rejected', async () => {
-    const messages: string[] = [];
-    const initialCards: object[] = [];
-    let attempts = 0;
-    const channel: StreamingChannel = {
-      sendMarkdown: async (_chatId, markdown) => { messages.push(markdown); },
-      streamCard: async (_chatId, initial, producer) => {
-        attempts += 1;
-        initialCards.push(initial);
-        if (attempts === 1) throw new Error('collapsible_panel unsupported');
-        await producer({ update: async () => {} });
-      },
-    };
-    await runAgentBatch({
-      scope: 'chat-legacy-card',
-      chatId: 'chat-legacy-card',
-      messages: ['answer me'],
-      adapter: fakeAdapter([
-        { type: 'thinking', delta: 'latest thought' },
-        { type: 'final_text', content: 'legacy answer' },
-        { type: 'done', sessionId: 's1', terminationReason: 'normal' },
-      ]),
-      sessions: new SessionStore(':memory:'),
-      workspaces: new WorkspaceStore(':memory:'),
-      activeRuns: new ActiveRuns(),
-      channel,
-      defaultWorkspace: '/tmp/project',
-    });
-    expect(attempts).toBe(2);
-    expect(JSON.stringify(initialCards[0])).toContain('collapsible_panel');
-    expect(JSON.stringify(initialCards[1])).not.toContain('collapsible_panel');
-    expect(messages).toEqual(['legacy answer']);
-  });
-
-  it('streams agent events into a card and clears the active run', async () => {
+  it('answers without a card when no tool ran, and clears the active run', async () => {
     const events: AgentEvent[] = [
       { type: 'system', sessionId: 'session-1', cwd: '/tmp/project', model: undefined },
       { type: 'text', delta: 'hello' },
@@ -485,7 +397,8 @@ describe('runAgentBatch', () => {
 
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBe('session-1');
     expect(activeRuns.get('chat-a')).toBeUndefined();
-    expect(fake.updates.length).toBeGreaterThan(2);
+    expect(fake.updates).toEqual([]);
+    expect(fake.messages).toEqual(['hello']);
   });
 
   it('records real usage and context events for the current scope session', async () => {
@@ -609,7 +522,7 @@ describe('runAgentBatch', () => {
     await Promise.all([runA, runB]);
   });
 
-  it('marks the card idle-timeout and stops the run after the wall-clock deadline', async () => {
+  it('reports the idle timeout and stops the run after the wall-clock deadline', async () => {
     let release: (() => void) | undefined;
     const stopped = new Promise<void>((resolve) => {
       release = resolve;
@@ -659,11 +572,8 @@ describe('runAgentBatch', () => {
     });
 
     expect(stop).toHaveBeenCalledTimes(1);
-    const lastCard = fake.updates[fake.updates.length - 1] as {
-      body?: { elements?: Array<{ content?: string }> };
-    };
-    const lastText = lastCard?.body?.elements?.map((el) => el.content ?? '').join('\n') ?? '';
-    expect(lastText).toContain('无响应');
+    const lastText = fake.messages.at(-1) ?? '';
+    expect(lastText).toContain('没有任何进展');
     expect(activeRuns.get('chat-timeout')).toBeUndefined();
   });
 
@@ -815,11 +725,8 @@ describe('runAgentBatch', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     // Survived multiple 15 ms timeout windows thanks to activity resets.
     expect(durationMs).toBeGreaterThanOrEqual(60);
-    const lastCard = fake.updates[fake.updates.length - 1] as {
-      body?: { elements?: Array<{ content?: string }> };
-    };
-    const lastText = lastCard?.body?.elements?.map((el) => el.content ?? '').join('\n') ?? '';
-    expect(lastText).toContain('无响应');
+    const lastText = fake.messages.at(-1) ?? '';
+    expect(lastText).toContain('没有任何进展');
     expect(activeRuns.get('chat-busy')).toBeUndefined();
   });
 
@@ -946,8 +853,7 @@ describe('runAgentBatch', () => {
     // The fresh-session attempt replays the transcript.
     expect(calls[1]?.prompt).toContain('my name is Bob');
     // Only the recovered final answer is sent; no failure message is surfaced.
-    expect(fake.messages).toEqual(['recovered']);
-    expect(JSON.stringify(fake.updates)).toContain('正在恢复会话状态');
+    expect(fake.messages).toEqual([expect.stringContaining('已带着聊天记录开了新会话'), 'recovered']);
     expect(JSON.stringify(fake.updates)).not.toContain('id collision');
     expect(JSON.stringify(fake.updates)).not.toContain('agent 失败');
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBeUndefined();
@@ -1085,8 +991,7 @@ describe('runAgentBatch', () => {
     expect(calls[0]?.sessionId).toBe('session-1');
     expect(calls[1]?.sessionId).toBeUndefined();
     // Only the recovered final answer is sent; no hard failure is surfaced.
-    expect(fake.messages).toEqual(['recovered via error event']);
-    expect(JSON.stringify(fake.updates)).toContain('正在恢复会话状态');
+    expect(fake.messages).toEqual([expect.stringContaining('已带着聊天记录开了新会话'), 'recovered via error event']);
     expect(JSON.stringify(fake.updates)).not.toContain('id collision');
     expect(JSON.stringify(fake.updates)).not.toContain('agent 失败');
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBeUndefined();
@@ -1145,8 +1050,8 @@ describe('runAgentBatch', () => {
     expect(outcome).toBe('failed');
     expect(calls).toEqual([{ sessionId: 'session-1' }]);
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBe('session-1');
-    const lastCard = JSON.stringify(fake.updates[fake.updates.length - 1]);
-    expect(lastCard).toContain('Agent 运行失败');
+    const lastCard = fake.messages.at(-1);
+    expect(lastCard).toContain('运行失败');
     expect(lastCard).not.toContain('思考中');
   });
 
@@ -1190,8 +1095,8 @@ describe('runAgentBatch', () => {
 
     expect(outcome).toBe('failed');
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBe('session-1');
-    const lastCard = JSON.stringify(fake.updates[fake.updates.length - 1]);
-    expect(lastCard).toContain('Agent 运行失败');
+    const lastCard = fake.messages.at(-1);
+    expect(lastCard).toContain('运行失败');
     expect(lastCard).not.toContain('思考中');
   });
 
@@ -1249,14 +1154,9 @@ describe('runAgentBatch', () => {
 
     // Only one attempt: a mid-task failure is not a session-level problem.
     expect(calls).toHaveLength(1);
-    // The error is rendered on the run card, not reported as a hard failure.
-    expect(fake.messages).toHaveLength(0);
-    const lastCard = fake.updates[fake.updates.length - 1] as {
-      body?: { elements?: Array<{ content?: string }> };
-    };
-    const lastText = lastCard?.body?.elements?.map((el) => el.content ?? '').join('\n') ?? '';
-    expect(lastText).toContain('Agent 运行失败');
-    expect(lastText).not.toContain('upstream provider failed mid-task');
+    // What was already said stays, and the reason is not hidden.
+    expect(fake.messages).toEqual(['working…', expect.stringContaining('运行失败')]);
+    expect(fake.messages[1]).toContain('upstream provider failed mid-task');
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBe('session-1');
   });
 
@@ -1311,7 +1211,7 @@ describe('runAgentBatch', () => {
     ]);
     expect(sessions.metricsFor('chat-a', '/tmp/project')).toEqual({ inputTokens: 12, outputTokens: 4 });
     const text = fake.messages.join('\n');
-    expect(text).toContain('已归档并重置');
+    expect(text).toContain('已重置');
     expect(text).toContain('_archived-sessions');
   });
 
@@ -1439,8 +1339,8 @@ describe('runAgentBatch', () => {
             runId: options.runId,
             events: (async function* () {
               yield { type: 'system', sessionId, cwd: '/tmp/project', model: undefined };
-              yield { type: 'done', sessionId, terminationReason: 'normal' };
               await gate;
+              yield { type: 'done', sessionId, terminationReason: 'normal' };
             })(),
             stop: vi.fn().mockResolvedValue(undefined),
             waitForExit: async () => true,
@@ -1478,7 +1378,7 @@ describe('runAgentBatch', () => {
       maxConcurrency: 2,
     });
 
-    expect(activeRuns.count('chat-a')).toBe(2);
+    await vi.waitFor(() => expect(activeRuns.count('chat-a')).toBe(2));
     release?.();
     await Promise.all([first, second]);
 
@@ -1487,7 +1387,7 @@ describe('runAgentBatch', () => {
     expect(activeRuns.count('chat-a')).toBe(0);
   });
 
-  it('rejects runs beyond the configured scope concurrency cap', async () => {
+  it('waits for a free slot instead of refusing the message', async () => {
     const sessions = new SessionStore(':memory:');
     const workspaces = new WorkspaceStore(':memory:');
     const activeRuns = new ActiveRuns();
@@ -1509,10 +1409,10 @@ describe('runAgentBatch', () => {
     activeRuns.set('chat-a', { runId: 'run-0', stop: vi.fn() });
 
     const fake = makeChannel();
-    await runAgentBatch({
+    const outcome = runAgentBatch({
       scope: 'chat-a',
       chatId: 'chat-a',
-      messages: ['blocked'],
+      messages: ['waiting'],
       adapter,
       sessions,
       workspaces,
@@ -1522,8 +1422,37 @@ describe('runAgentBatch', () => {
       maxConcurrency: 1,
     });
 
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(run).not.toHaveBeenCalled();
-    expect(fake.messages[0]).toContain('上限');
+    await activeRuns.interrupt('chat-a');
+    await expect(outcome).resolves.toBe('completed');
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('does not write a run into a conversation the user cleared meanwhile', async () => {
+    const sessions = new SessionStore(':memory:');
+    const adapter = {
+      id: 'dsh', displayName: 'DeepSeek Harness', isAvailable: async () => true,
+      checkAvailability: async () => ({ ok: true, error: undefined, version: 'test' }),
+      run: () => ({
+        runId: 'run-1',
+        events: (async function* () {
+          yield { type: 'text', delta: 'old answer' };
+          sessions.clear('chat-a', '/tmp/project');
+          yield { type: 'system', sessionId: 'session-old', cwd: '/tmp/project', model: 'm' };
+          yield { type: 'done', sessionId: undefined, terminationReason: 'interrupted' };
+        })(),
+        stop: vi.fn(),
+        waitForExit: async () => true,
+      }),
+    } as unknown as AgentAdapter;
+    await runAgentBatch({
+      scope: 'chat-a', chatId: 'chat-a', messages: ['old question'], adapter, sessions,
+      workspaces: new WorkspaceStore(':memory:'), activeRuns: new ActiveRuns(),
+      channel: makeChannel().channel, defaultWorkspace: '/tmp/project',
+    });
+    expect(sessions.historyFor('chat-a', '/tmp/project')).toEqual([]);
+    expect(sessions.scopeForSession('session-old')).toBeUndefined();
   });
 
   it('injects role persona/rules into the prompt and keeps the model route', async () => {
@@ -1584,69 +1513,6 @@ describe('runAgentBatch', () => {
     expect(prompt).toContain('do it');
   });
 
-  it('re-anchors the running process card to the tail when an interim bubble is delivered', async () => {
-    const reanchor = vi.fn(async () => 'card-2');
-    let streamCardStarted: () => void;
-    const started = new Promise<void>((resolve) => {
-      streamCardStarted = resolve;
-    });
-    const channel: StreamingChannel = {
-      async sendMarkdown(_chatId, markdown) {
-        void markdown;
-      },
-      async streamCard(_chatId, initial, producer) {
-        void initial;
-        streamCardStarted!();
-        await producer({
-          update: async () => undefined,
-          reanchor: reanchor,
-        });
-      },
-    };
-    const anchors = new RunCardAnchors();
-    const wrapped = attachRunCardAnchors(channel, anchors);
-
-    // The run yields one text delta (state -> running), then parks on `gate`
-    // until the test releases it, so the in-flight state is deterministic.
-    let gate!: () => void;
-    const gatePromise = new Promise<void>((resolve) => {
-      gate = resolve;
-    });
-    const adapter = fakeAdapter([
-      { type: 'text', delta: 'working' },
-    ]);
-    adapter.run = () => ({
-      runId: 'run-reanchor',
-      events: (async function* () {
-        yield { type: 'text', delta: 'working' };
-        await gatePromise;
-        yield { type: 'done', sessionId: 'session-reanchor', terminationReason: 'normal' };
-      })(),
-      stop: vi.fn().mockResolvedValue(undefined),
-      waitForExit: async () => true,
-    });
-
-    const runPromise = runAgentBatch({
-      scope: 'reanchor', chatId: 'reanchor', messages: ['go'], adapter,
-      sessions: new SessionStore(':memory:'), workspaces: new WorkspaceStore(':memory:'),
-      activeRuns: new ActiveRuns(), channel: wrapped, defaultWorkspace: '/tmp/project',
-      runCardAnchors: anchors,
-    });
-    await started;
-    // Once the text event is consumed the run is 'running'; park on the gate, then
-    // deliver an interim bubble that must pull the card to the tail.
-    const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-    await tick();
-    await tick();
-    await wrapped.sendMarkdown('reanchor', 'mid-run progress');
-    expect(reanchor).toHaveBeenCalledTimes(1);
-
-    // Releasing the gate finalizes the run; the final answer (terminal done) must
-    // NOT pull the card again.
-    gate();
-    await runPromise;
-    expect(reanchor).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe('approvalHandlerFor', () => {
@@ -1866,8 +1732,8 @@ describe('interim text bubbles (issue #95)', () => {
       ], fake.channel),
     );
     // "Hello world" was flushed as an interim bubble; the final answer is only
-    // the remaining " Done" — never a re-send of the whole output.
-    expect(fake.messages).toEqual(['Hello world', ' Done']);
+    // the remaining "Done" — never a re-send of the whole output.
+    expect(fake.messages).toEqual(['Hello world', 'Done']);
   });
 
   it('keeps a single uninterrupted answer as one final bubble', async () => {
@@ -1883,58 +1749,4 @@ describe('interim text bubbles (issue #95)', () => {
     expect(fake.messages).toEqual(['The answer.']);
   });
 
-  it('flushes an interim bubble after a pause in the stream', async () => {
-    vi.useFakeTimers();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    const adapter: AgentAdapter = {
-      id: 'dsh',
-      displayName: 'DeepSeek Harness',
-      async isAvailable() {
-        return true;
-      },
-      async checkAvailability() {
-        return { ok: true, error: undefined, version: 'test' };
-      },
-      run(): AgentRun {
-        return {
-          runId: 'run-pause',
-          events: (async function* () {
-            yield { type: 'system', sessionId: 's', cwd: '/tmp/project', model: undefined };
-            yield { type: 'text', delta: 'part one' };
-            await gate;
-            yield { type: 'done', sessionId: 's', terminationReason: 'normal' };
-          })(),
-          stop: vi.fn().mockResolvedValue(undefined),
-          waitForExit: async () => true,
-        };
-      },
-    };
-    const fake = makeChannel();
-    const settled = runAgentBatch({
-      ...baseInput('chat-pause', [], fake.channel),
-      adapter,
-      interimDebounceMs: 500,
-    });
-    // Let the consume loop reach the gate, then pass the pause threshold.
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(700);
-    expect(fake.messages).toContain('part one');
-    release();
-    await settled;
-    // The final answer holds nothing further: the flushed text is the tail.
-    expect(fake.messages).toEqual(['part one']);
-  });
-
-  it('does not emit a straggler interim bubble after the run errors', async () => {
-    const fake = makeChannel();
-    await runAgentBatch(
-      baseInput('chat-err', [
-        { type: 'system', sessionId: 's', cwd: '/tmp/project', model: undefined },
-        { type: 'text', delta: 'before the failure' },
-        { type: 'error', message: 'boom', terminationReason: 'failed' },
-      ], fake.channel),
-    );
-    expect(fake.messages).not.toContain('before the failure');
-  });
 });

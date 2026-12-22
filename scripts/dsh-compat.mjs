@@ -19,8 +19,6 @@ export function readDshCompatibility() {
   return {
     harness: get('harness'),
     sdkClient: get('sdkClient'),
-    sdkServer: get('sdkServer'),
-    acp: get('acp'),
     node: get('node'),
     verifiedAt: get('verifiedAt'),
     packageSdkClient: packageJson.dependencies?.['@deepseek-ai/dsh-sdk-client'],

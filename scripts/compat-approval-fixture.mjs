@@ -5,16 +5,22 @@
  * responses with the production approval handler so protocol drift fails in
  * seconds, before the networked dsh probe is needed.
  */
-export function resolveCompatApprovalRequest(request) {
+export function resolveCompatApprovalRequest(request, policy = 'ask') {
   if (request.policyCheckOnly === true) {
     return {
       kind: 'policy-check',
-      response: { ok: true, policy: 'ask' },
+      response: { ok: true, policy },
     };
   }
   if (request.lowRisk === true) {
     return {
       kind: 'low-risk',
+      response: { ok: true, outcome: 'allowed-once' },
+    };
+  }
+  if (policy === 'bypass') {
+    return {
+      kind: 'bypassed',
       response: { ok: true, outcome: 'allowed-once' },
     };
   }

@@ -20,10 +20,8 @@ describe('loadRuntimeEnv', () => {
     expect(env.groupPollMs).toBe(3_000);
     expect(env.botHandoffMax).toBe(6);
     expect(env.notificationDefault).toBe('off');
-    expect(env.sessionProjectionEnabled).toBe(true);
-    expect(env.sessionBackfillMessages).toBe(20);
-    expect(env.sessionBackfillBytes).toBe(64 * 1024);
-    expect(env.sessionStreamUpdateMs).toBe(800);
+    expect(env.permissionDefault).toBe('ask');
+    expect(env.adapterMode).toBe('sdk');
     expect(env.heartbeatMs).toBe(5_000);
     expect(env.guardianDisabled).toBe(false);
     expect(env.guardianProfile).toBe('dsh-lark');
@@ -112,20 +110,20 @@ describe('loadRuntimeEnv', () => {
     );
   });
 
-  it('parses session projection limits and honors the deprecated web-push disable alias', () => {
-    const env = loadRuntimeEnv({
-      DSH_LARK_SESSION_PROJECTION: '1',
-      DSH_LARK_SESSION_BACKFILL_MESSAGES: '12',
-      DSH_LARK_SESSION_BACKFILL_BYTES: '8192',
-      DSH_LARK_SESSION_STREAM_UPDATE_MS: '1200',
-    });
-    expect(env.sessionProjectionEnabled).toBe(true);
-    expect(env.sessionBackfillMessages).toBe(12);
-    expect(env.sessionBackfillBytes).toBe(8192);
-    expect(env.sessionStreamUpdateMs).toBe(1200);
-    expect(loadRuntimeEnv({ DSH_LARK_WEB_PUSH: '0' }).sessionProjectionEnabled).toBe(false);
-    expect(() => loadRuntimeEnv({ DSH_LARK_SESSION_STREAM_UPDATE_MS: '399' })).toThrow(
-      /DSH_LARK_SESSION_STREAM_UPDATE_MS/,
+  it('parses every permission default and rejects unknown policies', () => {
+    for (const policy of ['ask', 'allow', 'deny', 'bypass'] as const) {
+      expect(loadRuntimeEnv({ DSH_LARK_PERMISSION_DEFAULT: policy }).permissionDefault).toBe(policy);
+    }
+    expect(loadRuntimeEnv({ DSH_LARK_PERMISSION_DEFAULT: ' ' }).permissionDefault).toBe('ask');
+    expect(() => loadRuntimeEnv({ DSH_LARK_PERMISSION_DEFAULT: 'yolo' })).toThrow(
+      /DSH_LARK_PERMISSION_DEFAULT/,
     );
+  });
+
+  it('runs a leftover web adapter setting on sdk and rejects unknown adapters', () => {
+    expect(loadRuntimeEnv({ DSH_LARK_ADAPTER: 'web' }).adapterMode).toBe('sdk');
+    expect(loadRuntimeEnv({ DSH_LARK_ADAPTER: 'acp' }).adapterMode).toBe('acp');
+    expect(loadRuntimeEnv({ DSH_LARK_ADAPTER: 'headless' }).adapterMode).toBe('headless');
+    expect(() => loadRuntimeEnv({ DSH_LARK_ADAPTER: 'desktop' })).toThrow(/DSH_LARK_ADAPTER/);
   });
 });

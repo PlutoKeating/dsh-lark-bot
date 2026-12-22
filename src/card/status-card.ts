@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { PermissionPolicy } from '../bot/permission-policy-store.js';
 import type { SessionMetrics } from '../session/store.js';
 import type { NotificationPreference } from '../bot/notification-preference-store.js';
 import type { ReplyPolicy } from '../bot/reply-policy-store.js';
@@ -9,12 +11,11 @@ export interface StatusCardInput {
   cwd: string;
   model: string;
   sessionId: string | undefined;
-  projection?: { sessionId: string; lastProjectedSeq: number };
   activeRunIds: string[];
   version: string;
   isolation: string;
   executionMode?: ExecutionMode;
-  permissionPolicy?: 'ask' | 'allow' | 'deny';
+  permissionPolicy?: PermissionPolicy;
   notificationPreference?: NotificationPreference;
   /** Enabled outbound notification channel ids (issue #113). */
   notificationChannels?: string[];
@@ -72,11 +73,6 @@ function statusCardMarkdownFor(input: StatusCardInput, locale: CardLocale): stri
     `📁 **cwd**：\`${input.cwd}\``,
     `🤖 **model**：\`${input.model}\``,
     `🔗 **session**：\`${input.sessionId ?? (zh ? '暂无' : 'Unavailable')}\``,
-    ...(input.projection
-      ? [zh
-          ? `📡 **显式投影绑定**：\`${input.projection.sessionId}\` · cursor \`${input.projection.lastProjectedSeq}\``
-          : `📡 **Explicit projection binding**: \`${input.projection.sessionId}\` · cursor \`${input.projection.lastProjectedSeq}\``]
-      : [zh ? '📴 **显式投影绑定**：未绑定' : '📴 **Explicit projection binding**: unbound']),
     zh ? `🏃 **运行状态**：${runs}` : `🏃 **Runs**: ${runs}`,
     `🔒 **isolation**：\`${input.isolation}\``,
     zh ? `🎚️ **执行模式**：\`${input.executionMode ?? 'balanced'}\`` : `🎚️ **Execution mode**: \`${input.executionMode ?? 'balanced'}\``,
@@ -121,6 +117,8 @@ export function statusCardMarkdownEnglish(input: StatusCardInput): string {
 }
 
 export function renderStatusCard(input: StatusCardInput): object {
+  // Without it the Feishu SDK takes a second refresh for a redelivered first one.
+  const version = randomUUID().slice(0, 8);
   const body = (locale: CardLocale) => ({
       elements: [
         { tag: 'markdown', content: statusCardMarkdownFor(input, locale) },
@@ -140,9 +138,22 @@ export function renderStatusCard(input: StatusCardInput): object {
                   type: 'primary',
                   value: {
                     cmd: 'status-refresh',
+                    version,
                     scope: input.scope,
                     isolation: input.isolation,
                   },
+                },
+              ],
+            },
+            {
+              tag: 'column',
+              width: 'auto',
+              vertical_align: 'center',
+              elements: [
+                {
+                  tag: 'button',
+                  text: { tag: 'plain_text', content: locale === 'zh_cn' ? '🎛 控制台' : '🎛 Console' },
+                  value: { cmd: 'console', version, line: '/menu', scope: input.scope },
                 },
               ],
             },

@@ -1,6 +1,8 @@
 export type AgentEvent =
   | { type: 'system'; sessionId: string | undefined; cwd: string | undefined; model: string | undefined }
   | { type: 'text'; delta: string }
+  /** The current text segment is complete and can be shown as one message. */
+  | { type: 'text_end' }
   | { type: 'final_text'; content: string }
   | { type: 'thinking'; delta: string }
   | { type: 'tool_use'; id: string; name: string; input: unknown }
@@ -13,6 +15,13 @@ export type AgentEvent =
       cacheWriteTokens?: number;
       costUsd?: number;
     }
+  /** A model attempt failed and will be retried: unfinished text and unstarted tools are void. */
+  | { type: 'attempt_discarded'; toolIds: string[] }
+  /** A steered user message entered the conversation before the next model step. */
+  | { type: 'steered'; text: string }
+  /** Work that has no visible output of its own (for example a running subagent). */
+  | { type: 'activity' }
+  | { type: 'notice'; notice: 'model-retry' | 'max-tokens' }
   | { type: 'context_usage'; usedTokens: number; contextWindow: number }
   | { type: 'done'; sessionId: string | undefined; terminationReason: 'normal' | 'interrupted' | 'timeout' }
   | { type: 'error'; message: string; terminationReason: 'failed' | 'interrupted' | 'timeout' };
@@ -59,13 +68,66 @@ export interface AgentRunOptions {
     scope: string;
     workspaceCwd: string;
   };
-  /** ACP approval channel: invoked when the agent requests a one-shot permission. */
+  /** Whether to run without a sandbox and any approval prompt; read again whenever the policy changes. */
+  bypassPermissions?: () => boolean;
+  /** Runtime approval channel: invoked when the agent requests a one-shot permission. */
   onApprovalRequest?: (request: ApprovalRequest) => Promise<ApprovalOutcome>;
+  /** Runtime question channel (dsh `user-question/ask`); undefined means dismissed. */
+  onUserQuestion?: (request: UserQuestionRequest) => Promise<UserQuestionAnswer[] | undefined>;
+}
+
+export interface UserQuestion {
+  id: string;
+  question: string;
+  options: ReadonlyArray<{ label: string; description?: string }>;
+  multiSelect: boolean;
+}
+
+export interface UserQuestionRequest {
+  requestId: string;
+  sessionId: string;
+  questions: readonly UserQuestion[];
+  signal: AbortSignal;
+}
+
+export interface UserQuestionAnswer {
+  id: string;
+  selected: string[];
+  custom?: string;
+}
+
+/** A turn dsh started by itself, e.g. after a background job or subagent finished. */
+export interface FollowUpRun {
+  runtimeKey: string;
+  sessionId: string;
+  cwd: string;
+  provider: string;
+  model: string;
+  run: AgentRun;
+}
+
+export interface SteerInput {
+  /** Exact text delivered to the model. */
+  prompt: string;
+  /** Short form shown in the process card. */
+  display: string;
+  images?: readonly string[];
+}
+
+export interface SteerReceipt {
+  /** `inserted` once the model sees the message, `dropped` when the run ended first. */
+  settled: Promise<'inserted' | 'dropped'>;
 }
 
 export interface AgentRun {
   readonly runId: string;
   readonly events: AsyncIterable<AgentEvent>;
+  /**
+   * Insert a user message before the running turn's next model step, i.e.
+   * between tool calls. Resolves to undefined when the run can no longer take
+   * it; the caller then handles the message as an ordinary new prompt.
+   */
+  steer?(input: SteerInput): Promise<SteerReceipt | undefined>;
   stop(): Promise<void>;
   waitForExit(timeoutMs: number): Promise<boolean>;
 }
@@ -81,7 +143,7 @@ export interface AgentAdapter {
   readonly displayName: string;
   /**
    * Whether `run()` natively resumes the session identified by
-   * `options.sessionId` (the SDK and web adapters do). ACP / headless always
+   * `options.sessionId` (the SDK adapter does). ACP / headless always
    * start a fresh session, so the bridge replays the scope transcript into the
    * prompt for them instead.
    */
@@ -97,6 +159,12 @@ export interface AgentAdapter {
   isAvailable(): Promise<boolean>;
   checkAvailability(): Promise<AgentAvailability>;
   run(options: AgentRunOptions): AgentRun;
+  /** Apply `bypassPermissions` again to every open session, running or idle. */
+  refreshPermissions?(): Promise<void>;
+  /** Map a subagent session to the conversation it works for. */
+  rootSessionId?(sessionId: string): string;
+  /** Observe turns that start without a bridge prompt so their output is not lost. */
+  onFollowUp?(listener: (followUp: FollowUpRun) => void): () => void;
   /** Optional teardown hook called on bridge shutdown. */
   dispose?(): Promise<void>;
 }

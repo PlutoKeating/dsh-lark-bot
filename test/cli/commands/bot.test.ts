@@ -17,14 +17,6 @@ const running = (name: string): ServiceStatus => ({
 });
 
 describe('bot instance commands', () => {
-  it('rejects shared Web adapter mode for additional instances', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-bot-web-'));
-    roots.push(root);
-    await expect(runBotCommand('add', { name: 'reviewer' }, {
-      env: { DSH_LARK_HOME: root, DSH_LARK_ADAPTER: 'web' },
-    })).rejects.toThrow('不支持共享 Web adapter');
-  });
-
   it('does not let fleet lifecycle remove the existing primary bot', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-bot-primary-'));
     roots.push(root);

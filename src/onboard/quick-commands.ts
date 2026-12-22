@@ -1,72 +1,61 @@
-/** Simple bilingual pair used by the quick-command catalog. */
-export interface BilingualPair {
+import type { LarkChannel } from '@larksuite/channel';
+import { log } from '../core/logger.js';
+
+export interface QuickCommand {
+  /** Command name without the leading slash. */
+  name: string;
   zh: string;
   en: string;
 }
 
-export interface QuickCommand {
-  /** The slash command name (without the leading `/`). */
-  name: string;
-  /** Short bilingual description shown in the picker. */
-  description: BilingualPair;
-  /** The default argument template shown after `/name `. */
-  args?: string;
-}
-
-export interface QuickCommandRegistration {
-  ok: boolean;
-  registered: number;
-  /** Manual steps when the programmatic registration could not run. */
-  manualSteps?: string;
-  detail?: string;
-}
-
-/** The bridges quick-command catalog (kept in sync with the command router). */
+/** The commands offered when a user types `/` in Feishu; everything else is in the console. */
 export const QUICK_COMMANDS: readonly QuickCommand[] = [
-  { name: 'channels', description: { zh: '管理出站通知渠道（扫码即建）', en: 'Manage outbound notification channels (scan-to-bind)' }, args: 'list|add --qr <wechat|qq|telegram>' },
-  { name: 'config', description: { zh: '模型 / 供应商 / 凭据卡', en: 'Model / provider / credential card' } },
-  { name: 'provider', description: { zh: '供应商管理', en: 'Provider management' } },
-  { name: 'key', description: { zh: '凭据管理', en: 'Credential management' } },
-  { name: 'model', description: { zh: '模型选择', en: 'Model selection' } },
-  { name: 'role', description: { zh: '角色切换 / 绑定', en: 'Role switch / bind' } },
-  { name: 'mode', description: { zh: '任务强度', en: 'Task mode' } },
-  { name: 'session', description: { zh: '浏览 / 绑定会话', en: 'Browse / bind a session' } },
-  { name: 'status', description: { zh: '状态卡', en: 'Status card' } },
-  { name: 'invite', description: { zh: '访问白名单 / 管理员', en: 'Access allowlist / admin' } },
+  { name: 'menu', zh: '打开控制台', en: 'Open the console' },
+  { name: 'stop', zh: '停止当前任务', en: 'Stop the running task' },
+  { name: 'new', zh: '开始新会话', en: 'Start a new session' },
+  { name: 'status', zh: '查看状态', en: 'Show status' },
+  { name: 'config', zh: '模型和密钥', en: 'Models and credentials' },
+  { name: 'permission', zh: '查看权限', en: 'Show permissions' },
 ];
 
-/**
- * Attempt to register the quick-command catalog with a Feishu app. Without a
- * verified Open Platform contract this always reports a graceful skip and hands
- * back manual steps instead of failing the bridge.
- */
-export async function registerQuickCommands(
-  options: { appId: string; userToken?: string; apiBase?: string },
-): Promise<QuickCommandRegistration> {
-  if (!options.userToken) {
-    return {
-      ok: false,
-      registered: 0,
-      manualSteps:
-        '飞书开放平台应用需先启用「快捷指令/快捷菜单」能力；可在开放平台或飞书客户端中将上方命令登记为快捷指令。',
-      detail: 'requires an app-manager user token and a verified quick-command Open Platform contract',
-    };
-  }
-  // Programmatic registration against the live Open Platform contract.
-  return {
-    ok: false,
-    registered: 0,
-    manualSteps:
-      `在飞书开放平台（应用 ${options.appId}）的快捷指令配置中登记：\n` +
-      QUICK_COMMANDS.map((command) => `  - /${command.name}`).join('\n'),
-    detail: 'quick-command panel registration requires maintainer contract verification',
-  };
+const ENDPOINT = '/open-apis/application/v7/app_slash_commands';
+
+interface SlashCommandsResponse {
+  code?: number;
+  msg?: string;
+  data?: { items?: Array<{ command?: string }>; commands?: Array<{ command?: string }> };
 }
 
-/** Stable bilingual synopsis for the `/help` surface. */
-export function quickCommandSynopsis(): BilingualPair {
-  return {
-    zh: QUICK_COMMANDS.map((command) => `\`/${command.name}${command.args ? ` ${command.args}` : ''}\``).join(' · '),
-    en: QUICK_COMMANDS.map((command) => `\`/${command.name}${command.args ? ` ${command.args}` : ''}\``).join(' · '),
-  };
+/**
+ * Add the bot's commands to the `/` panel. The API is still rolling out and
+ * needs its own scope, so apps without it keep working through the console.
+ */
+export async function registerQuickCommands(
+  client: Pick<LarkChannel['rawClient'], 'request'>,
+): Promise<{ registered: string[] } | { unavailable: string }> {
+  try {
+    const listed = expectOk(await client.request<SlashCommandsResponse>({ method: 'GET', url: ENDPOINT }));
+    const known = new Set((listed.data?.items ?? listed.data?.commands ?? [])
+      .map(({ command }) => command?.replace(/^\//u, '')));
+    const missing = QUICK_COMMANDS.filter(({ name }) => !known.has(name));
+    for (const { name, zh, en } of missing) {
+      expectOk(await client.request<SlashCommandsResponse>({
+        method: 'POST',
+        url: ENDPOINT,
+        data: { command: name, description: { default_value: zh, i18n: { zh_cn: zh, en_us: en } } },
+      }));
+    }
+    return { registered: missing.map(({ name }) => name) };
+  } catch (error) {
+    const unavailable = error instanceof Error ? error.message : String(error);
+    log.info('quick-commands', 'unavailable', { reason: unavailable });
+    return { unavailable };
+  }
+}
+
+function expectOk(response: SlashCommandsResponse): SlashCommandsResponse {
+  if (response.code !== undefined && response.code !== 0) {
+    throw new Error(`Feishu slash commands failed (${response.code}): ${response.msg ?? 'unknown error'}`);
+  }
+  return response;
 }

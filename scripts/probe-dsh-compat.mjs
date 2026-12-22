@@ -1,28 +1,24 @@
 #!/usr/bin/env node
 // Real availability probe for the pinned DeepSeek Harness matrix.
 //
-// Boots a scratch DSH_HOME with the exact pinned `@deepseek-ai/dsh` +
-// `@deepseek-ai/dsh-base`, seeds a minimal bot profile, then runs
-// `dist/cli.js doctor` with DSH_LARK_ADAPTER=sdk. The doctor builds the real
-// SDK adapter: it creates the JSON-RPC runtime profile, pnpm-installs
-// `@deepseek-ai/dsh-sdk-jsonrpc-server` at the pinned version, discovers the
-// harness binary and performs a real SDK initialize round-trip.
+// Boots a scratch DSH_HOME with the exact pinned `@deepseek-ai/dsh`, seeds a
+// minimal bot profile, then checks the built bridge against it: `doctor` with
+// both runtimes, an ACP task with a permission callback, and every kind of turn
+// the SDK adapter relies on (see probe-bridge-adapter.mjs). Models are a local
+// fixture, so the probe needs the npm registry but no API key.
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable as NodeReadable, Writable as NodeWritable } from 'node:stream';
-import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import {
   ClientSideConnection,
   ndJsonStream,
   PROTOCOL_VERSION,
 } from '@agentclientprotocol/sdk';
-import { Context } from '@deepseek-ai/cordis';
 import { resolveCompatApprovalRequest } from './compat-approval-fixture.mjs';
 import { readDshCompatibility, rootDir } from './dsh-compat.mjs';
 
@@ -35,11 +31,38 @@ const textResponse = (text) => [
 
 const MAX_FIXTURE_MODEL_REQUESTS = 32;
 
-async function startCompatServer() {
+const toolResponse = (id, name, args) => [
+  JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, index: 0, finish_reason: null }] }),
+  JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
+  '[DONE]',
+];
+
+/** Turns that run with every check bypassed: steering, interruption and bypass itself. */
+function bypassedTurn(input, outsideFile) {
+  if (input.includes('Continue after interruption.')) return textResponse('interrupt-resume-ok');
+  if (input.includes('Verify interruption.')) {
+    return toolResponse('compat-interrupt', 'bash', { command: 'sleep 30', description: 'Wait to be interrupted' });
+  }
+  if (input.includes('Verify steering.')) {
+    if (input.includes('compat-steer-marker')) return textResponse('steer-ok');
+    return input.includes('compat-steer-bash')
+      ? textResponse('steer-missed')
+      : toolResponse('compat-steer-bash', 'bash', { command: 'sleep 1', description: 'Wait for a message' });
+  }
+  if (input.includes('Verify bypass.')) {
+    return input.includes('compat-bypass-bash')
+      ? textResponse('bypass-ok')
+      : toolResponse('compat-bypass-bash', 'bash', { command: `touch '${outsideFile}'`, description: 'Write outside the workspace' });
+  }
+  return undefined;
+}
+
+async function startCompatServer(outsideFile) {
   const notifications = [];
   const questions = [];
   const plans = [];
   const approvals = [];
+  let bypassed = false;
   const policyChecks = [];
   const lowRiskApprovals = [];
   const modelRequests = [];
@@ -67,10 +90,10 @@ async function startCompatServer() {
       }
       if (request.url === '/approval') {
         const approval = JSON.parse(raw);
-        const route = resolveCompatApprovalRequest(approval);
+        const route = resolveCompatApprovalRequest(approval, bypassed ? 'bypass' : 'ask');
         if (route.kind === 'policy-check') policyChecks.push(approval);
         else if (route.kind === 'low-risk') lowRiskApprovals.push(approval);
-        else approvals.push(approval);
+        else if (route.kind === 'approval') approvals.push(approval);
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify(route.response));
         return;
@@ -91,6 +114,7 @@ async function startCompatServer() {
         return;
       }
       const serializedInput = JSON.stringify(modelInput);
+      bypassed = bypassedTurn(serializedInput, outsideFile) !== undefined;
       const hasNativeImage = serializedInput.includes('data:image/png;base64') ||
         serializedInput.includes('"image_url"');
       const isAcpTask = serializedInput.includes('Verify ACP text task and approval.');
@@ -123,7 +147,7 @@ async function startCompatServer() {
       const hasGateExecution = serializedInput.includes('compat-gate-bash') &&
         serializedInput.includes('compat-gate-ok');
       const hasNotifyResult = serializedInput.includes('Message sent to compat-chat');
-      const events = hasNativeImage
+      const events = bypassedTurn(serializedInput, outsideFile) ?? (hasNativeImage
         ? textResponse('acp-image-ok')
         : isAcpTask && hasAcpToolCall
           ? textResponse('acp-task-approval-ok')
@@ -203,7 +227,7 @@ async function startCompatServer() {
             JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-call', type: 'function', function: { name: 'lark_notify', arguments: '{"text":"compat tool"}' } }] }, index: 0, finish_reason: null }] }),
             JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
             '[DONE]',
-          ];
+          ]);
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       for (const event of events) response.write(`data: ${event}\n\n`);
       response.end();
@@ -327,83 +351,6 @@ async function probeAcpRuntime({ harnessBin, workspace, env, modelRequests }) {
   }
 }
 
-async function probeSqliteMigrationBoundary({ profilesRoot, root }) {
-  const sqliteDir = join(root, 'sqlite-rc7');
-  const databasePath = join(sqliteDir, 'sessions.db');
-  await mkdir(sqliteDir, { recursive: true, mode: 0o700 });
-  const database = new DatabaseSync(databasePath);
-  database.exec(`
-    PRAGMA application_id = 1146308688;
-    PRAGMA user_version = 15;
-    CREATE TABLE persistence_state (
-      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-      store_id TEXT NOT NULL
-    ) STRICT;
-    CREATE TABLE sessions (
-      id TEXT PRIMARY KEY, version INTEGER NOT NULL, created_at INTEGER NOT NULL,
-      cwd TEXT, parent_session TEXT, seed_length INTEGER, origin TEXT,
-      delegation_depth INTEGER, agent_preset TEXT, incarnation TEXT NOT NULL,
-      revision INTEGER NOT NULL
-    ) STRICT;
-    CREATE TABLE events (
-      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-      seq INTEGER NOT NULL, type TEXT NOT NULL, time INTEGER NOT NULL,
-      data TEXT NOT NULL, source_event_seqs TEXT, surface_op TEXT, ignorable INTEGER,
-      PRIMARY KEY (session_id, seq)
-    ) STRICT;
-  `);
-  database.prepare('INSERT INTO persistence_state (singleton, store_id) VALUES (1, ?)')
-    .run(randomUUID());
-  database.prepare(`
-    INSERT INTO sessions
-      (id, version, created_at, cwd, incarnation, revision)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run('rc7-session', 1, 1, '/compat/rc7', randomUUID(), 1);
-  database.prepare(`
-    INSERT INTO events
-      (session_id, seq, type, time, data)
-    VALUES (?, ?, ?, ?, ?)
-  `).run('rc7-session', 1, 'assistant/message', 1, '{"message":{"content":[{"type":"text","text":"rc7-marker"}]}}');
-  database.close();
-  await chmod(databasePath, 0o600);
-  const before = await readFile(databasePath);
-
-  const sqliteModule = await import(pathToFileURL(join(
-    profilesRoot,
-    'node_modules',
-    '@deepseek-ai',
-    'dsh-session-persistence-sqlite',
-    'lib',
-    'index.js',
-  )).href);
-  const sqliteContext = new Context();
-  await sqliteContext.provide('sessions', {
-    list: () => [],
-    get: () => undefined,
-    prepare: () => {
-      throw new Error('unexpected rc.7 session preparation after schema rejection');
-    },
-  });
-  const provider = new sqliteModule.SqliteSessionPersistence(sqliteContext, {
-    path: databasePath,
-    journalMode: 'delete',
-  });
-  let rejection;
-  try {
-    await provider.load('rc7-session');
-  } catch (error) {
-    rejection = error;
-  }
-  if (!String(rejection).match(/schema version 15.*incompatible.*17/i)) {
-    throw new Error(`rc.8 SQLite did not reject rc.7 schema 15: ${String(rejection)}`);
-  }
-  const after = await readFile(databasePath);
-  if (!before.equals(after)) {
-    throw new Error('rc.8 SQLite modified the rejected rc.7 database');
-  }
-  console.log('[probe] sqlite rc.7 schema 15 rejected by rc.8 schema 17 without modifying the database');
-}
-
 async function main() {
   const compat = readDshCompatibility();
   const rootPackage = JSON.parse(
@@ -413,7 +360,8 @@ async function main() {
   const dshHome = join(root, 'dsh');
   const larkHome = join(root, 'lark');
   const workspace = join(root, 'workspace');
-  const compatServer = await startCompatServer();
+  const outsideFile = join(root, 'outside-workspace');
+  const compatServer = await startCompatServer(outsideFile);
   const env = {
     ...process.env,
     // The scratch profiles workspace grows a package.json dynamically (the
@@ -452,7 +400,6 @@ async function main() {
           dependencies: {
             '@deepseek-ai/dsh': compat.harness,
             '@deepseek-ai/dsh-base': compat.harness,
-            '@deepseek-ai/dsh-session-persistence-sqlite': compat.harness,
           },
         },
         null,
@@ -509,21 +456,21 @@ async function main() {
       throw new Error(`dsh version mismatch: got "${version}", expected ${compat.harness}`);
     }
     console.log(`[probe] harness version ok: ${version}`);
-    await probeSqliteMigrationBoundary({ profilesRoot, root });
 
     // Configure a local OpenAI-compatible route. This makes the probe keyless
-    // while still exercising a real rc.8 model loop, tool call and resume.
+    // while still exercising a real model loop, tool call and resume.
     await writeFile(
-      join(dshHome, 'settings.yaml'),
+      join(dshHome, 'cordis.patch.yml'),
       [
-        'llm-pi-ai:',
-        '  providers:',
-        '    compat-local:',
-        '      api: openai-completions',
-        `      baseURL: ${compatServer.url}/v1`,
-        '      apiKeyEnv: COMPAT_API_KEY',
-        '      models:',
-        '        - id: compat-model',
+        '- id: llm-pi-ai',
+        '  config:',
+        '    providers:',
+        '      compat-local:',
+        '        api: openai-completions',
+        `        baseURL: ${compatServer.url}/v1`,
+        '        apiKeyEnv: COMPAT_API_KEY',
+        '        models:',
+        '          - id: compat-model',
         '',
       ].join('\n'),
       'utf8',
@@ -593,146 +540,39 @@ async function main() {
     }
     console.log(acpResult.nativeImage
       ? '[probe] acp native PNG capability + content block ok'
-      : '[probe] acp rc.8 advertises no image capability; bridge fail-closed attachment rejection remains required');
+      : '[probe] acp advertises no image capability; bridge fail-closed attachment rejection remains required');
     if (compatServer.plans.length !== 1) {
       throw new Error(`ACP plan callback count mismatch: ${compatServer.plans.length}`);
     }
     const sdkPlanBaseline = compatServer.plans.length;
-    // 5. Run a complete SDK tool turn, then resume the same durable session.
-    const { DeepSeekHarness } = await import('@deepseek-ai/dsh-sdk-client');
-    const createHarness = () => new DeepSeekHarness({
-      launch: {
-        command: 'node',
-        args: [harnessBin, '--profile', 'dsh-lark-sdk'],
-        cwd: workspace,
-        env,
-      },
-      cwd: workspace,
-      provider: 'compat-local',
-      model: 'compat-model',
-    });
-    const initializeHarness = async (harness) => {
-      // pi-ai providers register asynchronously after the JSON-RPC server
-      // starts. Poll initialize on the same subprocess (re-spawning would
-      // restart the race), mirroring SdkDshAdapter's production workaround.
-      const client = harness.client;
-      client.start();
-      let initialized = false;
-      let initError;
-      for (let attempt = 1; attempt <= 6; attempt += 1) {
-        try {
-          await client.initialize({ cwd: workspace, provider: 'compat-local', model: 'compat-model' });
-          initialized = true;
-          break;
-        } catch (error) {
-          initError = error;
-          if (!String(error).match(/no adapter registered/i)) throw error;
-          await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
-        }
-      }
-      if (!initialized) throw initError;
-      harness.initialized = Promise.resolve();
+    // 5. Drive the bridge's own SDK adapter through every turn it relies on.
+    const approvalBaseline = compatServer.approvals.length;
+    await run('node', [
+      '--experimental-transform-types',
+      '--no-warnings',
+      '--import',
+      pathToFileURL(join(rootDir(), 'scripts', 'ts-source-hook.mjs')).href,
+      join(rootDir(), 'scripts', 'probe-bridge-adapter.mjs'),
+    ], { env: { ...env, COMPAT_HARNESS_BIN: harnessBin, COMPAT_OUTSIDE_FILE: outsideFile } });
+    const counts = {
+      notifications: compatServer.notifications.length,
+      questions: compatServer.questions.length,
+      plans: compatServer.plans.length - sdkPlanBaseline,
+      approvals: compatServer.approvals.length - approvalBaseline,
     };
-
-    const firstHarness = createHarness();
-    try {
-      await initializeHarness(firstHarness);
-      const first = await firstHarness.run('Call lark_notify once.', { sessionId: 'compat-session' });
-      if (first.finalResponse !== 'tool-ok') {
-        throw new Error(`unexpected tool-turn response: ${JSON.stringify(first.finalResponse)}`);
-      }
-      if (compatServer.notifications.length !== 1) {
-        throw new Error(`lark_notify execution count mismatch: ${compatServer.notifications.length}`);
-      }
-      console.log('[probe] sdk lark_notify turn ok');
-      const resumed = await firstHarness.run('Continue the same session.', { sessionId: 'compat-session' });
-      if (resumed.finalResponse !== 'resume-ok') {
-        throw new Error(`unexpected in-process resumed response: ${JSON.stringify({
-          finalResponse: resumed.finalResponse,
-          events: resumed.events,
-        })}`);
-      }
-      console.log('[probe] sdk live-session resume ok');
-    } finally {
-      await firstHarness.close();
+    const expected = { notifications: 2, questions: 1, plans: 2, approvals: 2 };
+    if (JSON.stringify(counts) !== JSON.stringify(expected)) {
+      throw new Error(`callback counts mismatch: ${JSON.stringify({ counts, expected })}`);
     }
-
-    // The rc.8 SDK server does not expose an API for rehydrating an existing
-    // named JSONL session in a new process. It must fail explicitly with the
-    // persisted-log collision that run-flow recognizes and self-heals from;
-    // silently starting an empty session would lose context.
-    const harness = createHarness();
-    try {
-      await initializeHarness(harness);
-      const reopened = await harness.run('Continue the same session.', { sessionId: 'compat-session' });
-      const reopenError = reopened.events.find((event) => event.type === 'turn/end')
-        ?.data?.reason?.error?.message;
-      if (!String(reopenError).match(/persisted log.*id collision/i)) {
-        throw new Error(`unexpected close/reopen result: ${JSON.stringify({
-          finalResponse: reopened.finalResponse,
-          events: reopened.events,
-        })}`);
-      }
-      console.log('[probe] sdk close/reopen collision is explicit; bridge fresh-session self-heal remains required');
-      const asked = await harness.run('Call lark_ask_user once.', { sessionId: 'compat-ask-session' });
-      if (asked.finalResponse !== 'ask-ok') {
-        throw new Error(`unexpected ask-tool response: ${JSON.stringify(asked.finalResponse)}`);
-      }
-      if (compatServer.questions.length !== 1) {
-        throw new Error(`lark_ask_user execution count mismatch: ${compatServer.questions.length}`);
-      }
-      const planned = await harness.run(
-        'Verify the enforced plan gate.',
-        { sessionId: 'compat-plan-session' },
-      );
-      if (planned.finalResponse !== 'plan-gate-ok') {
-        throw new Error(`unexpected plan-gate response: ${JSON.stringify(planned.finalResponse)}`);
-      }
-      if (compatServer.plans.length !== sdkPlanBaseline + 1) {
-        throw new Error(`plan tool execution count mismatch: ${compatServer.plans.length}`);
-      }
-      if (compatServer.approvals.length !== 1) {
-        throw new Error(`one-shot approval execution count mismatch: ${compatServer.approvals.length}`);
-      }
-      const approval = compatServer.approvals[0];
-      if (
-        approval.toolName !== 'bash' || !approval.reason ||
-        approval.toolInput?.command !== 'printf compat-gate-ok'
-      ) {
-        throw new Error(`incomplete one-shot approval payload: ${JSON.stringify(approval)}`);
-      }
-      const rejected = await harness.run(
-        'Verify rejected approval recovery.',
-        { sessionId: 'compat-approval-reject-session' },
-      );
-      if (rejected.finalResponse !== 'approval-reject-recovered') {
-        throw new Error(`approval rejection did not continue the turn: ${JSON.stringify(rejected.finalResponse)}`);
-      }
-      if (
-        compatServer.plans.length !== sdkPlanBaseline + 2 || compatServer.approvals.length !== 2 ||
-        compatServer.notifications.length !== 2
-      ) {
-        throw new Error(
-          `approval rejection recovery counts mismatch: plans=${compatServer.plans.length}, approvals=${compatServer.approvals.length}, notifications=${compatServer.notifications.length}`,
-        );
-      }
-      if (!compatServer.policyChecks.some((request) =>
-        request.policyCheckOnly === true && request.toolName === 'bash' &&
-        typeof request.sessionId === 'string'
-      )) {
-        throw new Error('SDK bash tool did not complete the scope-policy preflight contract');
-      }
-      if (!compatServer.lowRiskApprovals.some((request) =>
-        request.lowRisk === true && request.toolName === 'lark_request_plan_approval'
-      )) {
-        throw new Error('SDK plan tool did not complete the low-risk approval contract');
-      }
-      console.log('[probe] sdk task/notify/ask/enforced-plan-gate/one-shot-approval/resume ok against local OpenAI-compatible fixture');
-    } finally {
-      await harness.close();
+    const approval = compatServer.approvals[approvalBaseline];
+    if (
+      approval.toolName !== 'bash' || !approval.reason ||
+      approval.toolInput?.command !== 'printf compat-gate-ok'
+    ) {
+      throw new Error(`incomplete one-shot approval payload: ${JSON.stringify(approval)}`);
     }
     console.log(
-      `[probe] ok: sdk-server ${compat.sdkServer} and acp ${compat.acp} initialize against dsh ${compat.harness}`,
+      `[probe] ok: the sdk and acp runtimes work against dsh ${compat.harness}`,
     );
   } finally {
     await compatServer.close();

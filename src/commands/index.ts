@@ -4,7 +4,8 @@ import { join, resolve } from 'node:path';
 import type { ActiveRuns } from '../bot/active-runs.js';
 import type { ApprovalRegistry } from '../bot/approvals.js';
 import type { DensityStore } from '../bot/density-store.js';
-import type { PermissionPolicy, PermissionPolicyStore } from '../bot/permission-policy-store.js';
+import type { PermissionControl } from '../bot/permission-control.js';
+import { isPermissionPolicy, type PermissionPolicy } from '../bot/permission-policy-store.js';
 import type {
   NotificationPreference,
   NotificationPreferenceStore,
@@ -65,12 +66,12 @@ import type {
   DiagnosticFile,
   DiagnosticRequestSnapshot,
 } from '../diagnostics/bundle.js';
-import type { SessionProjectionController } from './session-projection.js';
 import type { ExecutionMode, ExecutionModeStore } from '../bot/execution-mode-store.js';
 import { renderExecutionModeCard } from '../card/execution-mode-card.js';
 import { renderUpdateCard } from '../card/update-card.js';
 import type { LanguagePolicyStore } from '../bot/language-policy-store.js';
 import type { SecretTargetType } from '../secret/registry.js';
+import { handleMenu } from './console.js';
 import { assertCommandCatalogMatches, renderCommandHelp } from './catalog.js';
 import type { ChannelUpdateController } from '../upgrade/channel-update.js';
 
@@ -126,7 +127,7 @@ export interface CommandContext {
   questions: QuestionRegistry | undefined;
   plans?: PlanApprovalRegistry;
   densityStore: DensityStore | undefined;
-  permissionPolicies?: PermissionPolicyStore;
+  permissions?: PermissionControl;
   notificationPreferences?: NotificationPreferenceStore;
   defaultNotificationPreference?: NotificationPreference;
   notificationChannels?: NotificationChannelStore;
@@ -152,7 +153,6 @@ export interface CommandContext {
   requeueJob?: (messageId: string, scope: string, workspaceCwd: string) => Promise<boolean>;
   createDiagnosticBundle?: (request: DiagnosticRequestSnapshot) => Promise<DiagnosticFile>;
   diagnosticTimeoutMs?: { generate: number; upload: number };
-  sessionProjection?: SessionProjectionController;
   languagePolicies?: Pick<LanguagePolicyStore, 'get' | 'set' | 'reset'>;
   secretService?: {
     request(input: { scope: string; chatId: string; threadId?: string; ownerId: string; target: SecretTargetType; reference: string; purpose: string }): Promise<void>;
@@ -183,100 +183,6 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
     if (timer) clearTimeout(timer);
   }
 }
-
-const HELP = [
-  '**dsh-lark-bot 命令**',
-  '',
-  '- `/new` `/reset` — 开始新会话',
-  '- `/newg <群名>` — 自动新建群聊（拉你入群）并开新会话，当前会话保留',
-  '- `/cd <path>` — 切换到该目录的独立会话（切回可继续）',
-  '- `/ws list|save <name>|use <name>|remove <name>` — 管理工作空间',
-  '- `/status` — 查看可刷新状态卡、上下文/token 用量与待处理卡',
-  '- `/jobs [show <消息ID>|retry <消息ID>]` — 对账排队/运行/失败任务并显式重试',
-  '- `/version` — 查看当前版本与最新版本（有新版本时提示升级）',
-  '- `/upgrade` — 检查并确认机器人自更新（管理员）',
-  '- `/doctor` — 生成脱敏诊断包并作为文件发送（管理员）',
-  '- `/resume` — 查看当前会话最近上下文',
-  '- `/session [current|bind <sessionId>]` — 显式选择、确认并绑定当前 workspace 的 DSH session',
-  '- `/stop` — 终止当前任务',
-  '- `/timeout [N|off|default]` — 查看或设置当前会话空闲超时（持续无活动事件 N 分钟才终止）',
-  '- `/concurrency [N|default]` — 查看或设置当前 scope 的并行任务数',
-  '- `/permission [ask|allow|deny] [scope]` — 查看或设置工具权限策略（管理员可指定当前聊天内 scope）',
-  '- `/isolation [group|topic|member]` — 查看或设置本群会话隔离模式（设置仅管理员）',
-  '- `/role list|show <id>|set <id>|clear` — 查看 / 绑定角色',
-  '- `/role save <id> <name> [--persona 文案] [--model <id>] [--tools <csv>] [--rules 文案]` — 创建/更新角色（管理员）',
-  '- `/role remove <id>` — 删除角色（管理员）',
-  '- `/notify <scope|chatId> <text>` — 跨会话发送通知（管理员）',
-  '- `/notify list` — 查看已注册 scope',
-  '- `/notifications [show|off|on …]` — 配置当前 scope 的完成 / 失败 / 审批提醒',
-  '- `/channels [list|show|add|remove|enable|disable …]` — 管理出站通知渠道（管理员），转发到微信 / Telegram 等',
-  '- `/replies [show|default|set …]` — 配置回复合并、频率与近似去重（profile 管理员或当前群管理员可修改）',
-  '- `/retention [N|default]` — 查看或设置当前会话保留消息条数（超出自动归档）',
-  '- `/archive [note]`、`/archive send <id> [scope|chatId]`、`/archive list [N]`、`/archive clean` — 归档并上传 / 重发或转发 / 查看 / 清理',
-  '- `/density [compact|standard|detailed]` — 查看或设置卡片密度',
-  '- `/mode [quick|balanced|deep]` — 选择当前会话的任务执行强度（下一轮生效）',
-  '- `/effort` — `/mode` 兼容别名；不控制模型推理档位',
-  '- `/config` — 打开模型 / Provider / 凭据管理卡片（`/model`、`/provider(s)`、`/key` 为同一张卡片的别名）',
-  '- `/model` — 查看当前模型与 dsh 可用模型',
-  '- `/model use <id>` — 热切换当前会话模型（下一轮生效）',
-  '- `/model default <id>` — 写入 dsh 默认模型 agent-default-model（管理员）',
-  '- `/model add|remove <provider> <modelId> [--input-modalities text,image]` — 管理 provider 模型及视觉输入能力（管理员）',
-  '- `/providers` — 查看 dsh providers / 模型 / 凭据状态',
-  '- `/provider add|update|remove <id>` — 管理 provider（管理员；deepseek-official 与自定义 pi-ai）',
-  '- `/key set|remove|list <引用名>` — 管理 dsh 凭据（set/remove 需管理员）',
-  '- `/ask <问题>` — 发送结构化问答卡（回答将记入会话）',
-  '- `/invite user|admin|group <id>` — 管理访问白名单',
-  '- `/help` — 显示本帮助',
-].join('\n');
-
-const HELP_EN = [
-  '**dsh-lark-bot commands**',
-  '',
-  '- `/new` `/reset` — start a new session',
-  '- `/newg <name>` — create a group, add you, and start a separate session',
-  '- `/cd <path>` — switch to that directory’s independent session',
-  '- `/ws list|save <name>|use <name>|remove <name>` — manage workspaces',
-  '- `/status` — open a refreshable status card with context/token usage and pending actions',
-  '- `/jobs [show <message-id>|retry <message-id>]` — reconcile queued/running/failed jobs and retry explicitly',
-  '- `/version` — show the installed and latest versions',
-  '- `/upgrade` — check and confirm a bot self-update (admin)',
-  '- `/doctor` — generate and send a redacted diagnostic bundle (admin)',
-  '- `/resume` — show recent context for this session',
-  '- `/session [current|bind <sessionId>]` — explicitly select, confirm, and bind a DSH session in this workspace',
-  '- `/stop` — stop current tasks',
-  '- `/timeout [N|off|default]` — view or set the idle timeout',
-  '- `/concurrency [N|default]` — view or set parallel runs for this scope',
-  '- `/permission [ask|allow|deny] [scope]` — view or set tool permission policy (admin; optional same-chat scope)',
-  '- `/isolation [group|topic|member]` — view or set group isolation (admin to set)',
-  '- `/role list|show <id>|set <id>|clear` — view or bind roles',
-  '- `/role save <id> <name> [--persona text] [--model <id>] [--tools <csv>] [--rules text]` — create/update a role (admin)',
-  '- `/role remove <id>` — remove a role (admin)',
-  '- `/notify <scope|chatId> <text>` — notify another session (admin)',
-  '- `/notify list` — list registered scopes',
-  '- `/notifications [show|off|on …]` — configure completion / failure / approval reminders',
-  '- `/replies [show|default|set …]` — configure reply batching, rate limits, and near-deduplication (profile admin or current group admin writes)',
-  '- `/retention [N|default]` — view or set retained live messages',
-  '- `/archive [note]`, `/archive send <id> [scope|chatId]`, `/archive list [N]`, `/archive clean` — archive and upload, resend/forward, list, or clean sessions',
-  '- `/density [compact|standard|detailed]` — view or set card density',
-  '- `/mode [quick|balanced|deep]` — choose this session’s task execution strength for the next turn',
-  '- `/effort` — compatibility alias for `/mode`; it does not control model reasoning effort',
-  '- `/config` — open the model / provider / credential management card (`/model`, `/provider(s)`, `/key` are aliases of the same card)',
-  '- `/model` — view the current model and available dsh models',
-  '- `/model use <id>` — hot-switch this session’s model for the next turn',
-  '- `/model default <id>` — set dsh agent-default-model (admin)',
-  '- `/model add|remove <provider> <modelId> [--input-modalities text,image]` — manage provider models and vision input capability (admin)',
-  '- `/providers` — view dsh providers, models, and credential state',
-  '- `/provider add|update|remove <id>` — manage providers (admin)',
-  '- `/key set|remove|list <reference>` — manage dsh credentials (set/remove require admin)',
-  '- `/ask <question>` — send a structured question card and record the answer',
-  '- `/invite user|admin|group <id>` — manage access allowlists',
-  '- `/help` — show this help',
-].join('\n');
-
-// Kept temporarily for compatibility snapshots; `/help` renders the canonical
-// registry below so runtime help and the model skill cannot drift.
-void HELP;
-void HELP_EN;
 
 async function reply(ctx: CommandContext, zhCn: string, enUs?: string): Promise<void> {
   await ctx.channel.sendMarkdown(ctx.chatId, enUs === undefined ? zhCn : bilingualMarkdown(zhCn, enUs, ctx.languagePolicies?.get().plain), {
@@ -504,7 +410,7 @@ export type StatusContext = Pick<
   | 'approvals'
   | 'questions'
   | 'plans'
-  | 'permissionPolicies'
+  | 'permissions'
   | 'notificationPreferences'
   | 'defaultNotificationPreference'
   | 'notificationSinks'
@@ -516,7 +422,6 @@ export type StatusContext = Pick<
   | 'defaultModel'
   | 'defaultWorkspace'
   | 'jobs'
-  | 'sessionProjection'
 >;
 
 export async function statusCardInputFor(
@@ -563,19 +468,15 @@ export async function statusCardInputFor(
     ctx.defaultNotificationPreference,
   );
   const replyPolicy = ctx.replyPolicies?.get(ctx.scope);
-  const projection = ctx.sessionProjection?.current(ctx.scope, cwd);
   return {
     scope: ctx.scope,
     cwd,
     model,
     sessionId,
-    ...(projection
-      ? { projection: { sessionId: projection.sessionId, lastProjectedSeq: projection.lastProjectedSeq } }
-      : {}),
     activeRunIds: active.map((run) => run.runId),
     version: currentVersion(),
     isolation: ctx.chatMode === 'p2p' ? 'p2p' : (ctx.isolationMode ?? 'topic'),
-    permissionPolicy: ctx.permissionPolicies?.get(ctx.scope) ?? 'ask',
+    permissionPolicy: ctx.permissions?.get(ctx.scope) ?? 'ask',
     executionMode: ctx.executionModes?.get(ctx.scope) ?? 'balanced',
     ...(notificationPreference ? { notificationPreference } : {}),
     ...(ctx.notificationSinks ? { notificationChannels: ctx.notificationSinks.enabledChannels().map((channel) => channel.id) } : {}),
@@ -978,45 +879,82 @@ async function handleConcurrency(args: string, ctx: CommandContext): Promise<voi
   await reply(ctx, `已设置当前 scope 的并行任务数：**${String(n)}**。`, `Set parallel tasks for this scope to **${String(n)}**.`);
 }
 
+const PERMISSION_LABELS: Record<PermissionPolicy, { zh: string; en: string; effectZh: string; effectEn: string }> = {
+  ask: {
+    zh: '每次询问', en: 'ask every time',
+    effectZh: '高风险操作会先发卡片等你批准。', effectEn: 'High-risk actions wait for your approval card.',
+  },
+  allow: {
+    zh: '自动放行工具', en: 'auto-allow tools',
+    effectZh: '工具审批自动通过；计划确认和 dsh 文件沙箱仍然有效。',
+    effectEn: 'Tool approvals pass automatically; plan approval and the dsh file sandbox still apply.',
+  },
+  deny: {
+    zh: '直接拒绝', en: 'always deny',
+    effectZh: '高风险操作会被直接拒绝。', effectEn: 'High-risk actions are refused.',
+  },
+  bypass: {
+    zh: '全部放行', en: 'bypass all permissions',
+    effectZh: '⚠️ 所有命令直接执行：不发计划确认、不发工具审批、不受 dsh 文件沙箱限制。能给机器人发消息的人都能让它在这台主机上执行任意操作。',
+    effectEn: '⚠️ Every command runs directly: no plan approval, no tool approval, no dsh file sandbox. Anyone who can message the bot can make it run anything on this host.',
+  },
+};
+
 async function handlePermission(args: string, ctx: CommandContext): Promise<void> {
   const [rawPolicy = '', rawTarget = '', ...extra] = args.trim().split(/\s+/);
   const input = rawPolicy.toLowerCase();
-  const labels: Record<PermissionPolicy, { zh: string; en: string }> = {
-    ask: { zh: '每次询问', en: 'ask every time' },
-    allow: { zh: '自动放行', en: 'auto-allow' },
-    deny: { zh: '直接拒绝', en: 'always deny' },
-  };
-  if (!input) {
-    const current = ctx.permissionPolicies?.get(ctx.scope) ?? 'ask';
-    await reply(
-      ctx,
-      `当前 scope 的工具权限策略：**${labels[current].zh}**（\`${current}\`）。可用 \`/permission ask|allow|deny\` 调整（仅管理员）。`,
-      `Tool permission policy for this scope: **${labels[current].en}** (\`${current}\`). Use \`/permission ask|allow|deny\` to change it (admin only).`,
-    );
-    return;
-  }
-  if ((input !== 'ask' && input !== 'allow' && input !== 'deny') || extra.length > 0) {
-    await reply(ctx, '用法：`/permission [ask|allow|deny] [scope]`', 'Usage: `/permission [ask|allow|deny] [scope]`');
-    return;
-  }
-  if (!requireAdmin(ctx)) return;
-  if (!ctx.permissionPolicies) {
+  const permissions = ctx.permissions;
+  if (!permissions) {
     await reply(ctx, '当前运行环境未启用工具权限策略存储。', 'Tool permission policy storage is not enabled in this runtime.');
     return;
   }
+  if (!input) {
+    const current = permissions.get(ctx.scope);
+    const label = PERMISSION_LABELS[current];
+    const global = PERMISSION_LABELS[permissions.global()];
+    const inherits = permissions.inherits(ctx.scope);
+    await reply(
+      ctx,
+      `当前会话的权限：**${label.zh}**（\`${current}\`${inherits ? '，跟随全局' : ''}）。${label.effectZh}\n全局默认：**${global.zh}**。`,
+      `Permissions here: **${label.en}** (\`${current}\`${inherits ? ', from the global default' : ''}). ${label.effectEn}\nGlobal default: **${global.en}**.`,
+    );
+    return;
+  }
+  const follow = input === 'default';
+  if ((!follow && !isPermissionPolicy(input)) || extra.length > 0 || (follow && rawTarget === 'global')) {
+    await reply(
+      ctx,
+      '用法：`/permission [ask|allow|deny|bypass|default] [global|scope]`',
+      'Usage: `/permission [ask|allow|deny|bypass|default] [global|scope]`',
+    );
+    return;
+  }
+  if (!requireAdmin(ctx)) return;
+  if (rawTarget.toLowerCase() === 'global') {
+    const policy = input as PermissionPolicy;
+    await permissions.setGlobal(policy);
+    const label = PERMISSION_LABELS[policy];
+    await reply(
+      ctx,
+      `全局权限已设为 **${label.zh}**，对所有没有单独设置的会话立即生效。${label.effectZh}`,
+      `Global permissions are now **${label.en}**, effective immediately in every conversation without its own setting. ${label.effectEn}`,
+    );
+    return;
+  }
   const targetScope = rawTarget || ctx.scope;
-  if (
-    targetScope !== ctx.chatId &&
-    !targetScope.startsWith(`${ctx.chatId}:`)
-  ) {
+  if (targetScope !== ctx.chatId && !targetScope.startsWith(`${ctx.chatId}:`)) {
     await reply(ctx, '只能修改当前聊天内的 scope。请从目标会话 `/status` 复制完整 scope。', 'You can only modify a scope in the current chat. Copy the full scope from the target session’s `/status`.');
     return;
   }
-  await ctx.permissionPolicies.set(targetScope, input);
+  await permissions.set(targetScope, follow ? undefined : input as PermissionPolicy);
+  const label = PERMISSION_LABELS[permissions.get(targetScope)];
+  const where = targetScope === ctx.scope
+    ? { zh: '当前会话', en: 'This conversation' }
+    : { zh: `scope \`${targetScope}\``, en: `Scope \`${targetScope}\`` };
   await reply(
     ctx,
-    `已将 scope \`${targetScope}\` 的工具权限策略设为 **${labels[input].zh}**（\`${input}\`），从下一次工具审批起生效。计划审批仍会照常执行。`,
-    `Set scope \`${targetScope}\`'s tool permission policy to **${labels[input].en}** (\`${input}\`). It applies to the next tool approval; plan approval remains enforced.`,
+    `${where.zh}的权限已设为 **${label.zh}**${follow ? '（跟随全局）' : ''}，立即生效。${label.effectZh}`,
+    `${where.en} now uses **${label.en}**${follow ? ' (global default)' : ''}, effective immediately. ${label.effectEn}`,
   );
 }
 
@@ -1330,18 +1268,6 @@ async function handleSecret(args: string, ctx: CommandContext): Promise<void> {
   await reply(ctx, '已发送仅限你提交的安全表单；请勿在普通消息中粘贴密钥。', 'A secure owner-only form was sent. Do not paste the secret into ordinary chat.');
 }
 
-async function handleSessionProjection(args: string, ctx: CommandContext): Promise<void> {
-  if (!ctx.sessionProjection) {
-    await reply(
-      ctx,
-      '当前 adapter 未提供 DSH session 投影；请使用 `web` adapter 并确认 Web host 可用。',
-      'The current adapter does not provide DSH session projection; use the `web` adapter and ensure the Web host is reachable.',
-    );
-    return;
-  }
-  await ctx.sessionProjection.handleCommand(args, ctx);
-}
-
 const handlers: Record<string, Handler> = {
   '/new': handleNew,
   '/reset': handleNew,
@@ -1354,7 +1280,6 @@ const handlers: Record<string, Handler> = {
   '/upgrade': handleUpgrade,
   '/doctor': handleDoctor,
   '/resume': handleResume,
-  '/session': handleSessionProjection,
   '/stop': handleStop,
   '/timeout': handleTimeout,
   '/concurrency': handleConcurrency,
@@ -1380,6 +1305,7 @@ const handlers: Record<string, Handler> = {
   '/ask': handleAsk,
   '/invite': handleInvite,
   '/help': handleHelp,
+  '/menu': handleMenu,
 };
 
 assertCommandCatalogMatches(Object.keys(handlers));

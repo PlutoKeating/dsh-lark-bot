@@ -123,6 +123,12 @@ export class QuestionRegistry {
     return count;
   }
 
+  /** The question the user most likely answers by simply typing. */
+  latestPending(scope: string): PendingQuestionByMessage | undefined {
+    const latest = [...this.pending].filter(([key]) => key.startsWith(`${scope}:question-`)).at(-1);
+    return latest ? { scope, id: latest[1].input.id, input: latest[1].input } : undefined;
+  }
+
   get(scope: string, id: string): QuestionCardInput | undefined {
     return this.pending.get(`${scope}:${id}`)?.input;
   }

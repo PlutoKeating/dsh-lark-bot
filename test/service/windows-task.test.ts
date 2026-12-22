@@ -29,6 +29,8 @@ describe('buildScheduledTaskScript', () => {
     expect(script).toContain('-RestartCount 5');
     expect(script).toContain('-RestartInterval (New-TimeSpan -Minutes 1)');
     expect(script).toContain('-ExecutionTimeLimit ([TimeSpan]::Zero)');
+    // `/s` strips exactly the outer pair of quotes and keeps the ones around paths with spaces.
+    expect(script).toContain(`-Argument ('/d /s /c "' + $inner + '"')`);
     expect(script).toContain('dsh.js');
     expect(script).toContain('--profile');
     expect(script).toContain('Register-ScheduledTask');

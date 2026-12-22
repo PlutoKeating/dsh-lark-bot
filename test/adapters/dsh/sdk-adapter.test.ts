@@ -1,425 +1,392 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client';
-import {
-  SdkDshAdapter,
-  type ModelRoute,
-} from '../../../src/adapters/dsh/sdk-adapter.js';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { HarnessClientOptions } from '@deepseek-ai/dsh-sdk-client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AgentRun, AgentRunOptions, FollowUpRun } from '../../../src/adapters/types.js';
+import { SdkDshAdapter, type SdkAdapterOptions } from '../../../src/adapters/dsh/sdk-adapter.js';
 
-function fakeHarness(route?: ModelRoute): DeepSeekHarness {
-  const close = vi.fn().mockResolvedValue(undefined);
-  const harness = {
-    route,
-    close,
-    run: async (_input: string, options?: { sessionId?: string; onNotification?: (n: unknown) => void }) => {
-      options?.onNotification?.({
-        method: 'session.event',
-        params: { sessionId: options?.sessionId, event: { type: 'assistant/chunk', data: { chunk: { type: 'text-delta', text: 'ok' } } } },
-      });
-      return { sessionId: options?.sessionId, finalResponse: 'ok', events: [], notifications: [] };
+import { collect, FakeHarnessClient } from './fake-harness-client.js';
+
+interface Created {
+  cwd: string;
+  options: HarnessClientOptions;
+  client: FakeHarnessClient;
+}
+
+function setup(
+  overrides: Partial<SdkAdapterOptions> = {},
+  configure: (client: FakeHarnessClient, index: number) => void = () => undefined,
+) {
+  const created: Created[] = [];
+  const adapter = new SdkDshAdapter({
+    launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-flash',
+    clientFactory: (cwd, options) => {
+      const client = new FakeHarnessClient();
+      configure(client, created.length);
+      created.push({ cwd, options, client });
+      return client.asClient();
     },
-    start: async () => undefined,
-    session: () => ({ run: harness.run }),
-    client: undefined as never,
-    [Symbol.asyncDispose]: async () => undefined,
-  } as unknown as DeepSeekHarness;
-  return harness;
+    ...overrides,
+  });
+  return { adapter, created };
+}
+
+function options(overrides: Partial<AgentRunOptions> = {}): AgentRunOptions {
+  return {
+    runId: 'r1',
+    prompt: 'hi',
+    cwd: '/tmp/a',
+    sessionId: undefined,
+    model: undefined,
+    images: undefined,
+    stopGraceMs: undefined,
+    ...overrides,
+  };
+}
+
+/** Wait for the prompt number `count` of a client and put its session into a running turn. */
+async function running(client: FakeHarnessClient, count = 1): Promise<string> {
+  await vi.waitFor(() => expect(client.prompts).toHaveLength(count));
+  const { sessionId } = client.prompts[count - 1]!;
+  client.status(sessionId, 'running');
+  return sessionId;
+}
+
+/** Let one run finish normally. */
+async function finish(run: AgentRun, client: FakeHarnessClient, count = 1) {
+  client.endTurn(await running(client, count));
+  return collect(run);
 }
 
 describe('SdkDshAdapter', () => {
-  it('runs a prompt through a scoped harness and reuses sessions', async () => {
-    const created: string[] = [];
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      harnessFactory: (cwd) => {
-        created.push(cwd);
-        return fakeHarness();
-      },
-    });
-
-    const run = adapter.run({
-      runId: 'r1',
-      prompt: 'hi',
-      cwd: '/tmp/a',
-      sessionId: 'session-1',
-      model: undefined,
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    const events = [];
-    for await (const event of run.events) events.push(event);
-
-    expect(created).toEqual(['/tmp/a']);
-    expect(events.at(-1)).toMatchObject({ type: 'done', sessionId: 'session-1' });
+  it('serves later runs of one conversation from the same process', async () => {
+    const { adapter, created } = setup();
+    const first = adapter.run(options({ sessionId: 'session-1' }));
+    const client = created[0]!.client;
+    const sessionId = await running(client);
+    client.answer(sessionId, 'ok');
+    const events = await collect(first);
     expect(events.map((event) => event.type)).toContain('text');
-  });
+    expect(events.at(-1)).toMatchObject({ type: 'done', sessionId: 'session-1' });
 
-  it('closes the runtime on stop and on dispose', async () => {
-    const harness = fakeHarness();
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      harnessFactory: () => harness,
-    });
-
-    const run = adapter.run({
+    await finish(adapter.run(options({
       runId: 'r2',
-      prompt: 'hi',
-      cwd: '/tmp/b',
-      sessionId: undefined,
-      model: undefined,
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    await run.stop();
-    expect(harness.close).toHaveBeenCalled();
-
-    adapter.run({
-      runId: 'r3',
-      prompt: 'hi',
-      cwd: '/tmp/c',
-      sessionId: undefined,
-      model: undefined,
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    await adapter.dispose();
-    expect(harness.close).toHaveBeenCalledTimes(2);
-  });
-
-  it('stopping one scope does not close another scope runtime in the same cwd', async () => {
-    const created: DeepSeekHarness[] = [];
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      harnessFactory: () => {
-        const harness = fakeHarness();
-        created.push(harness);
-        return harness;
-      },
-    });
-
-    const runA = adapter.run({
-      runId: 'scope-a-run',
-      runtimeKey: 'scope-a\0/tmp/shared',
-      prompt: 'task a',
-      cwd: '/tmp/shared',
-      sessionId: undefined,
-      model: undefined,
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    const runB = adapter.run({
-      runId: 'scope-b-run',
-      runtimeKey: 'scope-b\0/tmp/shared',
-      prompt: 'task b',
-      cwd: '/tmp/shared',
-      sessionId: undefined,
-      model: undefined,
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-
-    expect(created).toHaveLength(2);
-    await runA.stop();
-    expect(created[0]?.close).toHaveBeenCalledTimes(1);
-    expect(created[1]?.close).not.toHaveBeenCalled();
-
-    void runA.events;
-    void runB.events;
-    await adapter.dispose();
-  });
-
-  it('gives concurrent runs with the same stale binding independent runtimes and session ids', async () => {
-    const created: DeepSeekHarness[] = [];
-    let settleFirst: (() => void) | undefined;
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      harnessFactory: () => {
-        const harness = fakeHarness();
-        if (created.length === 0) {
-          harness.run = vi.fn(() => new Promise((resolve) => {
-            settleFirst = () => resolve({
-              sessionId: 'session-a',
-              finalResponse: 'a',
-              events: [],
-              notifications: [],
-            });
-          })) as unknown as typeof harness.run;
-        }
-        created.push(harness);
-        return harness;
-      },
-    });
-    const base = {
-      runtimeKey: 'scope-a\0/tmp/shared',
-      cwd: '/tmp/shared',
-      model: undefined,
-      images: undefined,
-      stopGraceMs: undefined,
-    };
-    const runA = adapter.run({
-      ...base,
-      runId: 'concurrent-a',
-      prompt: 'a',
-      sessionId: 'session-shared',
-    });
-    const runB = adapter.run({
-      ...base,
-      runId: 'concurrent-b',
-      prompt: 'b',
-      sessionId: 'session-shared',
-    });
-
-    expect(created).toHaveLength(2);
-    await runA.stop();
-    expect(created[0]?.close).toHaveBeenCalledTimes(1);
-    expect(created[1]?.close).not.toHaveBeenCalled();
-
-    settleFirst?.();
-    void runA.events;
-    const runBEvents = [];
-    for await (const event of runB.events) runBEvents.push(event);
-    expect(runBEvents.at(-1)).toMatchObject({ type: 'done' });
-    expect(runBEvents.at(-1)).not.toMatchObject({ sessionId: 'session-shared' });
-    await adapter.dispose();
-  });
-
-  it('hot-switches the runtime route when the per-run model/provider changes', async () => {
-    const created: Array<{ cwd: string; route: ModelRoute }> = [];
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      harnessFactory: (cwd, route) => {
-        created.push({ cwd, route });
-        return fakeHarness(route);
-      },
-    });
-
-    const runFirst = adapter.run({
-      runId: 'r4',
-      prompt: 'hi',
-      cwd: '/tmp/a',
       sessionId: 'session-1',
-      model: 'deepseek-v4-flash',
       provider: 'deepseek-official',
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    const firstEvents = [];
-    for await (const event of runFirst.events) firstEvents.push(event);
-
-    // Switching the model route for the same cwd must spawn a fresh harness
-    // (the SDK JSON-RPC server binds provider/model at session creation) and
-    // close the previous one instead of silently keeping the old route.
-    const runSecond = adapter.run({
-      runId: 'r5',
-      prompt: 'hi',
-      cwd: '/tmp/a',
-      sessionId: 'session-1',
-      model: 'doubao-seed-2-0-lite-260428',
-      provider: 'kingapi',
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    const secondEvents = [];
-    for await (const event of runSecond.events) secondEvents.push(event);
-
-    expect(created).toEqual([
-      { cwd: '/tmp/a', route: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
-      { cwd: '/tmp/a', route: { provider: 'kingapi', model: 'doubao-seed-2-0-lite-260428' } },
+      model: 'deepseek-v4-flash',
+    })), client, 2);
+    expect(created.map(({ cwd }) => cwd)).toEqual(['/tmp/a']);
+    expect(client.initializations).toEqual([
+      expect.objectContaining({ cwd: '/tmp/a', provider: 'deepseek-official', model: 'deepseek-v4-flash' }),
     ]);
-    expect(secondEvents.at(-1)).toMatchObject({ type: 'done', sessionId: 'session-1' });
     await adapter.dispose();
   });
 
-  it('reuses the harness when the requested route matches', async () => {
-    const created: Array<{ cwd: string; route: ModelRoute }> = [];
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      harnessFactory: (cwd, route) => {
-        created.push({ cwd, route });
-        return fakeHarness(route);
-      },
-    });
+  it('keeps the process on stop and closes every process on dispose', async () => {
+    const { adapter, created } = setup();
+    const stopped = adapter.run(options());
+    await running(created[0]!.client);
+    await stopped.stop();
+    expect((await collect(stopped)).at(-1)).toMatchObject({ type: 'done', terminationReason: 'interrupted' });
+    expect(created[0]!.client.closeCount).toBe(0);
 
-    const run = (runId: string) =>
-      adapter.run({
-        runId,
-        prompt: 'hi',
-        cwd: '/tmp/a',
-        sessionId: 'session-stable',
-        model: 'deepseek-v4-flash',
-        provider: 'deepseek-official',
-        images: undefined,
-        stopGraceMs: undefined,
-      });
-    for await (const _event of run('r6').events) {
-      // consume
-    }
-    for await (const _event of run('r7').events) {
-      // consume
-    }
-    expect(created.length).toBe(1);
+    const active = adapter.run(options({ runId: 'r2', cwd: '/tmp/b' }));
+    await running(created[1]!.client);
     await adapter.dispose();
+    expect(created.map(({ client }) => client.closeCount)).toEqual([1, 1]);
+    expect((await collect(active)).at(-1)).toMatchObject({ type: 'error' });
+    expect(() => adapter.run(options())).toThrow(/disposed/);
   });
 
-  it('only resumes sessions owned by the current live runtime', async () => {
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      harnessFactory: () => fakeHarness(),
-    });
-    const resumeQuery = {
-      runtimeKey: 'chat-a\0/tmp/a',
-      cwd: '/tmp/a',
-      sessionId: 'session-live',
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-    };
-
-    expect(adapter.canResume(resumeQuery)).toBe(false);
-    const run = adapter.run({
-      runId: 'live-session-run',
-      runtimeKey: resumeQuery.runtimeKey,
-      prompt: 'hi',
-      cwd: resumeQuery.cwd,
-      sessionId: resumeQuery.sessionId,
-      provider: resumeQuery.provider,
-      model: resumeQuery.model,
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    expect(adapter.canResume(resumeQuery)).toBe(false);
-    for await (const _event of run.events) {
-      // consume
-    }
-    expect(adapter.canResume(resumeQuery)).toBe(true);
-
-    await run.stop();
-    expect(adapter.canResume(resumeQuery)).toBe(false);
-    await adapter.dispose();
-  });
-
-  it('retires (not kills) the old harness when the route switches mid-flight', async () => {
-    const created: Array<{ cwd: string; route: ModelRoute; harness: DeepSeekHarness }> = [];
-    let releaseFirst: (() => void) | undefined;
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      harnessFactory: (cwd, route) => {
-        const harness = fakeHarness(route);
-        if (created.length === 0) {
-          const originalRun = harness.run.bind(harness);
-          harness.run = vi.fn((input, options) =>
-            new Promise((resolve) => {
-              releaseFirst = () => void resolve(originalRun(input, options));
-            }),
-          ) as unknown as typeof harness.run;
-        }
-        created.push({ cwd, route, harness });
-        return harness;
-      },
-    });
-
-    const first = adapter.run({
-      runId: 'r8',
-      prompt: 'hi',
-      cwd: '/tmp/a',
-      sessionId: 'session-1',
-      model: 'deepseek-v4-flash',
-      provider: 'deepseek-official',
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    // The route switch happens while run 1 is still in flight.
-    const second = adapter.run({
-      runId: 'r9',
-      prompt: 'hi',
-      cwd: '/tmp/a',
-      sessionId: 'session-2',
-      model: 'doubao-seed-2-0-lite-260428',
-      provider: 'kingapi',
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-
-    // The old harness must NOT be closed while its run is still active.
-    expect(created[0]?.harness.close).not.toHaveBeenCalled();
+  it('stopping one scope does not affect another scope in the same cwd', async () => {
+    const { adapter, created } = setup();
+    const runA = adapter.run(options({ runtimeKey: 'scope-a\0/tmp/a' }));
+    const runB = adapter.run(options({ runId: 'r2', runtimeKey: 'scope-b\0/tmp/a' }));
     expect(created).toHaveLength(2);
-
-    // Once run 1 settles, the retired harness is closed.
-    releaseFirst?.();
-    const firstEvents = [];
-    for await (const event of first.events) firstEvents.push(event);
-    expect(firstEvents.at(-1)).toMatchObject({ type: 'done', sessionId: 'session-1' });
-    expect(created[0]?.harness.close).toHaveBeenCalledTimes(1);
-
-    void second.events;
+    await running(created[0]!.client);
+    const sessionB = await running(created[1]!.client);
+    await runA.stop();
+    created[1]!.client.endTurn(sessionB);
+    expect((await collect(runB)).at(-1)).toMatchObject({ type: 'done', terminationReason: 'normal' });
     await adapter.dispose();
   });
 
-  it('retries the initialize handshake on the transient pi-ai registration race', async () => {
-    let startFailures = 1;
-    let initFailures = 1;
-    const harness = fakeHarness({ provider: 'kingapi', model: 'doubao-seed-2-0-lite-260428' });
-    const originalRun = harness.run.bind(harness);
-    harness.start = vi.fn(async () => {
-      if (startFailures > 0) {
-        startFailures -= 1;
-        throw new Error('no adapter registered for provider "kingapi"');
-      }
-      return undefined;
-    }) as unknown as typeof harness.start;
-    // After the failed handshake the real client swaps in a fresh client;
-    // initialize on the SAME client is polled until llm-pi-ai registers.
-    const client = {
-      start: vi.fn(async () => undefined),
-      initialize: vi.fn(async () => {
-        if (initFailures > 0) {
-          initFailures -= 1;
-          throw new Error('no adapter registered for provider "kingapi"');
-        }
-        return { serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } };
-      }),
-    };
-    (harness as unknown as { client: unknown }).client = client;
-    harness.run = vi.fn((input, options) => {
-      return harness.start().then(() => originalRun(input, options));
-    }) as unknown as typeof harness.run;
+  it('gives a concurrent run with the same binding its own session', async () => {
+    const { adapter, created } = setup();
+    const runA = adapter.run(options({ sessionId: 'session-shared' }));
+    const runB = adapter.run(options({ runId: 'r2', sessionId: 'session-shared' }));
+    expect(created).toHaveLength(1);
+    const client = created[0]!.client;
+    await vi.waitFor(() => expect(client.prompts).toHaveLength(2));
+    const other = client.prompts.map(({ sessionId }) => sessionId).find((id) => id !== 'session-shared');
+    expect(other).toBeDefined();
+    expect(client.resumed).toEqual(['session-shared']);
+    client.answer(other!, 'b');
+    expect((await collect(runB)).at(-1)).toMatchObject({ type: 'done', sessionId: other });
+    expect(adapter.canResume({ sessionId: 'session-shared' })).toBe(false);
+    client.answer('session-shared', 'a');
+    expect((await collect(runA)).at(-1)).toMatchObject({ type: 'done', sessionId: 'session-shared' });
+    await adapter.dispose();
+  });
 
-    const adapter = new SdkDshAdapter({
-      launch: { command: 'node', args: ['bin.js', '--profile', 'dsh-lark'], profile: 'dsh-lark' },
+  it('hot-switches the route on a new process that starts after the idle one closed', async () => {
+    const { adapter, created } = setup({}, (client, index) => {
+      if (index === 1) {
+        client.onInitialize = () => {
+          expect(created[0]!.client.closeCount).toBe(1);
+          return Promise.resolve();
+        };
+      }
+    });
+    await finish(adapter.run(options({ sessionId: 'session-1' })), created[0]!.client);
+    const second = adapter.run(options({
+      runId: 'r2',
+      sessionId: 'session-1',
+      provider: 'kingapi',
+      model: 'doubao-seed-2-0-lite-260428',
+    }));
+    expect(created).toHaveLength(2);
+    expect((await finish(second, created[1]!.client)).at(-1)).toMatchObject({
+      type: 'done',
+      sessionId: 'session-1',
+    });
+    expect(created[1]!.client.initializations).toEqual([
+      expect.objectContaining({ provider: 'kingapi', model: 'doubao-seed-2-0-lite-260428' }),
+    ]);
+    expect(created[1]!.client.resumed).toEqual(['session-1']);
+    await adapter.dispose();
+  });
+
+  it('retires (not kills) the old process when the route switches mid-flight', async () => {
+    const { adapter, created } = setup();
+    const first = adapter.run(options({ sessionId: 'session-1' }));
+    await running(created[0]!.client);
+    const second = adapter.run(options({ runId: 'r2', sessionId: 'session-2', model: 'other' }));
+    // The new process does not wait for the busy one.
+    await finish(second, created[1]!.client);
+    expect(created[0]!.client.closeCount).toBe(0);
+    expect(adapter.canResume({ sessionId: 'session-1' })).toBe(false);
+
+    created[0]!.client.endTurn('session-1');
+    expect((await collect(first)).at(-1)).toMatchObject({ type: 'done', terminationReason: 'normal' });
+    await vi.waitFor(() => expect(created[0]!.client.closeCount).toBe(1));
+    expect(adapter.canResume({ sessionId: 'session-1' })).toBe(true);
+    await adapter.dispose();
+  });
+
+  it('restarts the process when the dsh configuration changed', async () => {
+    let revision = 'a';
+    const { adapter, created } = setup({ revision: () => revision });
+    await finish(adapter.run(options()), created[0]!.client);
+    revision = 'b';
+    await finish(adapter.run(options({ runId: 'r2' })), created[1]!.client);
+    expect(created[0]!.client.closeCount).toBe(1);
+    await finish(adapter.run(options({ runId: 'r3' })), created[1]!.client, 2);
+    expect(created).toHaveLength(2);
+    await adapter.dispose();
+  });
+
+  it('replaces a process that died', async () => {
+    const { adapter, created } = setup();
+    const first = adapter.run(options({ sessionId: 'session-1' }));
+    await running(created[0]!.client);
+    created[0]!.client.die('exit code 137');
+    expect((await collect(first)).at(-1)).toMatchObject({ type: 'error', message: 'exit code 137' });
+    const second = adapter.run(options({ runId: 'r2', sessionId: 'session-1' }));
+    expect(created).toHaveLength(2);
+    expect((await finish(second, created[1]!.client)).at(-1)).toMatchObject({ sessionId: 'session-1' });
+    expect(created[1]!.client.resumed).toEqual(['session-1']);
+    await adapter.dispose();
+  });
+
+  it('can resume any persisted session that no turn is using', async () => {
+    const { adapter, created } = setup();
+    expect(adapter.resumeCapable).toBe(true);
+    // Persisted by an earlier bridge process.
+    expect(adapter.canResume({ sessionId: 'session-old' })).toBe(true);
+    const run = adapter.run(options({ sessionId: 'session-old' }));
+    expect(adapter.canResume({ sessionId: 'session-old' })).toBe(false);
+    await finish(run, created[0]!.client);
+    expect(adapter.canResume({ sessionId: 'session-old' })).toBe(true);
+    await adapter.dispose();
+  });
+
+  it('retries the initialize handshake on the provider registration race', async () => {
+    let failures = 1;
+    const { adapter, created } = setup({}, (client) => {
+      client.onInitialize = () => failures-- > 0
+        ? Promise.reject(new Error('no adapter registered for provider "kingapi"'))
+        : Promise.resolve();
+    });
+    const events = await finish(adapter.run(options({ provider: 'kingapi' })), created[0]!.client);
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    expect(created).toHaveLength(1);
+    expect(created[0]!.client.initializations).toHaveLength(2);
+    await adapter.dispose();
+  });
+
+  it('applies permissions again in every process', async () => {
+    const { adapter, created } = setup();
+    let bypassed = '';
+    const runs = ['a', 'b'].map((key) => adapter.run(options({
+      runtimeKey: key, sessionId: `session-${key}`, bypassPermissions: () => bypassed === key,
+    })));
+    await Promise.all(created.map(({ client }) => running(client)));
+    bypassed = 'b';
+    await adapter.refreshPermissions();
+    expect(created.map(({ client }) => client.requests.at(-1)?.params)).toEqual([
+      { sessionId: 'session-a', bypass: false },
+      { sessionId: 'session-b', bypass: true },
+    ]);
+    await Promise.all(runs.map((run) => run.stop()));
+    await adapter.dispose();
+  });
+
+  it('maps a subagent session to its conversation', async () => {
+    const { adapter, created } = setup();
+    const run = adapter.run(options({ sessionId: 'session-1' }));
+    const client = created[0]!.client;
+    await running(client);
+    client.emit('subagent.started', { parentSessionId: 'session-1', childSessionId: 'child' });
+    await vi.waitFor(() => expect(adapter.rootSessionId('child')).toBe('session-1'));
+    expect(adapter.rootSessionId('session-1')).toBe('session-1');
+    expect(adapter.rootSessionId('unknown')).toBe('unknown');
+    await run.stop();
+    await adapter.dispose();
+  });
+
+  it('announces follow-up runs with their conversation until unsubscribed', async () => {
+    const { adapter, created } = setup();
+    const followUps: FollowUpRun[] = [];
+    const unsubscribe = adapter.onFollowUp((followUp) => { followUps.push(followUp); });
+    await finish(adapter.run(options({ runtimeKey: 'scope-a', sessionId: 'session-1' })), created[0]!.client);
+    const client = created[0]!.client;
+    client.answer('session-1', 'background');
+    await vi.waitFor(() => expect(followUps).toHaveLength(1));
+    expect(followUps[0]).toMatchObject({
+      runtimeKey: 'scope-a',
+      sessionId: 'session-1',
+      cwd: '/tmp/a',
       provider: 'deepseek-official',
       model: 'deepseek-v4-flash',
-      harnessFactory: () => harness,
     });
+    expect(await collect(followUps[0]!.run)).toContainEqual({ type: 'text', delta: 'background' });
 
-    const run = adapter.run({
-      runId: 'r10',
-      prompt: 'hi',
-      cwd: '/tmp/a',
-      sessionId: undefined,
-      model: 'doubao-seed-2-0-lite-260428',
-      provider: 'kingapi',
-      images: undefined,
-      stopGraceMs: undefined,
-    });
-    const events = [];
-    for await (const event of run.events) events.push(event);
-
-    expect(events.at(-1)).toMatchObject({ type: 'done' });
-    expect(events.some((event) => event.type === 'error')).toBe(false);
+    unsubscribe();
+    client.answer('session-1', 'again');
+    await finish(adapter.run(options({ runtimeKey: 'scope-b' })), created[1]!.client);
+    expect(followUps).toHaveLength(1);
     await adapter.dispose();
+  });
+
+  it('routes runtime questions to the active run', async () => {
+    const { adapter, created } = setup();
+    const answers = [{ id: 'q', selected: ['A'] }];
+    const run = adapter.run(options({
+      sessionId: 'session-1',
+      onUserQuestion: () => Promise.resolve(answers),
+    }));
+    await running(created[0]!.client);
+    const request = { requestId: 'r', sessionId: 'session-1', questions: [] };
+    expect(await created[0]!.options.onUserQuestion!(request as never, { signal: new AbortController().signal }))
+      .toEqual({ answers });
+    await run.stop();
+    await adapter.dispose();
+  });
+
+  it('starts over after a failed preparation', async () => {
+    let attempts = 0;
+    const { adapter, created } = setup({
+      prepare: () => attempts++ === 0 ? Promise.reject(new Error('disk full')) : Promise.resolve(),
+    });
+    expect((await collect(adapter.run(options()))).at(-1)).toMatchObject({ type: 'error', message: 'disk full' });
+    const retry = adapter.run(options({ runId: 'r2' }));
+    expect((await finish(retry, created[1]!.client)).at(-1)).toMatchObject({ type: 'done' });
+    await adapter.dispose();
+  });
+});
+
+describe('SdkDshAdapter availability', () => {
+  it('probes with a process of its own and closes it', async () => {
+    const { adapter, created } = setup({ probeTimeoutMs: 1_234 });
+    expect(await adapter.checkAvailability()).toEqual({ ok: true, error: undefined, version: 'fake-dsh@1.2.3' });
+    expect(created[0]!.options.initializeTimeoutMs).toBe(1_234);
+    expect(created[0]!.client.closeCount).toBe(1);
+  });
+
+  it('reports a failed probe and a disposed adapter', async () => {
+    const { adapter, created } = setup({}, (client) => {
+      client.onInitialize = () => Promise.reject(new Error('bad route'));
+    });
+    expect(await adapter.checkAvailability()).toEqual({ ok: false, error: 'bad route', version: undefined });
+    expect(created[0]!.client.closeCount).toBe(1);
+    await adapter.dispose();
+    expect(await adapter.isAvailable()).toBe(false);
+    expect(created).toHaveLength(1);
+  });
+});
+
+describe('SdkDshAdapter process launch', () => {
+  const roots: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  });
+
+  /** A tiny JSON-RPC process driven through the published client, no dsh involved. */
+  async function adapterFor(initialize: string): Promise<{ adapter: SdkDshAdapter; root: string }> {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-lark-fake-runtime-')));
+    roots.push(root);
+    const script = join(root, 'runtime.mjs');
+    await writeFile(script, `
+      import { createInterface } from 'node:readline';
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+      const notify = (method, params) => send({ method, params });
+      createInterface({ input: process.stdin }).on('line', (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (method === 'initialize') return send({ id, ${initialize} });
+        if (method === 'session/prompt') {
+          const { sessionId } = params;
+          const event = (type, data) => notify('session.event', { sessionId, event: { type, data } });
+          send({ id, result: { messageId: 'm1' } });
+          notify('session.status', { sessionId, status: 'running' });
+          event('assistant/message', { message: { content: [{ type: 'text', text: process.argv.slice(2).join(' ') + ' in ' + process.cwd() }] } });
+          event('turn/end', { turn: 1, reason: { kind: 'completed' } });
+          return notify('session.status', { sessionId, status: 'idle' });
+        }
+        send({ id, result: {} });
+        if (method === 'shutdown') setImmediate(() => process.exit(0));
+      });
+    `);
+    const adapter = new SdkDshAdapter({
+      launch: { command: process.execPath, args: [script, '--profile', 'fake'], profile: 'fake' },
+      provider: 'p',
+      model: 'm',
+    });
+    return { adapter, root };
+  }
+
+  it('runs the launch command in the workspace', async () => {
+    const { adapter, root } = await adapterFor(`result: { serverInfo: { name: 'fake', version: '1' } }`);
+    try {
+      const events = await collect(adapter.run(options({ cwd: root })));
+      expect(events).toContainEqual({ type: 'text', delta: `--profile fake in ${root}` });
+      expect(events.at(-1)).toMatchObject({ type: 'done', terminationReason: 'normal' });
+    } finally {
+      await adapter.dispose();
+    }
+  });
+
+  it('tells the user why the runtime rejected the handshake', async () => {
+    const { adapter, root } = await adapterFor(`error: { code: -32000, message: 'model "m" is not configured' }`);
+    try {
+      const last = (await collect(adapter.run(options({ cwd: root })))).at(-1);
+      expect(last).toMatchObject({ type: 'error', message: expect.stringContaining('model "m" is not configured') });
+    } finally {
+      await adapter.dispose();
+    }
   });
 });

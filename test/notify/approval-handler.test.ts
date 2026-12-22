@@ -115,18 +115,17 @@ describe('buildApprovalHandler', () => {
     await expect(other).resolves.toBe('rejected');
   });
 
-  it('cancels, confirms and recalls an approval when the runtime disconnects', async () => {
+  it('cancels an approval and marks its card when the runtime disconnects', async () => {
     const sessions = new SessionStore(':memory:');
     sessions.set('chat-a', 'session-a', '/tmp/project');
     const directory = new ScopeDirectory(':memory:');
     directory.register('chat-a', 'chat-a', undefined);
     const approvals = new ApprovalRegistry();
-    const sendMarkdown = vi.fn(async () => undefined);
-    const recallMessage = vi.fn(async () => undefined);
+    const updateCard = vi.fn(async (_messageId: string, _card: object) => undefined);
     const handler = buildApprovalHandler({
       sessions, scopeDirectory: directory, approvals,
       channel: {
-        sendCard: vi.fn(async () => 'approval-card'), sendMarkdown, recallMessage,
+        sendCard: vi.fn(async () => 'approval-card'), updateCard,
       },
     });
     const controller = new AbortController();
@@ -137,7 +136,8 @@ describe('buildApprovalHandler', () => {
     controller.abort();
     await expect(result).resolves.toEqual({ ok: false, error: 'approval cancelled' });
     expect(approvals.pendingCount('chat-a', 'session-a')).toBe(0);
-    expect(sendMarkdown).toHaveBeenCalledWith('chat-a', expect.stringContaining('已取消'), undefined);
-    expect(recallMessage).toHaveBeenCalledWith('approval-card');
+    expect(updateCard).toHaveBeenCalledOnce();
+    expect(updateCard.mock.calls[0]?.[0]).toBe('approval-card');
+    expect(JSON.stringify(updateCard.mock.calls[0]?.[1])).toContain('审批已取消');
   });
 });

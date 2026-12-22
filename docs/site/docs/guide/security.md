@@ -1,36 +1,88 @@
 ---
 title: 安全与权限
-description: 访问白名单、工具权限、密钥处理与官方渠道 / 假冒警示。
+description: 四种权限怎么选，谁能使用机器人，密钥保存在哪里，以及从哪里下载。
 ---
 
 # 安全与权限
 
-访问白名单、工具权限、密钥处理与官方渠道 / 假冒警示。
+机器人能在你的电脑上读写文件、运行命令，所以先想好谁能用它、哪些操作要问你。
 
-## 官方渠道声明
+## 四种权限
 
-::: danger 仅认准官方渠道
-唯一官方仓库 [github.com/PlutoKeating/dsh-lark-bot](https://github.com/PlutoKeating/dsh-lark-bot)；唯一官方 npm 包 `dsh-lark-bot` / `dsh-feishu-bot`（维护者 **plutokeating**）。本项目**从不提供 .exe 或“下载即运行”的安装包**，凡以项目名义分发 exe 的页面 / 仓库皆为假冒 / 恶意来源。安装唯一命令：`npx dsh-lark-bot@latest setup --profile dsh-lark`。
+发“菜单”，点“权限”。可以只改这个会话，也可以改全局默认。只有管理员能改，改完立即生效，正在运行的任务也一样。
+
+| 权限 | 确认计划 | 逐条审批 | 文件沙箱 |
+| --- | --- | --- | --- |
+| 每次询问（默认） | 需要 | 有风险的操作会问你 | 开启 |
+| 自动放行工具 | 需要 | 自动通过 | 开启 |
+| 直接拒绝 | 不能使用工具 | 不能使用工具 | 开启 |
+| 全部放行 | 跳过 | 跳过 | 关闭 |
+
+文件沙箱是 dsh 自带的保护，限制命令能改动哪些位置。
+
+对应的命令是 `/permission ask`、`allow`、`deny` 和 `bypass`。末尾加 `global` 修改全局默认，`/permission default` 让当前会话重新跟随全局。
+
+## 全部放行的风险
+
+::: danger 只在你完全信任的环境里打开
+打开后，它可以修改这台电脑上你的账号能改的任何文件，运行任何命令，过程中不再问你。任何能给机器人发消息的人，都等于能在这台电脑上操作。网页、代码或文件里的恶意内容也可能诱导它执行有害命令。
 :::
 
-## 访问白名单
+需要使用时，建议这样做：
 
-`DSH_LARK_ACCESS_DEFAULT_DENY=1` 会在未配置 allowlist 时拒绝 DM 流量（fail closed）；管理员用 `/invite user|admin|group <id>` 管理白名单。群聊 / 话题默认只处理 `@` 消息。
+- 只对单个私聊会话打开，不改全局默认。
+- 放在虚拟机、容器或专用电脑里。
+- 用完在控制台切回“每次询问”。
 
-## 工具权限与审批
+## 审批时看什么
 
-每个 scope 的 `/permission` 策略（如 `ask|allow|deny`）统一执行；默认 `ask` 时低风险自省静默放行，高风险弹「允许执行一次 / 拒绝」卡。写入成功后才回执，失败回滚。
+“每次询问”时，它会先给出计划，批准后才动手。遇到有风险的命令，会再发一张卡片，写明工具、参数和理由。
 
-## 密钥与凭据
+- “允许执行一次”只对这一次有效。
+- “拒绝”之后，它会停止这个操作，按你的要求换做法。
+- “之后全部放行”会把当前会话改为全部放行，需要管理员。
 
-- dsh 凭据（provider / 模型）与飞书 app-secret 走现有安全收集流程（owner-only 表单），原始值不经过 prompt / session / jobs / archive / logger / diagnostics。
-- 出站通知渠道（Telegram / WeCom）凭据存于 `<profile>/notification-channels.json`（0600），**从不回显**，不进入日志 / 诊断包。
-- 本地 callback（`lark_notify` 等）走 127.0.0.1 + 每启动随机 token，不暴露公网。
+群聊里的审批卡对群成员可见，能使用机器人的群成员都可以点。敏感工作请放在私聊里。
 
-## 计划门禁
+## 谁能使用
 
-较大或高风险动作先在批准前出完整计划；`deny` 优先于计划门禁，`allow` 不替代关键任务计划确认。
+扫码绑定的人自动成为管理员。管理员用白名单决定谁能使用：
 
-## 最小权限与安全网
+```text
+/invite user ou_xxx
+/invite admin ou_xxx
+/invite group oc_xxx
+/invite list
+/invite remove user ou_xxx
+```
 
-安全网守护独立于 dsh 进程，只在「观察过 dsh 在线 且 心跳过期 / 无 dsh 进程」时接管飞书长连接（同 app 单长连接约束，dsh 在线时守护必须静默）。
+改动立即生效，不用重启。
+
+- 用户白名单管私聊。扫码绑定后只有你在名单里，其他人私聊它不会有回应。
+- 群白名单管群聊。名单为空时，机器人所在的任何群都能用；加入一个群之后，只有名单里的群能用。
+- 在允许的群里，所有成员都可以 @ 它。不要把它拉进你不信任的群。
+
+`/notify list` 会列出机器人认识的会话和群 ID。
+
+如果从未扫码，只用环境变量提供应用凭据，机器人就没有管理员，私聊也对所有能找到它的人开放。请在 `~/.dsh-lark/config.json` 对应配置的 `access` 里填写 `allowedUsers` 和 `admins`，然后重启。
+
+## 密钥保存在哪里
+
+| 内容 | 位置 |
+| --- | --- |
+| 飞书或 Lark 应用密钥 | `~/.dsh-lark` |
+| 其他应用的通知凭据 | `~/.dsh-lark` |
+| 模型密钥 | `~/.dsh/.credentials.yaml` |
+
+在 Linux 和 macOS 上，这些文件只允许你的系统账号读取。
+
+用 `/key set` 或控制台“模型”添加模型密钥时，会打开一张密码表单。表单内容经飞书或 Lark 传到你的电脑，不会发给模型，也不会写入会话、日志或诊断包。不要把密钥直接发在聊天里。
+
+## 只从官方渠道下载
+
+- 源代码：[github.com/PlutoKeating/dsh-lark-bot](https://github.com/PlutoKeating/dsh-lark-bot)
+- npm 包：[dsh-lark-bot](https://www.npmjs.com/package/dsh-lark-bot) 和 [dsh-feishu-bot](https://www.npmjs.com/package/dsh-feishu-bot)，内容相同
+
+::: warning 没有 exe 安装包
+本项目从不提供 .exe 或“下载即运行”的安装包。遇到以本项目名义分发的这类文件，请不要运行。
+:::

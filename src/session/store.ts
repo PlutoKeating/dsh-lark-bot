@@ -74,6 +74,8 @@ export class SessionStore {
   private saving: Promise<void> = Promise.resolve();
   private pendingArchive: Promise<void> = Promise.resolve();
 
+  private readonly generations = new Map<string, number>();
+
   constructor(private readonly path: string) {}
 
   async load(): Promise<void> {
@@ -254,8 +256,14 @@ export class SessionStore {
     return metrics;
   }
 
+  /** Changes each time the conversation is cleared. */
+  generation(scopeId: string, cwd: string): number {
+    return this.generations.get(`${scopeId}\0${cwd}`) ?? 0;
+  }
+
   /** Clear only the selected workspace session; sibling workspaces survive. */
   clear(scopeId: string, cwd: string): boolean {
+    this.generations.set(`${scopeId}\0${cwd}`, this.generation(scopeId, cwd) + 1);
     const workspaces = this.data.workspaces[scopeId];
     const state = workspaces?.[cwd];
     if (!workspaces || !state) return false;

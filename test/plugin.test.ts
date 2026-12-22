@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import type { AgentAdapter, AgentRun } from '../src/adapters/types.js';
 import { ConfigStore } from '../src/config/profile-store.js';
 import { effectiveProfileModel } from '../src/cli/commands/run.js';
@@ -9,9 +10,20 @@ import {
   apply as applyBridgePlugin,
   Config as PluginConfig,
   LarkBridgeService,
+  type Config,
+  type LiveConfig,
 } from '../src/plugin.js';
 
 const tempDirs: string[] = [];
+
+beforeEach(async () => {
+  // The engine reads dsh's own configuration; keep it away from the real home.
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-plugin-home-'));
+  tempDirs.push(dshHome);
+  vi.stubEnv('DSH_HOME', dshHome);
+  // No test may depend on the public model catalog being reachable.
+  vi.stubEnv('DSH_LARK_MODEL_CATALOG_URL', 'http://127.0.0.1:9/catalog.json');
+});
 
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -20,7 +32,7 @@ afterEach(async () => {
 
 function makeCtx() {
   const provided: Record<string, unknown> = {};
-  let settingsConsumer: ((ctx: unknown) => void | Promise<void>) | undefined;
+  const listeners: Record<string, Array<(...args: unknown[]) => void>> = {};
   const ctx = {
     logger: { info: vi.fn(), warn: vi.fn() },
     reflect: {
@@ -29,40 +41,36 @@ function makeCtx() {
         return () => {};
       },
     },
-    inject: vi.fn((_deps: unknown, consumer: (ctx: unknown) => void | Promise<void>) => {
-      settingsConsumer = consumer;
+    on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+      (listeners[event] ??= []).push(listener);
     }),
+    inject: vi.fn(),
   };
   return {
     ctx,
     provided,
-    async attachSettings(value?: Record<string, unknown>) {
-      let current: Record<string, unknown> = value ?? {};
-      let watcher: (() => void) | undefined;
-      let registeredBase: Record<string, unknown> = {};
-      await settingsConsumer?.({
-        settings: {
-          register: (_namespace: unknown, _schema: unknown, options: { base?: Record<string, unknown> }) => {
-            registeredBase = options.base ?? {};
-            if (value === undefined) current = registeredBase;
-            return {
-            get: () => current,
-            watch: (next: () => void) => {
-              watcher = next;
-              return () => { watcher = undefined; };
-            },
-            };
-          },
-        },
-        effect: vi.fn(),
-      });
-      return {
-        base: registeredBase,
-        update(next: Record<string, unknown>) {
-          current = next;
-          watcher?.();
-        },
-      };
+    emit: (event: string, ...args: unknown[]) => {
+      for (const listener of listeners[event] ?? []) listener(...args);
+    },
+  };
+}
+
+/** Resolve raw input the way dsh does and commit later edits into the same references. */
+function liveConfig(raw: Config, emit: (event: string, ...args: unknown[]) => void) {
+  type Reference = { get(): unknown } & Record<symbol, (value: unknown) => void>;
+  const resolve = (input: Config) =>
+    (PluginConfig as unknown as (input: Config) => Record<string, Reference>)(input);
+  const config = resolve(raw);
+  return {
+    config: config as unknown as LiveConfig,
+    commit(next: Config) {
+      const candidate = resolve(next);
+      const changed = Object.keys(config)
+        .filter((key) => config[key]!.get() !== candidate[key]!.get());
+      for (const key of changed) {
+        config[key]![Symbol.for('cosmokit.volatile.write')]!(candidate[key]!.get());
+      }
+      emit('loader/volatile-update', changed.map((key) => [key]));
     },
   };
 }
@@ -130,6 +138,23 @@ describe('dsh-lark-bot bundle plugin', () => {
       'completed',
       'all',
     ]);
+    expect(field('permissionDefault')?.list?.map((id) => schema.refs[String(id)]?.value)).toEqual([
+      'ask',
+      'allow',
+      'deny',
+      'bypass',
+    ]);
+  });
+
+  it('lets dsh commit every field into the running plugin', () => {
+    const schema = PluginConfig.toJSON() as unknown as {
+      uid: number;
+      refs: Record<string, { dict?: Record<string, number>; meta?: Record<string, unknown> }>;
+    };
+    const fields = Object.entries(schema.refs[String(schema.uid)]?.dict ?? {});
+    expect(fields.length).toBeGreaterThan(0);
+    // One plain field would make dsh restart the plugin for the whole edit.
+    expect(fields.filter(([, id]) => schema.refs[String(id)]?.meta?.volatile !== true)).toEqual([]);
   });
 
   it('starts the bridge engine in-process and registers the larkBridge service', async () => {
@@ -169,12 +194,13 @@ describe('dsh-lark-bot bundle plugin', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-runtime-model-'));
     tempDirs.push(root);
     const dshHome = join(root, '.dsh');
-    const settingsFile = join(dshHome, 'settings.yaml');
+    const patchFile = join(dshHome, 'cordis.patch.yml');
     await mkdir(dshHome, { recursive: true });
-    await writeFile(settingsFile, [
-      'llm-deepseek:',
-      '  models:',
-      '    - id: deepseek-v4-flash-vision-exp',
+    await writeFile(patchFile, [
+      '- id: llm-deepseek',
+      '  config:',
+      '    models:',
+      '      - id: deepseek-v4-flash-vision-exp',
       '',
     ].join('\n'));
     vi.stubEnv('DSH_HOME', dshHome);
@@ -214,9 +240,16 @@ describe('dsh-lark-bot bundle plugin', () => {
       } as never);
 
       await vi.waitFor(async () => {
-        expect(await readFile(settingsFile, 'utf8')).toContain('inputModalities:');
+        expect(parse(await readFile(patchFile, 'utf8'))).toEqual([{
+          id: 'llm-deepseek',
+          config: {
+            models: [{ id: 'deepseek-v4-flash-vision-exp', inputModalities: ['text', 'image'] }],
+          },
+        }]);
       }, { timeout: 10_000 });
       expect(adapter.run).toHaveBeenCalledOnce();
+      // Tear down only after the run sent its closing message.
+      await vi.waitFor(() => expect(JSON.stringify(channel.send.mock.calls)).toContain('已完成'));
     } finally {
       await dispose();
     }
@@ -232,7 +265,7 @@ describe('dsh-lark-bot bundle plugin', () => {
   it('reloads the bridge when dsh Web commits a settings change', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-settings-'));
     tempDirs.push(root);
-    const { ctx, provided, attachSettings } = makeCtx();
+    const { ctx, provided, emit } = makeCtx();
     const adapter = fakeAdapter();
     const channels = [fakeChannel(), fakeChannel()];
     const createChannel = vi.fn()
@@ -241,15 +274,16 @@ describe('dsh-lark-bot bundle plugin', () => {
     const base = {
       profile: 'default', home: root, appId: 'cli_old', appSecret: 'secret', tenant: 'feishu' as const,
     };
+    const live = liveConfig(base, emit);
     const dispose = applyBridgePlugin(
       ctx as never,
-      base,
+      live.config,
       { env: {}, adapter, createChannel: createChannel as never },
     );
     const service = provided.larkBridge as LarkBridgeService;
     await vi.waitFor(() => expect(service.status().state).toBe('running'));
 
-    await attachSettings({ ...base, appId: 'cli_new', scopeConcurrency: 4 });
+    live.commit({ ...base, appId: 'cli_new', scopeConcurrency: 4 });
     await vi.waitFor(() => expect(createChannel).toHaveBeenCalledTimes(2));
     expect(createChannel.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ appId: 'cli_new' }));
 
@@ -259,28 +293,37 @@ describe('dsh-lark-bot bundle plugin', () => {
   it('applies safe next-task settings without disconnecting active bridge work', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-safe-settings-'));
     tempDirs.push(root);
-    const { ctx, provided, attachSettings } = makeCtx();
+    const { ctx, provided, emit } = makeCtx();
     const adapter = fakeAdapter();
     const channel = fakeChannel();
     const createChannel = vi.fn(() => channel);
     const base = {
       profile: 'default', home: root, appId: 'cli_safe', appSecret: 'secret', tenant: 'feishu' as const,
     };
+    const live = liveConfig(base, emit);
     const dispose = applyBridgePlugin(
       ctx as never,
-      base,
+      live.config,
       { env: {}, adapter, createChannel: createChannel as never },
     );
     const service = provided.larkBridge as LarkBridgeService;
     await vi.waitFor(() => expect(service.status().state).toBe('running'));
+    const applied = vi.spyOn(service, 'updateSafeSettings');
 
-    await attachSettings({
+    live.commit({
       ...base,
       model: 'deepseek-v4-flash',
       scopeConcurrency: 4,
       notificationDefault: 'completed',
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(() => expect(applied).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: 'deepseek-v4-flash',
+        scopeConcurrency: 4,
+        notificationDefault: 'completed',
+      }),
+      expect.anything(),
+    ));
     expect(createChannel).toHaveBeenCalledOnce();
     expect(channel.disconnect).not.toHaveBeenCalled();
     expect(adapter.dispose).not.toHaveBeenCalled();
@@ -288,7 +331,69 @@ describe('dsh-lark-bot bundle plugin', () => {
     await dispose();
   });
 
-  it('hydrates the Web settings base from scan-bound profile values', async () => {
+  it('reconnects with the new permission default and stops when paused', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-permission-'));
+    tempDirs.push(root);
+    const { ctx, provided, emit } = makeCtx();
+    const createChannel = vi.fn(() => fakeChannel());
+    const base = {
+      profile: 'default', home: root, appId: 'cli_test', appSecret: 'secret', tenant: 'feishu' as const,
+    };
+    const live = liveConfig(base, emit);
+    const dispose = applyBridgePlugin(
+      ctx as never,
+      live.config,
+      { env: {}, adapter: fakeAdapter(), createChannel: createChannel as never },
+    );
+    const service = provided.larkBridge as LarkBridgeService;
+    await vi.waitFor(() => expect(service.status().state).toBe('running'));
+
+    live.commit({ ...base, permissionDefault: 'bypass' });
+    await vi.waitFor(() => expect(createChannel).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(service.status().state).toBe('running'));
+
+    live.commit({ ...base, permissionDefault: 'bypass', disabled: true });
+    await vi.waitFor(() => expect(service.status().state).toBe('stopped'));
+    expect(createChannel).toHaveBeenCalledTimes(2);
+    await dispose();
+  });
+
+  it('starts again when a settings change that failed to start is reverted', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-revert-'));
+    tempDirs.push(root);
+    const { ctx, provided, emit } = makeCtx();
+    const broken = {
+      ...fakeChannel(),
+      connect: vi.fn().mockRejectedValue(new Error('invalid app credentials')),
+    };
+    const createChannel = vi.fn(({ appId }: { appId: string }) =>
+      appId === 'cli_typo' ? broken : fakeChannel());
+    const base = {
+      profile: 'default', home: root, appId: 'cli_good', appSecret: 'secret', tenant: 'feishu' as const,
+    };
+    const live = liveConfig(base, emit);
+    const dispose = applyBridgePlugin(
+      ctx as never,
+      live.config,
+      { env: {}, adapter: fakeAdapter(), createChannel: createChannel as never },
+    );
+    const service = provided.larkBridge as LarkBridgeService;
+    await vi.waitFor(() => expect(service.status().state).toBe('running'));
+    try {
+      live.commit({ ...base, appId: 'cli_typo' });
+      await vi.waitFor(() => expect(ctx.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('invalid app credentials'),
+      ));
+      expect(service.status().state).toBe('stopped');
+
+      live.commit(base);
+      await vi.waitFor(() => expect(service.status().state).toBe('running'));
+    } finally {
+      await dispose();
+    }
+  });
+
+  it('starts a scan-bound bot from its stored binding', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-profile-settings-'));
     tempDirs.push(root);
     const store = new ConfigStore(join(root, 'config.json'));
@@ -300,23 +405,89 @@ describe('dsh-lark-bot bundle plugin', () => {
       workspace: join(root, 'project'),
       model: 'deepseek-v4-pro',
     });
-    const { ctx, provided, attachSettings } = makeCtx();
+    const { ctx, provided, emit } = makeCtx();
+    const createChannel = vi.fn(() => fakeChannel());
+    const started = vi.spyOn(LarkBridgeService.prototype, 'start');
+    // The bundle patch always names a tenant; the scanned one must win.
+    const live = liveConfig({ profile: 'default', home: root, tenant: 'feishu' }, emit);
     const dispose = applyBridgePlugin(
       ctx as never,
-      { profile: 'default', home: root },
-      { env: {}, adapter: fakeAdapter(), createChannel: vi.fn(() => fakeChannel()) as never },
+      live.config,
+      { env: {}, adapter: fakeAdapter(), createChannel: createChannel as never },
     );
     const service = provided.larkBridge as LarkBridgeService;
     await vi.waitFor(() => expect(service.status().state).toBe('running'));
-    const settings = await attachSettings();
-    expect(settings.base).toEqual(expect.objectContaining({
+    expect(started).toHaveBeenCalledWith(expect.objectContaining({
       tenant: 'lark',
       appId: 'cli_scan_bound',
       appSecret: 'stored-secret',
       workspace: join(root, 'project'),
       model: 'deepseek-v4-pro',
+    }), expect.anything());
+    expect(createChannel).toHaveBeenCalledWith(expect.objectContaining({
+      appId: 'cli_scan_bound',
+      appSecret: 'stored-secret',
     }));
+    expect(service.status().workspace).toBe(join(root, 'project'));
+    started.mockRestore();
     await dispose();
+  });
+
+  it('applies a model saved on the settings page to a scan-bound bot', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-scan-model-'));
+    tempDirs.push(root);
+    const store = new ConfigStore(join(root, 'config.json'));
+    await store.load();
+    await store.saveProfile('default', {
+      tenant: 'feishu', appId: 'cli_scan_bound', appSecret: 'stored-secret',
+    });
+    const { ctx, provided, emit } = makeCtx();
+    const base = { profile: 'default', home: root, tenant: 'feishu' as const };
+    const live = liveConfig(base, emit);
+    const dispose = applyBridgePlugin(
+      ctx as never,
+      live.config,
+      { env: {}, adapter: fakeAdapter(), createChannel: vi.fn(() => fakeChannel()) as never },
+    );
+    const service = provided.larkBridge as LarkBridgeService;
+    await vi.waitFor(() => expect(service.status().state).toBe('running'));
+    const applied = vi.spyOn(service, 'updateSafeSettings');
+    try {
+      live.commit({ ...base, model: 'deepseek-official/deepseek-v4-pro' });
+      await vi.waitFor(() => expect(applied).toHaveBeenCalled());
+      expect(applied.mock.calls.at(-1)?.[0].model).toBe('deepseek-official/deepseek-v4-pro');
+    } finally {
+      await dispose();
+    }
+  });
+
+  it('tries again when the network is not up yet', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-offline-'));
+      tempDirs.push(root);
+      const { ctx, provided } = makeCtx();
+      const connect = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error('getaddrinfo EAI_AGAIN')).mockResolvedValue(undefined);
+      const channel = { ...fakeChannel(), connect };
+      const dispose = applyBridgePlugin(
+        ctx as never,
+        { profile: 'default', home: root, appId: 'cli_test', appSecret: 'secret', tenant: 'feishu' },
+        { env: {}, adapter: fakeAdapter(), createChannel: vi.fn(() => channel) as never },
+      );
+      const service = provided.larkBridge as LarkBridgeService;
+      const settle = async (done: () => boolean): Promise<void> => {
+        for (let i = 0; i < 500 && !done(); i += 1) await new Promise((resolve) => setImmediate(resolve));
+      };
+      await settle(() => vi.getTimerCount() > 0 && channel.disconnect.mock.calls.length > 0);
+      expect(service.status().state).toBe('stopped');
+      await vi.advanceTimersByTimeAsync(5_000);
+      await settle(() => service.status().state === 'running');
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(service.status().state).toBe('running');
+      await dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stops an engine that finishes starting after plugin deactivation', async () => {
