@@ -453,10 +453,12 @@ describe('startChannel', () => {
       raw: {},
     });
 
-    expect(response).toEqual({ toast: { type: 'success', content: '状态已刷新', i18n: { zh_cn: '状态已刷新', en_us: 'Status refreshed' } } });
-    expect(fake.updatedCards).toHaveLength(1);
-    expect(fake.updatedCards[0]?.messageId).toBe('status-message');
-    expect(JSON.stringify(fake.updatedCards[0]?.card)).toContain('40 / 100（40.0%）');
+    expect(response).toMatchObject({
+      toast: { type: 'success', content: '状态已刷新', i18n: { zh_cn: '状态已刷新', en_us: 'Status refreshed' } },
+      card: { type: 'raw', data: { schema: '2.0' } },
+    });
+    expect(JSON.stringify(response)).toContain('40 / 100（40.0%）');
+    expect(fake.updatedCards).toEqual([]);
     expect(fake.sent).toHaveLength(0);
   });
 
