@@ -58,7 +58,7 @@ const zh = {
     lead: '只有管理员能改权限，改完立即生效，正在运行的任务也一样。',
     cells: [
       { title: '每次询问', text: '默认方式。动手前先给你看计划，有风险的命令弹出卡片，由你允许或拒绝。', href: '/guide/security' },
-      { title: '自动放行工具', text: '命令不再逐条询问。重要改动仍会先给计划，文件沙箱照常生效。', href: '/guide/security' },
+      { title: '自动允许', text: '命令不再逐条询问。重要改动仍会先给计划，文件沙箱照常生效。', href: '/guide/security' },
       { title: '全部放行', text: '不问计划、不问命令，也不受沙箱限制。只在你完全信任的环境里打开。', href: '/guide/security' },
     ] satisfies Cell[],
   },
@@ -125,7 +125,7 @@ const en: typeof zh = {
     lead: 'Only admins can change permissions. Changes apply immediately, including to tasks already running.',
     cells: [
       { title: 'Ask every time', text: 'The default. You see a plan before work starts, and risky commands wait for you to allow or reject them.', href: '/guide/security' },
-      { title: 'Auto-allow tools', text: 'Commands stop asking one by one. Major changes still start with a plan, and the file sandbox stays on.', href: '/guide/security' },
+      { title: 'Allow automatically', text: 'Commands stop asking one by one. Major changes still start with a plan, and the file sandbox stays on.', href: '/guide/security' },
       { title: 'Bypass all permissions', text: 'No plan approval, no command approval, no sandbox. Use it only in an environment you fully trust.', href: '/guide/security' },
     ],
   },

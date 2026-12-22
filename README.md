@@ -49,8 +49,8 @@ dsh --profile dsh-lark                              # ② 启动
 
 - **直接说话**：agent 写的每段文字都是一条普通消息，写完就发。两段文字之间的工具调用折叠在一张持续更新的过程卡里，点开能看每一步，卡上可以直接停止。
 - **随时插话**：任务进行中发消息，agent 在下一步之前就会读到。消息上的表情表示进度：等待、处理中、已读入。想排队或打断，在控制台里改。
-- **不用记命令**：发「菜单」打开控制台卡片，停止、新会话、工作区、模型、权限、角色、设置都是按钮和下拉框。
-- **权限自己定**：每次询问、自动放行工具、直接拒绝，或者**全部放行**（bypass all permissions）。全部放行后不再确认计划、不再审批工具，也不受 dsh 文件沙箱限制。可以只对一个会话生效，也可以全局生效，由管理员设置。
+- **不用记命令**：发「菜单」打开控制台卡片，停止、新会话、切换项目、切换模型一点就到，其余在「更多」里。每行只有一个按钮，走在路上单手也能点准。
+- **权限自己定**：每次询问、自动允许、一律拒绝，或者**全部放行**（bypass all permissions）。全部放行后不再确认计划、不再审批工具，也不受 dsh 文件沙箱限制。可以只对一个会话生效，也可以全局生效，由管理员设置。
 - **卡片等你时，打字就行**：提问卡直接回文字就是答案；计划卡回「可以」就是批准，回别的就是修改意见。
 
 ---
@@ -70,7 +70,7 @@ dsh --profile dsh-lark                              # ② 启动
 - **并行多任务**：同一群聊同时跑多个任务、会话隔离。
 - **多角色 Agent**：`/role` 切换或指派 PM / 开发 / 文档等角色，各带人设、模型偏好与规则。
 - **对话内管理模型与密钥**：一张 `/config` 卡片切换供应商、热更新密钥，不用离开飞书。
-- **快速 / 平衡 / 深度模式**：`/mode` 一键选任务强度，下一轮生效且不打断当前任务。
+- **快速 / 均衡 / 深入模式**：`/mode` 一键选任务强度，下一轮生效且不打断当前任务。
 - **关键任务先拍板**：`lark_request_plan_approval` 先出完整计划，再批准或附意见继续规划。
 - **跨会话通知 + @人**：A 群跑完任务主动推送到 B 群 / 私聊并 @ 你。
 - **通知转发到常用 IM（纯通知）**：把完成 / 失败 / 审批与突发 / 故障通知，经 `/channels` 配置后单向推送到 Telegram / 企业微信群机器人等；只推送、无入站交互，飞书仍是唯一完整交互平台，未配置时行为不变。**`/channels add --qr <wechat|qq>` 让用户在飞书会话里收到二维码图片，用对应 IM 扫码即创建并绑定通知渠道。**
@@ -86,7 +86,7 @@ dsh --profile dsh-lark                              # ② 启动
 | `/config` | 模型 / Provider / 凭据管理卡片（`/model`、`/provider(s)`、`/key` 为同一张卡的别名） |
 | `/new` `/reset` | 开始新会话 |
 | `/status` | 查看状态卡（工作区 / 模型 / session / run / token / 任务账本） |
-| `/mode`（`/effort`） | 选择快速 / 平衡 / 深度任务强度 |
+| `/mode`（`/effort`） | 选择快速 / 均衡 / 深入任务强度 |
 | `/cd <path>` | 切到该目录的独立会话 |
 | `/ws list\|save\|use\|remove` | 管理命名工作空间 |
 | `/jobs [list\|show\|retry]` | 对账并重试排队/运行/失败/中断任务 |
@@ -124,12 +124,12 @@ dsh --profile dsh-lark                              # ② 启动
 
 ## 兼容性
 
-- **DeepSeek Harness（`dsh`）**：已验证 **0.3.0-rc.4**（2026-12-22），经官方 `@deepseek-ai/dsh-sdk-client` / `dsh-acp` 接入；锁定版本与升级政策见 [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)。
-- **运行时**：Node.js `^24.22.3` 或 `>=26.13.1`（与 dsh 0.3 一致）；**平台**：Linux / macOS / Windows。adapter 默认 `sdk`（插话 / 原生续跑 / 流式 / 图片），可切 `acp` / `headless`。
+- **DeepSeek Harness（`dsh`）**：已验证 **0.3.0-rc.4**（2026-12-22），经官方 `@deepseek-ai/dsh-sdk-client` 接入；锁定版本与升级政策见 [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)。
+- **运行时**：Node.js `^24.22.3` 或 `>=26.13.1`（与 dsh 0.3 一致）；**平台**：Linux / macOS / Windows。
 
 ## 配置说明
 
-- **推荐**：本机 dsh Web → **Settings → Plugins → dsh-lark-bot**，直接查看 / 修改服务区域、App ID、App Secret、工作目录、默认模型、并行数、adapter 与提醒；App Secret 只写不回显。
+- **推荐**：本机 dsh Web → **Settings → Plugins → dsh-lark-bot**，直接查看 / 修改服务区域、App ID、App Secret、工作目录、默认模型、并行数与提醒；App Secret 只写不回显。
 - 也可用 `/config`、`/providers`、`/provider`、`/key` 在飞书内核验供应商 / 模型 / 凭据并写操作（仅管理员）。
 - 环境变量统一 `DSH_LARK_*` 前缀，状态根目录为 `~/.dsh-lark`，模板见 [`.env.example`](.env.example)；完整环境变量矩阵见 [`docs/MANUAL.md`](docs/MANUAL.md) §9。
 

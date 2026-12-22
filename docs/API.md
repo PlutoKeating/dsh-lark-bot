@@ -17,11 +17,9 @@ export interface RuntimeEnv {
   dshCommand: string;
   dshArgs: string[];
   dshExplicit: boolean;
-  adapterMode: AdapterMode;
   provider: string;
   model: string;
   maxTokens: number | undefined;
-  imageMaxDimension: number;
   runTimeoutMs: number;
   stopGraceMs: number;
   groupNoAt: boolean;
@@ -57,7 +55,6 @@ export function loadRuntimeEnv(source?: NodeJS.ProcessEnv): RuntimeEnv;
 环境变量前缀统一为 `DSH_LARK_*`，敏感值只保留在运行时对象中，不写入日志或提交。完整清单见
 [`MANUAL.md`](MANUAL.md) §9 与 `.env.example`；本节仅列关键项：
 
-- `DSH_LARK_ADAPTER`：`sdk`（默认）/ `acp` / `headless`。`web` 按 `sdk` 处理并记一条日志。
 - `DSH_LARK_PERMISSION_DEFAULT`：没有单独设置的会话使用的权限策略，`ask`（默认）/ `allow` / `deny` / `bypass`。
 - `DSH_LARK_MODEL_CATALOG_URL`：models.dev 兼容目录地址；默认使用公开 `api.json`。
 - `DSH_LARK_DSH_COMMAND` / `DSH_LARK_DSH_ARGS`：可选；未设置时自动发现本机 `@deepseek-ai/dsh` 安装路径。
@@ -194,7 +191,7 @@ profile，因此扫码绑定的 App ID、workspace、模型可见；`appSecret` 
 
 包导出 `./client → dist/client.js`，`package.json#dsh.client` 注入 `@deepseek-ai/dsh-client-ui-settings`。浏览器半侧
 （`src/client/settings-card.tsx`）在插件页的 `plugins.bundle.config` 位置注册配置卡，通过 `configForms.mutate` 带 revision
-提交；只读时禁用保存。字段：`tenant`、`appId`、`appSecret`、`workspace`、`model`、`scopeConcurrency`、`adapter`、
+提交；只读时禁用保存。字段：`tenant`、`appId`、`appSecret`、`workspace`、`model`、`scopeConcurrency`、
 `notificationDefault`、`permissionDefault`。
 
 Host 半侧监听配置变化：`model`、`scopeConcurrency`、`notificationDefault` 调用 engine `updateSafeSettings` 热更新，不停止
@@ -238,8 +235,8 @@ scope resolver：私聊始终用 chat ID；group 共用 chat ID；topic 使用 `
 `completed|failed|approval|urgent` 事件、mention open_id、出站渠道 id（`sinks`）与审批提醒延迟。更新为 awaited atomic write，
 并用 `false` 保存相对 Web profile default 的显式关闭；缺项继承 `notificationDefault`，`undefined`
 重置为继承。失败回滚。`NotificationDispatcher` 在 durable job 终态落盘后发送完成/失败提醒，并按偏好 `sinks`
-追加转发到出站渠道；`notifyUrgent()` 面向突发/故障事件广播到全部启用渠道。SDK 与 ACP
-审批卡创建后启动单次 timer，结算/取消即清除。发送失败只记日志，不改变 job/approval outcome。
+追加转发到出站渠道；`notifyUrgent()` 面向突发/故障事件广播到全部启用渠道。审批卡
+创建后启动单次 timer，结算/取消即清除。发送失败只记日志，不改变 job/approval outcome。
 
 `src/bot/reply-policy-store.ts` 提供 `ReplyPolicyStore`（`<profile>/reply-policies.json`，0600），
 按 scope 保存 `whileBusy`（`steer` 默认 / `queue` / `interrupt`）与
@@ -357,7 +354,7 @@ pi-ai 的 `baseURL` 由 `normalizeBaseUrl()` 归一化：填根域名（如 `htt
 `apiKeyEnv` 关联。dsh runtime 启动后异步注册 llm-pi-ai 路由（约几百毫秒），
 `SdkDshAdapter` 对 initialize 握手做同进程轮询重试（issue #47 二次修复）。
 
-`src/adapters/index.ts` 的 `resolveAdapterRoute()` 在 SDK / ACP profile provision 前解析启动 route：
+`src/adapters/index.ts` 的 `resolveAdapterRoute()` 在 SDK profile provision 前解析启动 route：
 显式 provider+model 直接通过；仅 model 时用 `resolveModelRoute()` 找 owner；两者均为空时读取对象形式
 `defaultModelSelection()`；单边配置与默认 route 不一致或最终仍缺字段时，`buildAgentAdapter()` 抛出
 本项目可操作的配置错误。run 与 doctor 都走该工厂，因此不会出现 doctor 与消息路径行为漂移。
@@ -370,17 +367,16 @@ callback URL/token、E2E/live-upgrade 开关与 update-worker 标记；当 updat
 
 交互式管理：`/providers`（或裸 `/provider`、`/model`、`/key`）打开管理卡片
 （`src/card/config-cards.ts`），BotFather 式多轮向导由 `src/commands/config-wizard.ts` 驱动，
-主卡将全部可用模型渲染为直接操作按钮，以 ✅ 标记按 scope / role / profile / dsh / env
-优先级解析出的实际当前模型，并始终提供“恢复默认”；按钮携带明确的 `provider/model` 路由，
+主卡用下拉框列出全部可用模型，选中项为按 scope / role / profile / dsh / env
+优先级解析出的实际当前模型，并始终提供“恢复默认”；选项值是明确的 `provider/model` 路由，
 直接切换只写 per-scope `ModelStore`，下一轮生效且不清空会话上下文。文字命令同样接受
 `/model use <provider/model>`，并继续兼容无歧义的裸模型 ID。
 per-scope 向导状态由 `src/bot/wizard-store.ts` 持有（30 分钟无操作过期）；卡片 action
 `value.cmd === 'wizard'`（携带 `submit` / `choose` / `confirm` / `cancel` 标记）与 `cfg` 系列
 在 `src/bridge/channel.ts` 的 `cardAction` 路由中接线（provider、凭据和全局默认等持久化写操作
 仅管理员；per-scope 模型热切换与 `/model use` 一致，对普通会话成员开放）。
-所有卡片均为 schema 2.0：按钮直接放 `body.elements`（横向成组用 `column_set`
-自动宽列，飞书 2.0 已废弃 `action` 容器，旧容器会被 Open Platform 以 sub-code 200861
-拒绝）；需要收集输入/选择的步骤把 `input` / `select_static` 与 `form_action_type: "submit"`
+所有卡片均为 schema 2.0：按钮由 `src/card/kit.ts` 生成，占满一行，一行只有一个（`test/card/mobile-layout.test.ts` 对所有
+卡片检查）；需要收集输入/选择的步骤把 `input` / `select_static` 与 `form_action_type: "submit"`
 按钮一起包进 `form` 容器，回调经 `action.form_value` 返回，否则输入值不会随按钮回调送达。
 
 dsh 兼容矩阵的**单一事实来源**为 `src/config/dsh-compat.ts`（`DSH_COMPATIBILITY`），
@@ -393,8 +389,7 @@ dsh 兼容矩阵的**单一事实来源**为 `src/config/dsh-compat.ts`（`DSH_C
 
 `src/session/store.ts` 的 `SessionStore`（schema 2）按 canonical `scope + workspace cwd` 保存各自最近 `retention` 条对话
 （默认 40），`recordExchange` 支持传入 `{ retention, onArchive }`：超出保留窗口的消息先交给
-`onArchive` 归档，再裁剪；支持 `fork(scopeId, newScopeId, cwd)` 复制历史。SDK 模式续接原生
-会话，ACP 与 headless 模式把历史拼入下一次 prompt 作为近似上下文。
+`onArchive` 归档，再裁剪。会话由 dsh 原生续接。
 同一 `sessions.json` 在对应 workspace state 中保存该 session 的累计
 `inputTokens/outputTokens/cacheReadTokens/cacheWriteTokens`，以及最近 32 个按 `sessionId` / canonical
 `provider/model` 区分的协议 `contexts` 快照。`recordUsage` 只累加实际出现的非负字段；`recordContextUsage`
@@ -402,7 +397,7 @@ dsh 兼容矩阵的**单一事实来源**为 `src/config/dsh-compat.ts`（`DSH_C
 `contextUsedTokens/contextWindow`，否则仅返回累计 token，避免模型切换、会话自愈或并行 run 交错后
 误报旧占用。`clear(scope,cwd)`（由 `/new`、`/reset` 使用）只清当前 workspace 的会话与指标，
 `/cd` / `/ws use` 会中断原 workspace active run，但不清理其数据，切回可续接；`clearSession(scope,cwd)` 的原生绑定自愈保留该 workspace 的
-指标和 transcript。schema 1 的单 scope record 会在启动时按 `WorkspaceStore` 当前选择迁移，旧版无 metrics 也兼容。
+指标和 transcript。v0.16.0 以前格式的文件在启动时改名为 `sessions.json.v1.bak`，并从空状态开始。
 
 `src/bot/job-ledger.ts` 的 `JobLedger` 使用独立 `jobs.json` schema 1。`enqueue(message)` 仅在原子
 0600 snapshot 成功后返回，并按平台 `messageId` 幂等；`markRunning`、`checkpoint`、`finish` 记录
@@ -418,14 +413,8 @@ running 的状态转换延迟到 outbound ready，避免启动中途失败吞掉
 首次 enqueue 落盘失败会向原消息明确回复“未接收/未执行”；terminal `finish` 失败写结构化日志并发送
 对账提示，保留 running receipt 供下次启动转 interrupted，不阻塞 scope 队列解锁。
 
-`src/session/heal.ts` 提供会话自愈分类与归档：`classifySessionError(message)` 以锚定正则将
-会话错误分为 `broken`（持久化日志与 live session 不一致 → 重置 scope 绑定、保留历史）与
-`corrupt`（日志损坏 / seq gap → 归档后重置）两类，普通文本（模型输出 / 工具结果）不会误触发；
-`archiveSessionDir(sessionId)` 先把会话目录**复制**到
-`~/.dsh-lark/_archived-sessions/<id>-<ts>` 再删除原目录，并返回归档路径供用户可见与恢复
-（复制失败不删原目录）。
 `run-flow` 在续接前调用 adapter `canResume()`；SDK 只在该会话当前没有正在运行的轮次时接收旧 ID，否则使用新会话并回放
-聊天记录。dsh 拒绝续接（零活动阶段的已知会话错误）时，presenter 丢弃该轮输出，提示用户并以新会话重试一次；原始错误
+聊天记录。dsh 拒绝续接时，SDK 适配器发出 `resumeRejected: true` 的 `error` 事件，presenter 丢弃该轮输出，提示用户并以新会话重试一次；原始错误
 仅写本机日志。零活动阶段的模型能力、provider 或传输错误按普通失败展示，保留原会话绑定。
 
 `src/session/archive.ts` 提供 `SessionArchive`：每次归档写 Markdown 转写 + JSONL 原始数据到
@@ -480,17 +469,8 @@ export class GitWorktreeManager {
 `~/.dsh-lark/profiles/<profile>/worktrees/<scope-slug>-<path-hash>/` 创建 `dsh-lark/<slug>-*` 分支的 worktree
 （slug 经过净化并做 realpath containment 校验）；非 Git 目录保持原路径。若 base 下有
 `.dsh-lark/AGENTS.md` 或 `AGENTS.md` 且目标 worktree 没有，则复制为目标根目录 `AGENTS.md`。
-若升级时发现旧版 `<scope-slug>` worktree，manager 先用 `git worktree list --porcelain` 解析 owning
-main worktree；`SessionArchive.rebindWorkspaceCwd` 先以逐文件原子替换、可识别双文件半完成状态的
-幂等流程重写旧 execution-cwd JSONL header 与 Markdown 顶部 metadata（不扫描或改写 transcript
-正文），并提交归档仓库；全部成功后 `SessionStore` 才
-提交 schema 2 并将 session 绑定到真实项目。失败时 schema 1 保留供下次启动重试，使旧 retention
-归档始终可恢复为 list/clean。请求 base 与 owner 匹配时才用
-`git worktree move` 搬到 path-hash 目标并保留 branch/dirty state；不匹配或 owner 不可验证时保留旧树，
-为当前 base 新建独立 hashed worktree，避免从错误仓库移动或覆盖旧数据。
 
-`src/workspace/store.ts` 维护命名工作区 `lastUsed` 索引；`/ws list` 优先通过 `sendCard` 发送
-导航卡片，不支持卡片的通道回退 Markdown。消息进入 pending queue 时固化 workspace cwd；即使等待期间
+`src/workspace/store.ts` 维护命名工作区 `lastUsed` 索引；`/ws` 打开控制台的「切换项目」页。消息进入 pending queue 时固化 workspace cwd；即使等待期间
 切换工作台，该消息仍在原项目执行。pending queue 只合并同一固化 workspace 的连续消息，其他
 workspace 的消息按原快照重新排队，不会串入同一次 run，也不会因 debounce batch 丢失。
 
@@ -535,7 +515,7 @@ export interface AgentRunOptions {
   cwd: string | undefined;
   sessionId: string | undefined;
   /** Provider route for this run; adapters that bind a runtime route at
-   *  construction time (SDK/ACP) rebind when it differs from the default. */
+   *  construction time rebind when it differs from the default. */
   provider?: string;
   model: string | undefined;
   images: readonly string[] | undefined;
@@ -586,9 +566,8 @@ export interface AgentAdapter {
   readonly displayName: string;
   /**
    * Whether `run()` natively resumes the session identified by
-   * `options.sessionId` (the SDK adapter does). ACP / headless always
-   * start a fresh session, so the bridge replays the scope transcript into the
-   * prompt for them instead.
+   * `options.sessionId` (the SDK adapter does). Without it the
+   * bridge replays the scope transcript into the prompt.
    */
   resumeCapable?: boolean;
   /** Whether this live adapter instance still owns the named native session. */
@@ -629,7 +608,7 @@ export interface ApprovalRequest {
 }
 ```
 
-`src/adapters/index.ts` 提供工厂，按 `env.adapterMode` 构建默认后端：
+`src/adapters/index.ts` 提供工厂：
 
 ```ts
 export async function buildAgentAdapter(
@@ -638,12 +617,10 @@ export async function buildAgentAdapter(
 ): Promise<AgentAdapter>;
 ```
 
-- `sdk`（默认）：`SdkDshAdapter`（`src/adapters/dsh/sdk-adapter.ts`，会话与轮次在 `src/adapters/dsh/sdk-session.ts`）。按
+- `SdkDshAdapter`（`src/adapters/dsh/sdk-adapter.ts`，会话与轮次在 `src/adapters/dsh/sdk-session.ts`）。按
   `scope + workspace` 保留常驻 dsh 进程，一个进程可承载多个 session；`stop()` 只取消自己的轮次。支持 `steer`、
   `refreshPermissions`、`rootSessionId`、`onFollowUp`，`resumeCapable = true`，会话可跨 bridge 重启续接。
-- `acp`：`AcpDshAdapter`（`src/adapters/dsh/acp-adapter.ts`），以 `ClientSideConnection` 连接 ACP server，
-  `session/request_permission` 映射审批卡；每轮新建会话，不支持 `steer`。
-- `headless`：`DshAdapter`（`src/adapters/dsh/adapter.ts`），每条消息一个子进程，JSONL 翻译。
+- `DshAdapter`（`src/adapters/dsh/adapter.ts`）只供守护安全模式回退：每条消息一个 headless 子进程，stdout 整体作为回答。
 
 翻译与 runtime 管理模块：
 
@@ -651,22 +628,22 @@ export async function buildAgentAdapter(
 - `src/adapters/dsh/sdk-extension.ts`：协议扩展的方法名与类型，`lark/steer`、`lark/interrupt`、`lark/permission` 请求和
   `lark.assistant-stream` 通知。
 - `src/adapters/dsh/sdk-server.ts`：继承官方 SDK server 并实现上述扩展，经 `dsh-lark-bot/sdk-server` 导出。
-- `src/adapters/dsh/managed-profile.ts`、`src/adapters/dsh/sdk-runtime.ts`、`src/adapters/dsh/acp-runtime.ts`：受管 profile。
-  bridge 行只写入已安装包实际导出的 subpath，`./sdk-server` 缺失时使用官方 server。
+- `src/adapters/dsh/managed-profile.ts`、`src/adapters/dsh/sdk-runtime.ts`：受管 profile。
 - `src/adapters/dsh/event-channel.ts`：有序事件队列。
 
-usage 可用性：SDK 提供每次模型调用的 input/output/cache 计数；ACP `PromptResponse.usage` 提供该 ACP session 的累计
-input/output/cache，`session/update` 的 `usage_update` 提供 context `used/size`。headless 未提供的字段不产生事件。
+usage 可用性：SDK 提供每次模型调用的 input/output/cache 计数。
 
 ## 4. 卡片与展示 · Cards & rendering
 
 - `src/card/i18n.ts`：`localizedCard({ zhCn, enUs, config? })` 生成 schema 2.0 默认中文 body/header，
   设置 `config.locales/use_custom_translation`，并把 `zh_cn`、`en_us` 写入各文本组件的 `i18n_content`；`config.summary.i18n_content` 同步双语
   消息预览。模块递归提取 button callback value 并要求两种语言严格相同，否则 fail closed。
-  `bilingualMarkdown(zhCn,enUs)` 用于服务端无法获得每位读者 locale 的 Markdown/toast/旧客户端降级；
-  `DSH_LARK_REPLY_LANG=zh|en|bilingual` 选择进程级纯文本回退语言，默认 `bilingual`，`/language` 设置优先。
+  `bilingualMarkdown(zhCn,enUs)` 用于服务端无法获得每位读者 locale 的 Markdown；
+  `DSH_LARK_REPLY_LANG=zh|en|bilingual` 选择进程级纯文本语言，默认按租户（飞书中文、Lark 英文），`/language` 设置优先。
   variant 只翻译 bot 固定文案，agent 回答、用户问题与 option 原文不改写。
 
+- `src/card/kit.ts`：`button` / `select` / `form` / `field` / `fold` / `note` / `header` 等组件，是唯一创建按钮的地方；按钮
+  占满一行。`src/card/tool-text.ts` 把工具名和参数转成一句话。
 - `src/bridge/run-presenter.ts`：`RunPresenter` 消费 `AgentEvent`。`handle(event)` 产生气泡与过程卡，`covered()` 表示卡片
   下方出现了新消息、下一步另开新卡，`say(markdown)` 发送属于该轮的 bridge 提示，`finish(outcome, detail?)` 收尾，
   `discard()` 丢弃未展示内容，`messages` 是已说出的全部文字。
@@ -674,19 +651,18 @@ input/output/cache，`session/update` 的 `usage_update` 提供 context `used/si
   在 40 步或约 22 KB 时返回 `false`，由 presenter 续新卡。`compact` 只显示工具名；`standard` 加关键参数与报错步骤的输出；
   `detailed` 每步附输出摘要。参数与输出先经 `redactSecrets` 再截断；思考原文不展示。
 - `src/card/console-card.ts`：`renderConsoleCard(input)`，页面为
-  `home|permission|settings|workspace|session|role|maintenance`；控件的 value 携带要执行的命令行，由
+  `home|permission|permission-global|settings|advanced|workspace|session|role|maintenance`；控件的 value 携带要执行的命令行，由
   `src/commands/console.ts` 的 `handleConsoleAction` 执行。
 - `src/card/settled-card.ts`：`settleCard(channel, messageId, text)` 把处理完的卡片原地更新为结果。
-- `src/card/status-card.ts`：纯 `renderStatusCard(input)` / `statusCardMarkdown(input)`；展示
+- `src/card/status-card.ts`：纯 `renderStatusCard(input)`；展示
   workspace/cwd、有效模型、session、当前 workspace runs、版本、context used/limit/percentage、累计四类 token
   与工具权限策略、待审批/提问/计划数、持久任务账本统计。refresh value 固化 scope/isolation；`src/bridge/channel.ts` 复用 member
   owner 授权后调用 `LarkChannel.updateCard(messageId, card)` 原位更新；启用 store 时还显示通知偏好与
-  回复合并/间隔/批量/近似去重策略。Card JSON 2.0 发送被拒绝时
-  `/status` 回退等价 Markdown；未知值显示“暂无”。
+  回复合并/间隔/批量/近似去重策略。未知值显示“暂无”。
 - `src/card/approval-card.ts`：`renderApprovalCard(input)`（allow-once / reject-once 按钮）。
 - `src/card/question-card.ts`：`renderQuestionCard(input)`（单选 / 多选 / 自由文本）与
   `extractQuestionAnswer(kind, value, options)`。
-- `src/card/plan-approval-card.ts`：`renderPlanApprovalCard(input)`（可选 feedback + 批准 / 批准且本轮不再问 / 继续规划）。
+- `src/card/plan-approval-card.ts`：`renderPlanApprovalCard(input)`（开始做 / 开始做，这轮不再问 / 填写意见后按意见改计划）。
 - `src/card/density.ts`：`CardDensity` 与 `parseCardDensity`。
 - `src/bot/density-store.ts`：per-scope 卡片密度覆盖；`/density` 命令读写。
 - `src/bot/approvals.ts`：`ApprovalRegistry`，pending 审批按 immutable scope + owner session +
@@ -727,7 +703,7 @@ plan gate 之前终止，`bypass` 直接放行。`bash` / `shell` 只有在命�
 先发送完整 Markdown 计划，再注册并发送决策卡，返回 `{decision:'approved'|'revise', feedback?, wholeTurn?}` 后原
 tool call 结束，agent 自动续跑。一次批准只消费于随后一次高风险调用；`wholeTurn` 覆盖本轮剩余调用。
 `DSH_LARK_PLAN_GATE=off` 只关闭计划门禁，不关闭 scope policy 预检或逐工具审批。
-SDK / ACP managed runtime 与宿主 bundle 均装配 `./plan` export；等待期间与问答卡一样暂停 idle watchdog。
+SDK runtime 与宿主 bundle 均装配 `./plan` export；等待期间与问答卡一样暂停 idle watchdog。
 `NotifyServer` 在鉴权和参数校验通过后立即开始 chunked JSON 响应，并每 30 秒写入 JSON 允许的空白；
 最终才写入结果对象。该保活覆盖 `/ask`、`/plan` 和需要用户决策的 `/approval`，避免 Node/Undici 默认 300 秒
 headers/body inactivity timeout 把仍有效的人机决策误判为 `fetch failed`。
@@ -785,7 +761,7 @@ export interface Logger {
 - `dsh-lark-bot/plan`：`lark_request_plan_approval` 工具（见 §9），完整计划消息 + 决策卡，
   配置缺省时读取 `DSH_LARK_PLAN_URL` / `DSH_LARK_NOTIFY_TOKEN`。
 - `dsh-lark-bot/approval`：高风险 `tools/pre-execute` 强制门禁 + dsh `approval/request` answerer，配置缺省时读取
-  `DSH_LARK_APPROVAL_URL` / `DSH_LARK_NOTIFY_TOKEN`；默认 SDK 与 host bundle 装配，ACP 不重复装配。
+  `DSH_LARK_APPROVAL_URL` / `DSH_LARK_NOTIFY_TOKEN`；SDK runtime 与 host bundle 均装配。
 
 桥接引擎始终由 dsh 宿主进程内的插件运行，不存在第二套 bridge runtime。可选 `service` 命令只把
 标准 dsh profile 交给 OS 用户服务托管；默认安装的「安全网守护」（见 §10）则独立于 dsh / Cordis
@@ -801,9 +777,8 @@ export interface Logger {
   （`dsh --profile <name>`）。默认 profile 名 `dsh-lark`。
 - `dsh-lark-bot upgrade [--profile <name>] [--check] [--yes] [--no-guardian] [--restart]
   [--rollback] [--force] [--package <spec>]`：一行命令彻底升级（issue #10）——检测已装 /
-  运行中 CLI / npm 最新版本 → `dsh plugin add <name>@<latest>` 升级包本体 → **修复
-  `dsh-lark-sdk` / `dsh-lark-acp` runtime profile 的本包链接与文件内容（ACP 保留既有
-  provider/model route）** → 幂等重装并
+  运行中 CLI / npm 最新版本 → `dsh plugin add <name>@<latest>` 升级包本体
+  → 幂等重装并
   重启 guardian 服务 → `doctor` 验证。运行中实例默认只提示重启命令（不中断会话）；
   `--restart` 额外重启 guardian 服务与受管 dsh profile 进程；`--check` 只报告；
   `--rollback` 回滚到上次升级前版本（记录在 `~/.dsh-lark/upgrade-state.json`）；
@@ -811,7 +786,7 @@ export interface Logger {
   对既有 profile，安装前会从 `node_modules/.modules.yaml` 恢复精确
   `packageManager`，防止 Corepack 在 source-managed dsh 环境中切换 pnpm store 主版本；新 profile
   不会因此提前生成 `package.json`。
-- `dsh-lark-bot doctor`：运行本地诊断（含对应 adapter 的真实可用性探测）。
+- `dsh-lark-bot doctor`：运行本地诊断（含 dsh SDK runtime 的真实可用性探测）。
 - `dsh-lark-bot --version` / `-v`：版本号。
 - `dsh-lark-bot run`（隐藏）：直接运行桥接引擎（诊断用；插件模式下引擎在 dsh 进程内运行）。
 - `dsh-lark-bot setup`：安装 bundle 的同时**默认安装安全网守护**（`--no-guardian` 可跳过；见 §10）。
@@ -830,8 +805,7 @@ export interface Logger {
   PATH/HOME/DSH_HOME、DeepSeek key 与 provider 实际引用键，排除进程内 callback、测试和更新 worker 变量。
 - `dsh-lark-bot bot add <name> [--app-id/--app-secret] [--tenant] [--workspace] [--model]`：
   安装独立 `dsh-lark-<name>` bundle profile、创建/保存同名 bridge profile、写 fleet row，并只启动
-  该实例的 OS 用户服务；任一步启动失败会卸载部分 service、删除 fleet row 与配置凭据。附加实例
-  支持 `sdk` / `acp` / `headless`。
+  该实例的 OS 用户服务；任一步启动失败会卸载部分 service、删除 fleet row 与配置凭据。
 - `dsh-lark-bot bot list|status <name>|remove <name>`：查看 fleet/service/model 或移除单个实例；
   remove 先卸载 service/env snapshot，再删除该 profile 的配置凭据/fleet row，保留
   `profiles/<name>/` 会话、worktree、archive 与日志；`default` 主机器人不可由 fleet remove，
@@ -846,7 +820,7 @@ export interface Logger {
 
 - `./plugin`（`src/plugin.ts`）：cordis 插件 `dsh-lark-bot`，提供 `ctx.larkBridge` 服务
   （`status()` / `stop()` / `start()`）；默认在 profile 启动时**进程内**启动桥接引擎，
-  配置 `{ profile?, home?, appId?, appSecret?, tenant?, workspace?, adapter?, model?, scopeConcurrency?,
+  配置 `{ profile?, home?, appId?, appSecret?, tenant?, workspace?, model?, scopeConcurrency?,
   notificationDefault?, permissionDefault?, disabled? }`；`DSH_LARK_DISABLED=1` 时保持停止。
 - `./client`（`src/client/`）：dsh Web 配置卡（见 §2.2）。
 - `./sdk-server`（`src/adapters/dsh/sdk-server.ts`）：受管 SDK profile 使用的 SDK server（见 §3）。
@@ -891,7 +865,7 @@ worktree、该 scope 归档目录和实例日志；runtime 提交的 cwd 只用�
 `src/diagnostics/bundle.ts` 的 `createDiagnosticBundle(input)` 生成下载文件：环境/版本、非敏感配置
 计数、当前 scope+workspace 的 model/session/run/pending/job 摘要、managed service 状态，以及
 当前 bridge 进程内可识别的结构化事件（最多 64 KiB；不读取共享 dsh 宿主 stdout）；
-日志投影仅保留代码内固定枚举的 category/event 与固定数值字段，并规范化时间；其他字段名和值
+日志投影仅保留符合固定命名格式的 category/event 与固定数值字段，并规范化时间；其他字段名和值
 全部丢弃。生成等待为 15 秒；上传等待为 30 秒。channel SDK 不提供上传取消，因此上传等待超时
 返回“结果未知、文件可能迟到”，不会错误建议立即重试。
 它不接收消息正文或 transcript；输出前应用
@@ -993,10 +967,8 @@ idle watchdog；plan 按 session 计数/结算，callback 断开或 run 结束�
 agent 可把它作为工具结果继续。可取得的 `tool_use` input 按 session+callId 关联进卡片；官方 request
 未重复参数时仍显示 call id。HTTP 断连返回 cancelled，不遗留 pending；允许不写入规则或 grant store。
 
-SDK / ACP runtime profile（`src/adapters/dsh/managed-profile.ts`）把当前 bridge 包链接进 profile，并在
-`cordis.patch.yml` 插入 `lark-notify`、`lark-file`、`lark-secret`、`lark-ask`、`lark-plan-approval` 等工具行，因此
-`sdk` 与 `acp` 两种 adapter 下 bridge 工具都自动可用。SDK 另插入 approval answerer；ACP 由原生 permission 请求应答，
-避免重复 answerer（`headless` 无工具回调）。
+SDK runtime profile（`src/adapters/dsh/managed-profile.ts`）把当前 bridge 包链接进 profile，并在 `cordis.patch.yml` 插入
+`lark-notify`、`lark-file`、`lark-secret`、`lark-ask`、`lark-plan-approval` 与 approval answerer 等工具行。
 
 ## 10. 安全网守护 · Safety-net guardian（issue #6）
 
@@ -1029,8 +1001,7 @@ worker 固定在 `guardian/update-worker/cwd`（0700）执行，并为每个请�
 `filesystem-access | registry-unavailable | bootstrap-unavailable | upgrade-failed` 类别和有界安全摘要，
 原始 stdout/stderr 不进入状态文件或飞书消息。
 包本体安装完成后，升级器用 `readInstalledPackage()` 从目标 dsh profile 重新读取并校验包名、版本和
-稳定根路径；`repairRuntimeProfiles({ ownPackage })` 将 SDK/ACP own-package 链接到该安装根，禁止使用
-执行命令的临时 `_npx` package root。目标包缺失或版本不符时升级立即失败，不进入 guardian/profile 重启。
+稳定根路径。目标包缺失或版本不符时升级立即失败，不进入 guardian/profile 重启。
 Guardian 重装 systemd unit 时会从 PATH 过滤 `_npx`、update-worker npm cache 与
 `node_modules/.bin`，仅保留 Node 所在目录和稳定用户/系统路径，避免常驻进程依赖已清理缓存。
 重载后的 bridge 在飞书通道、callback server 与 heartbeat 全部就绪后，才以自身实际版本协调被

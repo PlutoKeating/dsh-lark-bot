@@ -11,11 +11,11 @@ Say what you want, watch it work, and add to the request whenever something come
 
 Everything the bot writes arrives as a normal message. The work it does in between, such as reading files, editing code and running commands, is collected in a card.
 
-- The card’s title shows the number of steps, the time taken and any steps that failed. Open it to see each step.
-- The card updates as work continues and has a Stop button at the bottom.
+- While a task runs, the card’s title says what it is doing right now and for how long. When it ends, the title shows the number of steps and the total time. Open it to see each step.
+- There is a Stop button at the bottom.
 - Short answers that need no tools have no card.
 
-To see more or less in the card, open Settings in the console and change “Process card detail”. You can show tool names only, tools and arguments, or output as well.
+To see more or less in the card, open Settings in the console and change “Step details” to Brief, Standard or Detailed.
 
 You can send it images and files, and it can send finished files back to the chat.
 
@@ -27,13 +27,13 @@ Keep sending messages while a task is running. The bot reads them before its nex
 
 A reaction on your message shows whether it is waiting, being worked on or already read. If you see no reactions, check [Troubleshooting](/en/guide/troubleshooting).
 
-If you don’t want new messages to join the running task, open Settings in the console and change “Messages during a task”:
+If you don’t want new messages to join the running task, open Settings in the console and change “Messages mid-task”:
 
 | Option | What happens |
 | --- | --- |
-| Join the running task | The default. Read before the next step |
-| Wait until it finishes | Handled as a new task, which starts right away if a parallel slot is free |
-| Interrupt and start this | Stops the current task and starts the new one |
+| Tell it now | The default. Read before the next step |
+| Wait | Handled as a new task, which starts right away if a parallel slot is free |
+| Interrupt | Stops the current task and starts the new one |
 
 ## Answer its questions
 
@@ -46,34 +46,31 @@ A card you have dealt with turns into its result, so you can look back later. Yo
 
 ## Open the console
 
-Send “menu” and the bot replies with a console card. It also sends one when you add it to a group.
+Send “menu” and the bot replies with a console card. It also sends one when you add it to a group. There is one button per row, so you can hit it with your thumb while walking.
 
-| Button | What it does |
+| Where | What it does |
 | --- | --- |
-| Stop, New session, Status | Stop the task, start over with a clean context, or see what is going on |
-| Workspace | Switch or save project folders |
-| Model | Change models and manage model services and keys |
-| Permissions | Choose which actions need your approval |
-| Session | See recent context, archive and export, or create a new group |
-| Role | Switch between saved roles |
-| Settings | Mid-task messages, effort, card detail, notifications, timeout and more |
-| Jobs, Maintenance | See task records, update the bot, or export diagnostics |
+| Stop | Appears while a task is running |
+| New session | Start over with a clean context |
+| Switch project | Switch or save project folders |
+| Switch model | Change models and manage model services and keys |
+| More | Permissions, settings, sessions and archives, role, status, jobs, updates and diagnostics |
 
 You can also pin common actions to a menu next to the message box. See [Configuration](/en/guide/configuration#bot-menu-and-quick-commands).
 
 ## Do several things at once
 
-Each group and each topic has its own context and project folder. The simplest approach is one topic per job, or a new group created from Session in the console.
+Each group and each topic has its own context and project folder. The simplest approach is one topic per job, or a new group created under More → Sessions and archives in the console.
 
-A single conversation can run tasks in parallel too. Set “Messages during a task” to wait, then choose the number of “Parallel tasks”. The default is 2.
+A single conversation can run tasks in parallel too. Set “Messages mid-task” to Wait, then choose the number of “Parallel tasks” under More settings. The default is 2.
 
 If the project folder is a Git repository, the bot prepares a separate working copy for each conversation, so tasks do not overwrite each other’s files.
 
-Groups use one session per topic by default. An admin can switch to one for the whole group or one per member in Settings.
+Groups use one session per topic by default. An admin can switch to one for the whole group or one per member under Settings → More settings.
 
 ## Switch projects
 
-Enter a folder path under Workspace in the console, or send `/cd ~/projects/app`. Give folders you use often a name, and you can pick them from a list later.
+Press Switch project in the console and enter a folder path, or send `/cd ~/projects/app`. Give folders you use often a name, and you can pick them from a list later.
 
 Each folder keeps its own context, so you can switch back and carry on. Switching stops any task still running in the previous folder.
 
@@ -85,7 +82,7 @@ A role is a fixed set of instructions, such as “review code, don’t change fi
 /role save reviewer Reviewer --persona Review code and point out problems. Do not modify files.
 ```
 
-Then switch to it under Role in the console. A role applies to the current conversation only. Add `--model` to choose the model it uses. A role is guidance, not a restriction. To block actions, use [permissions](/en/guide/security).
+Then switch to it under More → Role in the console. A role applies to the current conversation only. Add `--model` to choose the model it uses. A role is guidance, not a restriction. To block actions, use [permissions](/en/guide/security).
 
 ## Use more than one bot
 
@@ -99,7 +96,7 @@ Scan the code to get a separate bot with its own sessions, model and keys. Add b
 
 ## Save and export conversations
 
-Send `/archive`, or press “Archive and export” under Session in the console. The bot saves the conversation and sends it to you as files.
+Send `/archive`, or press “Archive and export” under More → Sessions and archives in the console. The bot saves the conversation and sends it to you as files.
 
 Each conversation keeps its 40 most recent messages by default. Older ones are archived on your computer automatically. Send `/archive list` to see your archives.
 

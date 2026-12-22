@@ -44,9 +44,8 @@
         ▼
 ┌──────────────────────────────────────────┐
 │  adapters/  agent 后端适配层               │
-│  · dsh-sdk（官方 SDK client，默认）         │
-│  · dsh-acp（ACP 审批通道，可选）            │
-│  · dsh-headless（每条消息一进程）           │
+│  · dsh-sdk（官方 SDK client）               │
+│  · dsh-headless（仅守护安全模式回退）       │
 └──────────────────────────────────────────┘
         │
         ▼
@@ -85,9 +84,8 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
 ## 关键决策 · Key Decisions
 
 1. **飞书通道与 scope 隔离**：采用 `@larksuite/channel`（WebSocket 长连接 + PersonalAgent 应用），并开启 `resolveChatMode`。`IsolationStore`（`<profile>/isolation.json`）按 chat 持久化 `group|topic|member` 策略，默认 `topic` 保持原有普通群/话题行为；成员模式生成 `<chat>:member:<open_id>`。消息入队时即固化 scope，owner 从该 scope 还原；运行 / 审批 / 问答 card action 携带创建时 scope，member action 还要求 operator `open_id` 与 owner 一致，`/stop` 遍历当前操作者可达的 group / topic / member scopes，因此切换策略不会孤立旧运行或越权操作其他成员会话。任务卡显示 owner。问答卡发送后，`QuestionRegistry` 在内存中绑定 card messageId 与创建时 scope/question id；runtime 问题再绑定 native session，使并发 run 只清理/暂停自己的问题。输入消息回复该卡时优先作为自由文本答案；topic 卡以 `ScopeDirectory` 最近入站 messageId 作为 reply anchor。群聊 mention gate 在 bridge 匹配回复后执行：普通消息仍须 @（或显式 no-at 模式），只有 pending 问答卡 reply 可免 @；topic 必须匹配原 thread，member 必须匹配 owner。切换只影响后续路由，不迁移或删除旧 scope 数据。PersonalAgent 群事件默认只处理 @ 消息和 pending 问答卡回复；可通过 `DSH_LARK_GROUP_NO_AT=true` 显式启用历史 API 增量轮询及实时无 @ 消息；两条 no-at 路径都校验当前 `allowedUsers` / `allowedChats`。轮询仅面向 `ScopeDirectory` 已登记的 group/topic，以 per-chat 水位和跨实时/轮询 message ID claim 去重，经过与实时事件相同的白名单、freshness、bot/system/deleted 过滤及消息处理管线；进程启动时间作为初始水位，不回放历史积压。该模式要求非空显式用户白名单与 `im:message.group_msg` 权限，并由 `doctor` 做 best-effort 实际权限探测。
-2. **agent 后端解耦**：桥接核心只依赖 `src/adapters/types.ts` 的 `AgentAdapter` / `AgentEvent` 契约。默认
-   `SdkDshAdapter` 使用官方 `@deepseek-ai/dsh-sdk-client`；`DSH_LARK_ADAPTER=acp` 走 ACP；`headless` 每条消息启动
-   一次 dsh。`web` 是 `sdk` 的旧名，按 `sdk` 运行并记一条日志。兼容基线为 dsh `0.3.0-rc.4`
+2. **agent 后端解耦**：桥接核心只依赖 `src/adapters/types.ts` 的 `AgentAdapter` / `AgentEvent` 契约。飞书侧只有
+   一条运行路径：`SdkDshAdapter` 使用官方 `@deepseek-ai/dsh-sdk-client`。兼容基线为 dsh `0.3.0-rc.4`
    （`src/config/dsh-compat.ts`）。
    - **进程与会话**：SDK 适配器为每个 `scope + workspace` 保留一个常驻 dsh 进程，进程内可同时有多个 session。
      停止只取消对应的一轮，进程继续服务；取消没有及时生效才关闭进程。模型路由或 dsh 配置变化时为下一轮启动新进程，
@@ -98,22 +96,18 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
      （`src/adapters/dsh/sdk-extension.ts`）。
    - **子代理与后续轮次**：子代理 session 由 `rootSessionId` 映射到所属会话，其审批和提问回到同一聊天。dsh 在后台
      任务完成后自行开始的轮次经 `onFollowUp` 展示。
-   - **受管 profile**：`src/adapters/dsh/managed-profile.ts` 描述并生成 `dsh-lark-sdk`、`dsh-lark-acp`、
-     `dsh-lark-safe-sdk`。组件全部来自已安装的 dsh，只链接本包，不运行包管理器；内容与预期不一致时重写。用户 profile
+   - **受管 profile**：`src/adapters/dsh/managed-profile.ts` 描述并生成 `dsh-lark-sdk` 与 `dsh-lark-safe-sdk`，
+     每次启动 SDK 进程前核对。组件全部来自已安装的 dsh，只链接本包，不运行包管理器；内容与预期不一致时重写。用户 profile
      的模型配置会继承进来，dsh 自带的提问、插件管理、定时任务等在聊天里无法使用的行被禁用。
-   - **图片**：入站图片按 magic bytes 识别格式，超过 `DSH_LARK_IMAGE_MAX_DIMENSION` 时由
-     `src/media/image-scale.ts` 用可选依赖 sharp 等比例缩小（不可用时原样放行）。SDK 以图片内容块发送，由 dsh 附件库
-     入库；ACP 只在 runtime 宣告图片能力时发送，否则明确失败。图片从不退化为路径文本。
+   - **图片**：入站图片按 magic bytes 识别格式，以图片内容块原样发送，由 dsh 附件库入库和压缩。图片从不退化为
+     路径文本。
 3. **工作区管理**：会话绑定 git worktree / 分支 + 项目级规则注入 + 上下文持久化，是本项目的核心差异化能力。
    `SessionStore` schema 2 在同一 `sessions.json` 中按 scope + canonical workspace cwd 分别保存
-   transcript、native binding 与 metrics；schema 1 在启动时按 `WorkspaceStore` 当前选择迁移。消息入队
+   transcript、native binding 与 metrics。v0.16.0 以前格式的文件改名为
+   `sessions.json.v1.bak`，从空状态开始。消息入队
    时固化 workspace，切换期间不会把旧任务重路由。`/cd` / `/ws use` 中断原 workspace 的 active run，
    但保留其 session / transcript / metrics / archive，A → B → A 恢复 A；`/new` / `/reset` 只清当前
-   workspace。Git worktree 由 scope + base path hash 派生，同 scope 的不同项目不共用目录；schema 1
-   迁移先从旧 scope-only worktree 的 Git registry 解析 owning repo，把 session 与旧 retention archive
-   header 归回真实项目（逐文件原子、半完成可识别并在下次启动幂等重试，归档仓库留下 migration
-   commit）；全部成功后才持久化 session schema 2。请求项目
-   匹配 owner 时才 `git worktree move` 原位迁移；不匹配则保留旧树并为当前项目建新树。run-flow 只接收 adapter 翻译出的真实 `usage` /
+   workspace。Git worktree 由 scope + base path hash 派生，同 scope 的不同项目不共用目录。run-flow 只接收 adapter 翻译出的真实 `usage` /
    `context_usage` 事件并累计，不从文本长度推算。累计 token 归属 workspace，最近 context 快照按
    workspace、native session 与 canonical provider/model 分别保存；`/status` 的 run / pending 和
    `/archive list|clean` 都只展示或操作当前 workspace，并发 run 不互相覆盖。
@@ -140,10 +134,9 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    解析出的实际当前模型，且始终提供“恢复默认”；增删 provider / 模型 / 凭据等写操作继续使用
    BotFather 式交互卡片多轮向导（`src/commands/config-wizard.ts` + `src/card/config-cards.ts`，
    `src/bot/wizard-store.ts` 持有 per-scope 向导状态）。卡片全部使用 schema 2.0：
-   按钮直接放 `body.elements`（横排用 `column_set` 自动宽列，兼容飞书 2.0 对旧
-   `action` 容器的拒绝），需要文本/选择输入时以 `form` 容器包住组件与提交按钮，
+   按钮全部由 `src/card/kit.ts` 的 `button()` 生成并直接放 `body.elements`，宽度占满，一行一个，需要文本/选择输入时以 `form` 容器包住组件与提交按钮，
    回调经 `action.form_value` 取输入值。
-   SDK / ACP managed runtime 在 profile provision 之前还会调用统一的 `resolveAdapterRoute()`：完整显式
+   SDK runtime 在 profile provision 之前还会调用统一的 `resolveAdapterRoute()`：完整显式
    route 直接使用；空 route 回退到 dsh 对象形式 `agent-default-model`；只有单边字段时必须能与模型目录
    或默认 route 一致，否则在本项目边界给出配置错误，绝不把空 provider 交给上游。doctor 与真实 bridge
    复用同一 adapter 工厂。模型选择把空白 preference（新装默认 `""`）视为未设置，回落到
@@ -172,19 +165,18 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
 
    **任务进行中的消息**由 `src/bridge/steering.ts` 路由，按 scope + workspace 匹配当前任务。`steer`（默认）在下一个
    模型步骤前插入；`queue` 作为新任务；`interrupt` 先停止当前任务。任务准备期间到达的消息先保留，开始后再插入。
-   消息在 dsh 确认进入会话前保持 `queued`，任务先结束或进程崩溃都会回到队列。适配器不支持 `steer`（ACP / headless）
-   时排队。`src/bridge/message-reactions.ts` 在原消息上维护表情回执：`OneSecond` 等待、`Typing` 处理中、`Get` 已读入。
+   消息在 dsh 确认进入会话前保持 `queued`，任务先结束或进程崩溃都会回到队列。`src/bridge/message-reactions.ts` 在原消息上维护表情回执：`OneSecond` 等待、`Typing` 处理中、`Get` 已读入。
 
    **控制台**（`src/card/console-card.ts` + `src/commands/console.ts`）是命令的图形入口：每个控件等于执行一条普通
    命令，权限仍由命令自身检查。`菜单` 等触发词、`/menu`、进群事件、机器人菜单事件 `application.bot.menu_v6` 与自动注册的
    `/` 面板（`src/onboard/quick-commands.ts`）都通向它。
-   **任务执行模式**由 `ExecutionModeStore` 在 profile 的 `execution-modes.json` 以 0600 原子写入，按 scope 保存 `quick|balanced|deep`。队列开始新 run 时取一次快照，由 `run-flow` 注入统一模式前置指令，因此各适配器行为一致；运行中的任务不被切换打断，安全、工具权限与计划门禁也不因模式降低。
+   **任务执行模式**由 `ExecutionModeStore` 在 profile 的 `execution-modes.json` 以 0600 原子写入，按 scope 保存 `quick|balanced|deep`。队列开始新 run 时取一次快照，由 `run-flow` 注入统一模式前置指令，运行中的任务不被切换打断，安全、工具权限与计划门禁也不因模式降低。
    managed runtime persona 还要求 Git 写入前读取目标仓库适用的 `AGENTS.md`、检查状态并仅暂存明确审查过的路径，禁止 `git add .` / `git add -A`。
 5. **bot UI 国际化 seam**：`src/card/i18n.ts` 把中文与英文 variant 组合为同一 Card JSON 2.0
    payload（`config.locales/use_custom_translation` + 每个文本组件的 `i18n_content.zh_cn/en_us`），并在出站前校验两种语言的 button
    callback value 完全一致。运行、状态、工作区、配置、审批、计划与问答卡只本地化固定 chrome，
    动态 agent / 用户 / 工具内容在两种 variant 中原样复用。标准化入站事件不含每位读者 locale，
-   因此 Markdown、toast 与兼容降级使用中英并列，不保存或推断个人语言。
+   因此 Markdown 按 `/language` 的设置输出（按租户给出默认值），toast 用飞书的 `i18n` 字段给出两种语言，不保存或推断个人语言。
 6. **多角色 Agent**：`RoleStore`（`<profile>/roles.json`）定义命名角色（persona / 模型 /
    工具指引 / 角色规则）并按 scope 绑定；运行期角色指令作为 prompt 前缀注入，角色模型参与
    模型优先级（每会话 `/model use` > 角色 > profile > dsh 默认 > 环境），因此角色切换无需
@@ -198,10 +190,9 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    `open_id` 匹配已登记启用实例时才进入交接；未知 bot、系统消息和匿名事件 fail closed。
    运行 prompt 只注入已登记 peer 的精确名称/open_id，交接复用 `lark_notify`。机器人在 member
    隔离群中的交接降级到 group/topic scope，避免创建无人可操作的 bot-owned 决策卡。
-   附加实例的 adapter 为 `sdk` / `acp` / `headless`。
 8. **通知与人机决策回调**：bridge 出站契约支持 `mentions` 与跨 chat/thread 发送；`ScopeDirectory`
    持久化 scope → chat/thread/最近入站 messageId 映射（messageId 用于 topic reply anchor）；`NotifyServer` 在 127.0.0.1 提供带 token 鉴权的回调，
-   SDK / ACP runtime 装配 `lark_notify` 工具（`dsh-lark-bot/notify`），agent 可主动 @ 提及
+   SDK runtime 装配 `lark_notify` 工具（`dsh-lark-bot/notify`），agent 可主动 @ 提及
    并向其他会话推送汇报；本地回环 + 每启动随机 token，不暴露公网。
    `lark_send_file` 经同一回环服务按 native session 固定回原 chat/thread；bridge 只读取当前
    workspace、该 scope 的实际 worktree/归档和实例日志中的 realpath 普通文件；no-follow 打开后
@@ -210,7 +201,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    重发；管理员可把当前 scope + workspace 的归档转发到 `ScopeDirectory` 已登记的指定会话。
    `lark_notify` / `lark_send_file` / `lark_ask_user` / `lark_request_plan_approval` 以宿主支持的 raw JSON Schema
    definition 注册，不运行时导入 `dsh-tools`，避免插件与宿主各自持有 scheduler Symbol 的双实例故障。
-   渠道 skill 同理以 `dsh-lark-bot/skill` 子入口挂进 SDK / ACP runtime overlay（`inject: ['skills']`），
+   渠道 skill 同理以 `dsh-lark-bot/skill` 子入口挂进 SDK runtime overlay（`inject: ['skills']`），
    使模型的 `skill` 工具能在 agent 会话自己的 `ctx.skills` 注册表里读到 `dsh-lark-bot` 操作指南；
    bridge 引擎（`dsh-lark` profile）虽也注册同名 skill，但那是另一条 cordis 上下文，模型并不会读取。
    `/ask`、`/plan`、需要用户决策的 `/approval` 在鉴权和参数校验通过后立即 flush JSON 响应头，并在人工等待期间发送
@@ -235,18 +226,18 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    to-change。计划门负责意图确认，`/permission` 负责逐工具决策，二者不互相冒充；Harness
    `[sandbox: ...]` 作为上游 `file-sandbox` 层被明确识别但不由插件越权改写。
    默认 SDK 与 host bundle 还装配 `dsh-lark-bot/approval`：它先以 `tools/pre-execute` 拦截高风险工具，再接入 dsh 的
-   `approval/request`，经 `/approval` 路由到 scope/session 精确的 `ApprovalRegistry`；ACP 使用协议原生
-   `session/request_permission`，不重复装配。同一次调用只弹一张卡。逐工具等待同样只暂停所属 run。
+   `approval/request`，经 `/approval` 路由到 scope/session 精确的 `ApprovalRegistry`。
+   同一次调用只弹一张卡。逐工具等待同样只暂停所属 run。
    `PermissionPolicyStore`（`<profile>/permission-policies.json`，0600）保存一个全局值和按 scope 的值，取值
    `ask/allow/deny/bypass`，优先级为 scope > 全局 > 部署默认（`DSH_LARK_PERMISSION_DEFAULT` 或 Web 设置）> `ask`。
    修改仅管理员，member 隔离下可指定同一 chat 内的目标 scope；持久写成功后才回执。
    `src/bot/permission-control.ts` 把改动应用到运行中的任务：`allow` / `bypass` 结算等待中的审批，`bypass` 另批准等待中的
    计划，并通过 `refreshPermissions` 让 dsh 解除或恢复文件沙箱。`allow` 不跳过计划门禁与沙箱；
-   `DSH_LARK_PLAN_GATE=off` 只关闭计划门禁。headless 没有工具回调，计划与审批不适用，`bypass` 只解除沙箱。
+   `DSH_LARK_PLAN_GATE=off` 只关闭计划门禁。
    `NotificationPreferenceStore`（`<profile>/notification-preferences.json`，0600，schema 2）按 immutable scope
    保存事件/目标/@/审批延迟或相对 Web default 的显式关闭；无 override 时继承 profile 的
    `notificationDefault`。`NotificationDispatcher` 只在 durable job 终态落盘后发送
-   完成/失败提醒，并为 `/approval` 与 ACP permission 创建一次性 timer，结算即清除。
+   完成/失败提醒，并为 `/approval` 创建一次性 timer，结算即清除。
    当前目标允许普通用户 opt-in；跨会话仅管理员且目标必须已登记。发送失败不污染任务终态。
    `ReplyPolicyStore`（`<profile>/reply-policies.json`，0600）按 scope 保存进行中消息的处理方式，以及默认关闭的合并
    窗口、每批任务上限、批次间隔与近似去重窗口；profile 管理员或当前群的群主/群管理员可用 `/replies` 修改，
@@ -274,8 +265,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    WebSocket 在机器睡眠 / 断网期间无法收消息；恢复后仅向最近活跃 destination 发恢复通知。
 10. **一键彻底升级（issue #10）**：`dsh-lark-bot upgrade` 从任意旧版本（含 0.7.0 前遗留形态）
    一条命令完成 包本体（`dsh plugin add <name>@<latest>`）→ guardian 幂等重装并重启 →
-   runtime profile（dsh-lark-sdk / dsh-lark-acp）的本包链接与文件内容修复 → `doctor` 升级后验证。profile 里的 bridge
-   工具行只写入目标包实际导出的 subpath，因此回滚到更旧版本不会产生 `ERR_PACKAGE_PATH_NOT_EXPORTED`；
+   `doctor` 升级后验证。runtime profile 由 bridge 在每次启动 SDK 进程前按当前版本核对重写，升级与回滚都不需要单独修复；
    运行中实例默认只提示重启命令（不中断会话 / 配置 / 凭据），`--restart` 可选自动重启，
    `--rollback` 按 `~/.dsh-lark/upgrade-state.json` 记录精确回滚。旧版本（无 upgrade 命令）
    通过 `npx dsh-lark-bot@latest upgrade` 引导：npx 拉取最新版执行升级。
@@ -288,8 +278,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    npm cache 和显式 0077 子进程 umask，不信任 bridge cwd、`~/.npm` 或宿主 umask；失败只跨边界传递
    脱敏错误类别，不传原始输出。`/new` / `/reset` 每次强制一次 best-effort npm 查询，只有
    严格更新时追加短文本，不改变建会话结果。
-   `dsh plugin add` 后升级器重新读取 profile 内包清单并校验精确目标版本，再把该稳定安装根传给
-   SDK/ACP runtime repair；运行升级的临时 npx 目录不会成为 runtime 链接目标。
+   `dsh plugin add` 后升级器重新读取 profile 内包清单并校验精确目标版本，不符时立即失败。
    在进入 `dsh plugin add` 前，既有 profile 的 `.modules.yaml` 所记录的精确 pnpm 版本会同步到
    profile `package.json#packageManager`。因此即使 dsh 由源码仓库或 Corepack 特殊托管，裸
    `pnpm` 仍使用创建现有依赖树的版本，不会跨 store 主版本；无安装元数据的新 profile 保持由 dsh
@@ -373,12 +362,12 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
 | `src/session/` | 会话路由、上下文记忆、持久化 |
 | `src/tui/` | dsh-TUI 可选 lifecycle seam |
 | `src/workspace/` | 项目工作区管理 |
-| `src/adapters/` | agent 后端适配器（sdk 默认 / acp / headless）与受管 dsh profile |
-| `src/card/` | 过程卡、控制台、状态、配置、审批 / 问答 / 计划卡及其处理后的结果态 |
+| `src/adapters/` | dsh SDK 适配器、守护用的 headless 回退与受管 dsh profile |
+| `src/card/` | `kit.ts` 是全部卡片组件的唯一来源（按钮占满一行）；过程卡、控制台、状态、配置、审批 / 问答 / 计划卡及其处理后的结果态 |
 | `src/bot/` | 持久任务账本、运行注册、消息排队、权限策略、审批 / 问答 / 计划 registry、群聊隔离策略，以及多机器人 fleet / 跨进程交接计数 |
 | `src/commands/` | 斜杠命令与控制台动作；`catalog.ts` 是命令清单的唯一来源 |
 | `src/cli/` | CLI 入口：`setup` / `bot add|list|status|remove` / `service` / `doctor` / `upgrade` / 隐藏 `run` |
-| `src/upgrade/` | CLI 与飞书内升级：版本/状态检测、owner-bound offer、guardian / profile 重启、runtime profile 修复 |
+| `src/upgrade/` | CLI 与飞书内升级：版本/状态检测、owner-bound offer、guardian / profile 重启 |
 | `src/config/` | profile / 环境变量 / 访问白名单，以及 dsh 配置与凭据读写 |
 | `src/policy/` | 高风险工具分类与统一的拒绝文案 |
 | `src/client/` | dsh Web 插件设置卡与诊断快捷入口（动态 `./client` browser half） |

@@ -92,9 +92,7 @@
 ### 4.3 项目工作区管理（workspace，核心差异化）
 - `/cd <path>` 切换工作目录；`/ws save/use/list/remove` 管理命名工作区；同一 scope 按 canonical cwd
   保存独立 session，A → B → A 会恢复 A 的 native session 与上下文。
-- **git worktree / 分支隔离**：worktree 由 scope + 项目路径共同派生，不同项目互不串改；旧 scope-only
-  worktree 先核验 owning repo 并把会话、旧 retention 归档归回真实项目，匹配时 Git 原位迁移，
-  不匹配时保留旧树并另建新树。
+- **git worktree / 分支隔离**：worktree 由 scope + 项目路径共同派生，不同项目互不串改。
 - **项目级规则注入**：每项目注入 AGENTS.md / dsh preset / cordis.yml。
 - **上下文持久化**：append-only session log，支持 fork / resume / 回放。
 - **自然问答续接**：等待问答卡期间可提交表单、引用卡片回复或直接打字；引用回复按 card messageId、topic 与 member owner 精确路由，单选/多选也接受自由文本补充，答案到达后原 agent turn 自动继续。
@@ -102,11 +100,10 @@
 
 ### 4.4 审批与安全（approval & security）
 - 用户白名单 + 访问控制（`/invite user/admin/group`）。
-- 逐操作审批（issue #24）：默认 SDK 以 `tools/pre-execute` 强制门禁 + dsh `approval/request` answerer，ACP 通过
-  `session/request_permission`；统一提供“允许执行一次 / 拒绝”卡，展示执行内容和理由。等待暂停
+- 逐操作审批（issue #24）：以 `tools/pre-execute` 强制门禁 + dsh `approval/request` answerer 提供“允许 / 拒绝”卡，展示执行内容和理由。等待暂停
   所属 run 的 idle watchdog，无固定截止；拒绝作为工具结果返回 agent 而非终止整个任务。
-- 关键任务计划门禁（issue #18）：完整计划先作为普通消息发出，再用带可选文字意见的卡片批准执行、批准且本轮不再问
-  或继续规划，直接打字也可作答；决定回写原 agent turn，等待期间按 session 暂停 idle watchdog；当前 turn 未批准时
+- 关键任务计划门禁（issue #18）：完整计划先作为普通消息发出，再用带可选文字意见的卡片批准执行、这轮不再问
+  或按意见改计划，直接打字也可作答；决定回写原 agent turn，等待期间按 session 暂停 idle watchdog；当前 turn 未批准时
   runtime pre-execute 策略拒绝写入、删除、移动、命令执行与 `run_code`。
 - 计划、审批、提问卡处理后原地变为结果，作为聊天记录保留。
 - 沙箱隔离（dsh 自带 sandbox capability，含 landlock）；权限策略 `bypass` 可由管理员显式解除。
@@ -155,7 +152,7 @@
   `MentionTarget { userId, name? }` 表达，桥接层自动拼接 `<at>` 提及标记。
 - `ScopeDirectory`（`<profile>/scopes.json`）持久化 scope → chat/thread/最近入站 messageId 映射；
   `/notify <scope|chatId> <text>`（管理员）与 `/notify list`。
-- agent 侧 `lark_notify` dsh 工具（SDK / ACP runtime 自动装配）：`text` / `scope` /
+- agent 侧 `lark_notify` dsh 工具（SDK runtime 自动装配）：`text` / `scope` /
   `chat_id` / `mention_user_ids`；经 `http://127.0.0.1:<随机端口>/notify` + 每启动随机 token
   回调 bridge（仅回环，不监听公网，token 不落盘）。
 
@@ -167,7 +164,7 @@
   默认，`/status` 可见。
 - 普通用户只能把提醒发到当前 scope；管理员可选择 `ScopeDirectory` 已登记的 scope/chat。偏好以
   0600 atomic write 持久化，写失败回滚，重启不丢。
-- 完成/失败只在 durable job 终态落盘后发送一次；SDK 与 ACP 工具审批均启动/取消 reminder。
+- 完成/失败只在 durable job 终态落盘后发送一次；工具审批启动/取消 reminder。
   通知失败不改变任务终态；Web 默认与 scope 覆盖均为关闭时不产生额外消息。
 
 ### 4.8.2 回复流量控制与近似去重（issue #34）
@@ -183,7 +180,7 @@
 
 ### 4.8.3 结果文件直接回传（outbound files，issue #31）
 
-- SDK / ACP agent 自动获得 `lark_send_file(path, file_name?)`；目标由当前 native session
+- agent 自动获得 `lark_send_file(path, file_name?)`；目标由当前 native session
   固定为原 chat/thread，不允许模型指定其他会话。
 - bridge 只读取当前 workspace、当前 scope 的实际执行 worktree、当前 scope 归档和实例日志中的
   realpath 普通文件；runtime cwd 仅解析相对路径，不能扩大允许根。路径包含检查必须统一平台路径
@@ -203,7 +200,6 @@
 - `fleet.json` / `handoffs.json` 使用 owner-only 持久化与可回收 lease 锁，不存密钥；每个实例
   使用独立 DSH_HOME 隔离 provider/model catalog/credentials/runtime profiles；删除实例保留其
   session/worktree/archive 数据以便恢复。额外实例不扩大 guardian 的单主实例救援边界。
-- 附加实例使用各自独立的 `sdk` / `acp` / `headless` runtime。
 
 ### 4.8.5 工具权限策略（issue #30）
 
@@ -212,8 +208,7 @@
 - 默认 `ask`；`allow` 自动通过逐工具审批；`deny` 拒绝工具调用并明确说明；`bypass` 跳过计划确认、审批与 dsh 文件沙箱。
   部署默认由 `DSH_LARK_PERMISSION_DEFAULT` 或 Web 设置给出。
 - 策略以 0600 文件持久化，写成功后才确认，失败回滚；对运行中的任务立即生效，重启不丢，并在 `/status` 展示有效值。
-- SDK `/approval` 与 ACP 原生 permission 共用同一策略语义；计划确认在 `ask` 与 `allow` 下独立强制执行。
-- headless 不具备工具回调，不纳入审批执行保证。
+- 计划确认在 `ask` 与 `allow` 下独立强制执行。
 
 ### 4.9 dsh profile bundle（唯一安装-部署-使用路径）
 
@@ -227,10 +222,10 @@
 - `./sdk-server`：受管 SDK profile 使用的 SDK server 扩展；`./client`：dsh Web 配置卡；`./skill`：runtime Skill。
 - `./notify`：`lark_notify` 工具插件，作为标准工具行装配到 host profile；执行时读取
   `DSH_LARK_NOTIFY_URL` / `DSH_LARK_NOTIFY_TOKEN`。
-- `./file`：`lark_send_file` 工具插件，作为标准工具行装配到 host / SDK / ACP profile；读取
+- `./file`：`lark_send_file` 工具插件，作为标准工具行装配到 host / SDK profile；读取
   `DSH_LARK_FILE_URL` / `DSH_LARK_NOTIFY_TOKEN`。
-- `./approval`：dsh `approval/request` 的 answerer；host 与默认 SDK profile 自动装配，
-  读取 `DSH_LARK_APPROVAL_URL` / `DSH_LARK_NOTIFY_TOKEN`，ACP 不重复装配。
+- `./approval`：dsh `approval/request` 的 answerer；host 与 SDK profile 自动装配，
+  读取 `DSH_LARK_APPROVAL_URL` / `DSH_LARK_NOTIFY_TOKEN`。
 - `peerDependencies`：`@deepseek-ai/cordis: ^4.2.1`、`@deepseek-ai/schemastery: ^3.20.1`。
 - 形态关系：**dsh profile bundle 即唯一运行时形态**——`dsh-lark-bot/plugin` 在 dsh
   进程内运行完整桥接引擎，`lark_notify` 为标准工具行；CLI 仅提供 `setup`（唯一安装命令）/
@@ -281,7 +276,7 @@
 ### 4.11 会话单写者与自愈（issue #8）
 
 - 同一 dsh 会话同一时刻只允许一个写者：并行 run 使用全新 session，附加实例使用独立 `$DSH_HOME`。
-- **自愈**（`src/session/heal.ts`）：真正损坏的会话日志归档保留；续接被拒绝时清除绑定，提示用户并带着聊天记录以新会话
+- **自愈**：续接被拒绝时清除绑定，提示用户并带着聊天记录以新会话
   重试，用户消息不丢。
 
 ### 4.12 一键彻底升级（one-command upgrade，issue #10）
@@ -292,8 +287,7 @@
 
 - **一行命令**：`npx dsh-lark-bot@latest upgrade --profile <name> --yes`（旧版本无 upgrade
   命令，经 npx 拉取最新版执行，实现对任意旧用户的一行彻底更新）。
-- **覆盖范围**：包本体（`dsh plugin add <name>@<latest>`）+ guardian（幂等重装并重启服务）+
-  runtime profile（dsh-lark-sdk / dsh-lark-acp 的本包链接与文件内容修复）+ 升级后 `doctor` 验证。
+- **覆盖范围**：包本体（`dsh plugin add <name>@<latest>`）+ guardian（幂等重装并重启服务）+ 升级后 `doctor` 验证。
 - **运行中实例安全**：默认不中断运行中 dsh profile（只提示重启命令，配置 / 会话 / 凭据不受
   影响）；`--restart` 可选自动重启 guardian 与受管 profile。
 - **可回滚 / 可重入**：每次变更记录 `~/.dsh-lark/upgrade-state.json`，`--rollback` 精确回滚到
@@ -313,7 +307,7 @@
 
 - 在 dsh Web 插件页提供 dsh-lark-bot 配置卡，不要求 fork/rebuild Web；Host/browser 两半随同一个 npm 包交付。
 - 可查看/修改实际生效的服务区域、App ID、write-only App Secret、默认 workspace、默认模型、
-  per-scope 并行默认值、adapter、主动提醒与权限默认值；扫码 profile 必须正确成为初始值。
+  per-scope 并行默认值、主动提醒与权限默认值；扫码 profile 必须正确成为初始值。
 - 每项使用中文说明和示例并标注生效时机。保存带 revision 校验，成功后，连接类
   字段串行停止旧 generation 并自动重连；模型、并行数和提醒安全热更新到后续任务/提醒，不得中断
   active run、出现双实例或把 secret 返回浏览器/日志。
@@ -327,9 +321,9 @@
 | 类别 | 约束 |
 | :--- | :--- |
 | **协议** | AGPLv3.0（官方原文，见根目录 `LICENSE`） |
-| **语言** | bot 固定 UI 中英双语：Card JSON 2.0 按每位读者客户端语言显示，Markdown/toast 降级先中文后英文；agent/用户/工具内容保持原文 |
+| **语言** | bot 固定 UI 中英双语：Card JSON 2.0 按每位读者客户端语言显示，toast 同样按读者语言显示，Markdown 按租户默认语言或 `/language` 设置；agent/用户/工具内容保持原文 |
 | **运行时** | Node.js `^24.22.3 \|\| >=26.13.1`（`package.json` engines） |
-| **后端 agent** | DeepSeek Harness（`dsh`）0.3，默认官方 SDK client，ACP 与 headless 可选 |
+| **后端 agent** | DeepSeek Harness（`dsh`）0.3，官方 SDK client |
 | **关键词** | README / 介绍 / tags 含 `dsh`、`deepseek`、`deepseek harness`、`feishu`、`lark`、`bridge`、`bot` |
 | **tags** | `typescript`、`chatbot`、`lark`、`feishu`、`deepseek`、`deepseek-harness`、`dsh-plugin`、`messaging`、`bot`、`bridge`、`dsh` |
 | **目录结构** | 参考克隆仓库统一放 `reference/`（不提交，仅跟踪 `reference/.gitignore` 与 `reference/README.md` 两个元文件） |
@@ -344,12 +338,9 @@
 详见 [`ARCHITECTURE.md`](ARCHITECTURE.md) 与 [`RESEARCH.md`](RESEARCH.md)，核心结论：
 
 1. **飞书通道与 agent 后端解耦**——桥接层复刻 `lark-channel-bridge` 成熟做法，agent 后端通过 adapter 抽象。
-2. **dsh 为默认后端**，通过 ACP（Agent Client Protocol）或 JSON-RPC 接入；可切换 claude / codex / opencode。
+2. **dsh 是唯一后端**，通过官方 SDK client（JSON-RPC）接入。
 3. **工作区管理是核心差异化**——会话绑定 git worktree + 项目规则注入 + 上下文持久化。
-4. **注意**：dsh 与 claude/codex 接口不同（官方提供 SDK client / ACP server / headless 三种接入形态，
-   后者是常驻交互式 REPL），所以「换 dsh」不是 1:1 替换，需重写 agent adapter 层。当前实现：
-   **默认 SDK client**（原生 session + 流式 + 插话 + 逐操作审批）、**ACP 协议原生审批模式**、**headless**，
-   三者都收敛到同一 `AgentEvent` 契约，飞书层无需感知差异。
+4. **只维护一条运行路径**：原生 session、流式、插话与逐操作审批都依赖 SDK；headless 只在守护安全模式下作为回退。
 
 ---
 

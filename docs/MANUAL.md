@@ -37,8 +37,6 @@ npx dsh-lark-bot@latest upgrade --profile dsh-lark --yes
 - `--rollback`：回滚到上次升级前版本（记录在 `~/.dsh-lark/upgrade-state.json`）；
 - `--force`：npm 不可达（离线）时按当前运行版本重装；
 - `--no-guardian`：跳过守护升级；
-- **runtime profile 一致性修复**：把 `dsh-lark-sdk` / `dsh-lark-acp` 里指向本包的链接重指到新版本，
-  并按当前版本重新生成这两个 profile 的文件；
 - 非交互环境不带 `--yes` 会安全中止（不产生任何变更）。
 
 未使用 `--restart` 时，升级后手动重启 profile 使新版本生效：
@@ -148,9 +146,10 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 ### 控制台与机器人菜单
 
 发送 `菜单`、`控制台`、`设置`（或 `menu` / `console` / `settings`）或 `/menu` 打开控制台卡片。机器人被拉进
-群时会自动发一张。控制台分为首页、权限、设置、工作区、会话、角色、维护七页，`/menu <页名>` 可直达
-（`home|permission|settings|workspace|session|role|maintenance`）。每个按钮和下拉框都等于执行一条普通命令，
-权限检查与直接发命令一致；「全部放行」会先弹确认。
+群时会自动发一张。首页只放最常用的：有任务时的「停止任务」、「新会话」、「切换项目」、「切换模型」，其余在「更多」
+下拉框里（权限、设置、会话与归档、角色、状态、任务记录、更新与诊断）。所有卡片一行只有一个按钮，方便手机单手点按。
+`/menu <页名>` 可直达某一页（`home|permission|settings|workspace|session|role|maintenance`）。每个按钮和下拉框都等于
+执行一条普通命令，权限检查与直接发命令一致；「全部放行」会先弹确认。选项改完后卡片原地更新，结果用顶部提示显示。
 
 **`/` 面板**：bot 启动时把 `menu`、`stop`、`new`、`status`、`config`、`permission` 注册到飞书输入框的 `/`
 面板，只补缺少的项。需要应用权限 `application:app_slash_command:read` 与
@@ -184,7 +183,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 常用 bridge 设置位于本机 dsh Web 插件页的 dsh-lark-bot 配置卡，由 npm 包的 `./client` 提供。页面展示当前
 profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结果）；App Secret 只写不回显。
 
-可修改的字段：服务区域、App ID、App Secret、默认 workspace、模型、每会话并行数、adapter、默认提醒、默认权限。
+可修改的字段：服务区域、App ID、App Secret、默认 workspace、模型、每会话并行数、默认提醒、默认权限。
 模型、并行数和默认提醒从下一任务或提醒开始生效，不中断正在运行的任务；其余字段保存后 bridge 自动重连。
 在飞书里用 `/permission` 做过的设置优先于这里的默认权限。Web 不可用时用飞书命令和环境变量配置。
 
@@ -202,8 +201,8 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
 - **交互式管理卡片（推荐）**：`/config`（或 `/providers`、裸 `/provider`、`/model`、`/key`，均为同一张卡片的别名）打开管理卡片；
   当前模型带 ✅ 标记，可直接点选其他模型或恢复默认（下一轮生效且保留上下文）。增删改查按
   BotFather 式多轮向导完成：能选择的用按钮点选（API 协议、provider、模型、凭据引用），
-  需要填值的用卡片输入（ID、Base URL、模型列表、密钥值），写入前有确认卡，随时可取消；
-  向导 30 分钟无操作自动过期。文字命令与卡片向导等价、可混用。
+  需要填值的用卡片输入（ID、Base URL、模型列表、密钥值），写入前有确认，随时可取消。整个向导在同一张卡片里
+  推进，30 分钟无操作自动过期。文字命令与卡片向导等价、可混用。
 - `/model use <provider/model>`：按会话精确路由并热切换模型（也兼容唯一模型 ID），下一轮消息即用新模型；`/model reset` 恢复默认。
 - `/model default <id>`：写入 dsh 的 `agent-default-model`（`{ provider, model }`，provider 由
   桥接自动解析），作为新会话的默认模型。
@@ -213,7 +212,7 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
   `--base-url`（根域名如 `https://www.kingapi.xyz` 自动补全为 `/v1`）与至少一个 `--model`。
   `/provider remove <id>` 删除 provider。
 - `/model add|remove <provider> <modelId> [--input-modalities text,image]`：增删 provider 的模型目录；
-  视觉模型的 `inputModalities` 会写入 provider 配置，交互向导也提供相同字段。
+  视觉能力写入 provider 配置（自定义网关为 `input`，DeepSeek 官方为 `inputModalities`），交互向导也提供相同字段。
 - provider 展示名、实时模型目录、模态与推理档位来自 models.dev，并缓存 15 分钟；目录不可用时
   仅显示 dsh 内置目录、已写入的配置和默认选择。可用 `DSH_LARK_MODEL_CATALOG_URL` 切换兼容镜像。
 - `/key set|remove|list`：引用名与状态读自 `$DSH_HOME/.credentials.yaml`；set 只打开安全密码表单，值由
@@ -224,8 +223,7 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
   引用名与 provider ID 相同且 provider 未设 `apiKeyEnv` 时，`/key set` 自动补关联；已存在的
   老配置在下次运行时也会自动补齐。
 - **生效时机**：每轮运行前桥接把模型解析为「provider + model」路由。路由或 dsh 配置变化时，SDK 适配器为
-  下一轮启动新的 dsh 进程，正在运行的任务在旧进程里跑完。命令执行失败会直接回复错误；卡片发送失败自动
-  降级为文字列表。
+  下一轮启动新的 dsh 进程，正在运行的任务在旧进程里跑完。命令执行失败会直接回复错误。
 
 安全表单的数据仍需经过飞书/Lark 平台传输到本机 bridge；平台自身的审计、传输日志与保留策略不受
 本项目控制，因此只应在受信私聊中操作。本项目保证该值不成为普通会话消息，并且 bridge 不把它送入
@@ -238,7 +236,7 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
 ### 任务执行模式
 
 - `/mode` 打开 Card JSON 2.0 双语选择器；也可用 `/mode quick|balanced|deep`，`/effort` 等价。
-- `quick` 直接回答并只做必要检查；`balanced` 兼顾速度与可靠性（默认）；`deep` 充分调查并验证假设与结果。
+- 卡片上的名称是快速、均衡、深入：`quick` 直接回答并只做必要检查；`balanced` 兼顾速度与可靠性（默认）；`deep` 充分调查并验证假设与结果。
 - 选择按 scope 原子持久化到 `execution-modes.json`（0600），重启保留，`/status` 展示当前值。
 - run 创建时固化模式，切换只影响下一轮；正在运行的任务、会话、工具权限与计划门禁均不改变。
 
@@ -264,7 +262,6 @@ npx dsh-lark-bot@latest bot remove reviewer
   PersonalAgent 凭据与 OS 用户服务；可扫码，或同时传 `--app-id` / `--app-secret`。执行 add 时设置的
   `DEEPSEEK_API_KEY` 只进入该实例 service；自定义 provider secret 可在启动后用 `/key set` 写入
   独立 `.credentials.yaml`，模型目录和 provider 设置也位于该 DSH_HOME。
-- 附加实例使用 `sdk` / `acp` / `headless`，默认 `sdk`。
 - 同群 peer 只有在 bot 类型事件、真实 @ 当前 bot、sender `open_id` 已登记且启用时才能交接；
   `DSH_LARK_BOT_HANDOFF_MAX` 控制连续 bot 回合上限（默认 6、最小 2），任意新鲜真人消息重置。
 - `fleet.json` 与 `handoffs.json` 只保存身份/profile/计数元数据，不保存 App Secret；交接内容、卡片
@@ -283,7 +280,7 @@ npx dsh-lark-bot@latest bot remove reviewer
 - `/notify <scope|chatId> <text>`：管理员向其他已注册会话推送消息；`/notify list` 查看
   bridge 已知的 scope（`<profile>/scopes.json` 持久化 chat/thread 与最近入站 messageId；后者也作为
   topic 问答卡的 reply anchor，重启不丢）。
-- agent 侧工具 `lark_notify`：SDK / ACP runtime 均自动装配；参数 `text`、`scope`（目标会话，
+- agent 侧工具 `lark_notify`：SDK runtime 自动装配；参数 `text`、`scope`（目标会话，
   缺省当前会话）、`chat_id`（直连兜底）、`mention_user_ids`（@ 提及的 open_id 列表）。
   runtime 子进程通过 `http://127.0.0.1:<随机端口>/notify` + 每启动随机 token 回调 bridge，
   不暴露公网。
@@ -316,7 +313,7 @@ npx dsh-lark-bot@latest bot remove reviewer
   在入队前被明确提示并跳过。取值范围：merge 0–300、batch 1–20、interval 与 dedupe 0–3600。默认即时逐条回复。
   `/replies busy steer|queue|interrupt` 设置任务进行中的消息如何处理，见 §5。查看对所有成员开放，修改限 profile 管理员或
   当前群的群主 / 群管理员；策略 0600 持久化并在 `/status` 展示。
-- agent 侧工具 `lark_send_file`：SDK / ACP runtime 与 dsh 宿主自动装配；参数 `path` 与可选
+- agent 侧工具 `lark_send_file`：SDK runtime 与 dsh 宿主自动装配；参数 `path` 与可选
   `file_name`。文件总是发回当前 native session 对应的原聊天 / 话题，不能指定其他目标。bridge
   仅允许当前 workspace、当前 scope 的实际执行 worktree、当前 scope 归档目录与实例日志目录；
   校验 realpath、拒绝目录 / symlink 越界与不安全文件名，默认单文件上限 20 MiB。
@@ -325,7 +322,7 @@ npx dsh-lark-bot@latest bot remove reviewer
   问答卡时，直接打字回答最新一张，引用某张卡回复则精确回答那一张。等待期间暂停所属任务的空闲超时。
   dsh 自带的提问也走同样的卡片。与 `/ask`（你主动发结构化问题）方向相反。
 - agent 侧工具 `lark_request_plan_approval`（计划门禁）：较大或高风险动作前先发完整计划，再等待批准、
-  「批准，本轮不再问」或继续规划。直接打字同样有效：「可以」「批准」「同意」「好」「开始」「执行」「ok」「yes」等
+  「开始做，这轮不再问」或修改意见。直接打字同样有效：「可以」「批准」「同意」「好」「开始」「执行」「ok」「yes」等
   算批准，其他文字算修改意见。门禁没有固定截止时间，停止任务时一并取消。
 
 ### 安全网守护 · Safety-net guardian
@@ -375,8 +372,9 @@ npx dsh-lark-bot@latest guardian uninstall
 
 - agent 写的每段文字是一条普通消息，写完即发。两段文字之间的工具调用折叠进一张持续更新的过程卡；
   发出下一段文字后，后续工具进入新卡，聊天顺序就是工作顺序。
-- 过程卡在首次调用工具或静默 2.5 秒后出现，纯文字的快速回答没有卡片。标题显示步数、耗时和报错步数，
-  展开可看每一步，底部是当前动作、正在写的回复预览和「停止」按钮。单卡满 40 步或约 22 KB 时续新卡。
+- 过程卡在首次调用工具或静默 2.5 秒后出现，纯文字的快速回答没有卡片。任务进行中，标题就是当前动作和耗时；
+  结束后变成步数和耗时。点开标题可看每一步，下方是正在写的回复预览和「停止」按钮。超过 1 分钟没有新动静或模型
+  正在重试时才多一行提醒。单卡满 40 步或约 22 KB 时续新卡。
 - `/density` 控制卡片内容：`compact` 只有工具名，`standard`（默认）加关键参数，报错步骤附输出；`detailed`
   每步附输出摘要。参数与输出会先脱敏再截断；模型的思考原文不显示。
 - 审批卡、通知、命令回复等出现在过程卡下方后，下一步会另开新卡，最新进度始终在会话底部。
@@ -394,17 +392,17 @@ npx dsh-lark-bot@latest guardian uninstall
 | `queue` | 作为新任务并行或排队 |
 | `interrupt` | 停止当前任务，再处理这条消息 |
 
-切换到其他工作区后发的消息不会插入原工作区的任务。插话需要 `sdk` 适配器，`acp` 与 `headless` 按排队处理。
+切换到其他工作区后发的消息不会插入原工作区的任务。
 任务在消息插入前就结束时，这条消息作为新任务执行。
 
 你的消息上会出现表情回执：`OneSecond` 等待，`Typing` 处理中（结束后移除），`Get` 已读入当前任务。
 
 ### 计划门禁与逐操作审批
 
-- 修改文件、运行脚本等较大或高风险动作先发完整计划，再等待你批准。一次批准放行随后一次高风险调用，「批准，
-  本轮不再问」放行本轮剩余调用。未批准时写入、删除、移动、非只读命令与 `run_code` 被拒绝。
-- 计划获批后，`ask` 策略下每个高风险调用仍弹「允许执行一次 / 拒绝」卡。拒绝不会终止任务，agent 会改用其他
-  做法。卡片里的命令、参数和理由对群成员可见，敏感操作请改用私聊。审批卡上的「之后全部放行」把当前会话切到
+- 修改文件、运行脚本等较大或高风险动作先发完整计划，再等待你批准。「开始做」放行随后一次高风险调用，
+  「开始做，这轮不再问」放行本轮剩余调用。未批准时写入、删除、移动、非只读命令与 `run_code` 被拒绝。
+- 计划获批后，`ask` 策略下每个高风险调用仍弹「允许 / 拒绝」卡。拒绝不会终止任务，agent 会改用其他
+  做法。卡片里的命令、参数和理由对群成员可见，敏感操作请改用私聊。审批卡上的「这个会话以后都不问」把当前会话切到
   `bypass`，需管理员。
 - 计划、审批、提问卡处理后原地变为结果。策略说明见 §6。
 - 可信环境可设 `DSH_LARK_PLAN_GATE=off` 只关闭计划门禁。受管服务在 `service install|start|restart` 时重新
@@ -412,7 +410,6 @@ npx dsh-lark-bot@latest guardian uninstall
   PowerShell 先执行 `$env:DSH_LARK_PLAN_GATE = "off"` 再 restart。
 - `date`、`id`、`pwd`、`uname`、`whoami` 与仓库内只读 Git 命令无需计划和审批；读取文件内容、枚举路径、外部
   路径、串联、重定向和未知参数都按高风险处理。
-- `headless` 没有工具回调，计划门禁与逐操作审批对它不生效。
 
 ### 会话与工作区
 - 私聊始终独立；群聊默认按话题隔离 scope。管理员可用 `/isolation group|topic|member` 改为
@@ -425,11 +422,11 @@ npx dsh-lark-bot@latest guardian uninstall
 - 同一 scope 默认允许 2 个任务并行（`/concurrency` 或 `DSH_LARK_SCOPE_CONCURRENCY` 调整，
   1 为严格串行）；并行任务各用独立 dsh session。卡片「停止」只终止对应任务，`/stop` 终止当前 scope 内全部
   任务，不影响其他群。同一工作区的后续消息默认插话，因此并行主要出现在 `queue` 模式。
-- SDK 模式下 bridge 或 dsh 重启、任务停止、模型切换后仍续接原 dsh 会话；dsh 拒绝续接时会提示，并带着聊天
-  记录开新会话。`acp` 与 `headless` 每轮新建会话，由 bridge 把历史拼入 prompt。
+- bridge 或 dsh 重启、任务停止、模型切换后仍续接原 dsh 会话；dsh 拒绝续接时会提示，并带着聊天
+  记录开新会话。
 - `/status` 状态卡还显示有效模型、版本、待审批 / 提问 / 计划数，以及当前 session 的累计
-  input / output / cache token；pending 数仅统计当前 workspace 的 session/run。ACP `usage_update` 提供真实 context used/size；SDK 当前只保证
-  模型调用 token/cache usage。模型目录声明的 contextWindow 可作为上限；没有真实 used 时仍显示
+  input / output / cache token；pending 数仅统计当前 workspace 的 session/run。dsh SDK 当前只提供
+  模型调用 token/cache 用量，模型目录声明的 contextWindow 可作为上限；没有真实 used 时仍显示
   “暂无”，不估算百分比。最近 context 快照按 native session 与 canonical provider/model 分别保存，
   并行 run 不互相覆盖；只有当前 workspace/session/model 身份匹配的快照才展示。点击“刷新”原位更新；
   指标写入 `sessions.json`，仅当前工作区的新建/重置会清零，切换目录不会清零。
@@ -449,9 +446,7 @@ npx dsh-lark-bot@latest guardian uninstall
   `ScopeDirectory` 已登记会话。归档来源仍只从当前 scope + workspace 选择，避免跨会话读取。
 - 保留策略：每个 scope + workspace 最多保留 `DSH_LARK_ARCHIVE_MAX`（默认 50）条归档、超过
   `DSH_LARK_ARCHIVE_MAX_AGE_DAYS`（默认 90 天）的归档会被自动清理，`/archive clean` 只清当前 workspace。
-- 工作目录是 Git 仓库时，按 scope + 项目路径自动创建独立 git worktree，避免多项目互相污染；
-  旧版 scope-only worktree 会先核验 Git owning repo，会话和旧自动归档归回真实项目；匹配时原位迁移，若当前指针
-  已是另一项目则保留旧树并另建新树，分支和未提交文件都不会被覆盖。
+- 工作目录是 Git 仓库时，按 scope + 项目路径自动创建独立 git worktree，避免多项目互相污染。
 - 非 Git 目录直接使用指定目录。
 - 项目根目录有 `AGENTS.md` 时，会注入到 worktree。
 
@@ -507,11 +502,10 @@ npx dsh-lark-bot@latest doctor
 - profile 是否可读
 - 访问白名单用户数 / 群聊数
 - 工作目录是否存在
-- adapter 模式与 dsh 是否真实可用（`sdk` / `acp` / `headless` 对应 runtime 探测）
+- dsh SDK runtime 是否真实可用
 
 桥接引擎日志：前台以 JSON Lines 输出到 stderr；后台服务写入
-`profiles/<profile>/logs/service.log`，用 `service logs -f` 查看（`logs/bot.log` 是
-0.6.0 独立服务时代的遗留路径，0.7.0 起不再写入）。
+`profiles/<profile>/logs/service.log`，用 `service logs -f` 查看。
 守护状态可用 `npx dsh-lark-bot@latest guardian status` 查看；服务未运行时先检查该日志再运行 `doctor`。
 
 ## 8. 卸载 · Uninstall
@@ -537,15 +531,13 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | `DSH_LARK_WORKSPACE` | 未设置 | 新会话默认工作目录 |
 | `DSH_LARK_DSH_COMMAND` | 自动发现 | dsh 启动命令 |
 | `DSH_LARK_DSH_ARGS` | 自动发现 | dsh 启动参数 |
-| `DSH_LARK_ADAPTER` | `sdk` | `sdk`（默认，支持插话与会话续接）/ `acp`（协议原生审批）/ `headless`（无工具回调） |
 | `DSH_LARK_PROVIDER` | 未设置 | 模型 provider；可由对象形式的 dsh 默认模型提供 |
 | `DSH_LARK_MODEL` | 未设置 | 默认模型；可由 dsh `agent-default-model` 提供 |
 | `DSH_LARK_MODEL_CATALOG_URL` | `https://models.dev/api.json` | provider / 模型能力实时目录或兼容镜像 |
 | `DSH_LARK_MAX_TOKENS` | 未设置 | SDK agent 输出 token 上限 |
-| `DSH_LARK_IMAGE_MAX_DIMENSION` | `2000` | 入站图片长边上限（px，正整数）。超过时按比例缩小，以满足 dsh 附件库的准入上限 |
 | `DSH_LARK_PLAN_GATE` | `strict` | 设 `off` 只关闭计划门禁，逐操作审批仍生效；受管服务需在该环境下 restart |
 | `DSH_LARK_PERMISSION_DEFAULT` | `ask` | 没有单独设置的会话使用的权限策略：`ask` / `allow` / `deny` / `bypass` |
-| `DSH_LARK_REPLY_LANG` | `bilingual` | 纯文本消息的初始语言：`zh` / `en` / `bilingual`；`/language` 设置后以其为准 |
+| `DSH_LARK_REPLY_LANG` | 按租户 | 纯文本消息的初始语言：`zh` / `en` / `bilingual`；`/language` 设置后以其为准 |
 | `DSH_LARK_GROUP_NO_AT` | `false` | 接收已登记群聊里未 @ bot 的消息；需非空用户白名单与 `im:message.group_msg` |
 | `DSH_LARK_GROUP_POLL_MS` | `3000` | 免 @ 群消息的轮询间隔（毫秒，最小 1000） |
 | `DSH_LARK_ACCESS_DEFAULT_DENY` | `false` | 无白名单时拒绝私聊 |
@@ -586,7 +578,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 生成，不要手工设置。
 
 环境变量在启动 dsh profile 前导出即可（`DSH_LARK_*`、`DEEPSEEK_API_KEY` 等会随 dsh 进程传入
-桥接引擎）。SDK / ACP 会先使用完整显式 provider/model；缺失时回退到 dsh 对象形式
+桥接引擎）。bridge 会先使用完整显式 provider/model；缺失时回退到 dsh 对象形式
 `agent-default-model`，仍不完整则给出明确配置错误。受管 bridge/guardian service 在
 install/start/restart 时把旧 service env 的受管键与当前 `DSH_LARK_*` 环境合并（当前 shell 显式值
 优先），因此稀疏 shell 重启不会删除已有 route；修改值后仍需在新环境下执行 service restart 才会生效。

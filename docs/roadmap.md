@@ -35,6 +35,7 @@
 | **P32 回复流量控制** Reply flow control | 按 scope 持久化最终回答合并、批量/频率限制与同发送者近似任务去重；管理员 `/replies`，`/status` 可见（issue #34） | ✅ 已完成 Done |
 | **P33 通知转发到其他 IM** Forward to other IMs | 出站纯通知渠道（`OutboundSink`）：Telegram 官方 Bot API / 企业微信群机器人 webhook；`/channels` 管理（凭据 0600 不回显）、`/notifications … sinks=`、`events=…,urgent`、`notifyUrgent` 突发/故障广播；未配置时行为不变（issue #113） | ✅ 已完成 Done（0.19.13） |
 | **P34 dsh 0.3 与聊天体验** dsh 0.3 & chat experience | dsh 0.3 基线与新配置格式、普通气泡 + 折叠过程卡、任务中插话、控制台与机器人菜单、全局权限与 `bypass`、卡片原地结果、跨重启续接（issue #201） | 0.20.0 |
+| **P35 手机单手操作** One-handed mobile use | 所有卡片重做：一行一个按钮、次要信息折叠、向导在同一张卡里推进、toast 双语；只保留 SDK 一条运行路径，删除旧格式迁移与降级分支 | 0.21.0 |
 
 ## 里程碑 · Milestones
 

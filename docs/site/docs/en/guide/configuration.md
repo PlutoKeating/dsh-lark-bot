@@ -9,22 +9,22 @@ It works as installed. When you want to change something, start with the console
 
 ## Settings in chat
 
-Send “menu”, open Settings and choose from the lists. Changes apply to the current conversation only.
+Send “menu”, open Settings and choose from the lists. The last four are under More settings. Changes apply to the current conversation only.
 
 | Setting | Default |
 | --- | --- |
-| Messages during a task | Join the running task |
+| Messages mid-task | Tell it now |
 | Effort | Balanced |
-| Process card detail | Tools and arguments |
+| Step details | Standard |
 | Notify when done | Off |
 | Stop when idle | 5 minutes |
 | Parallel tasks | 2 |
-| Notice language | Chinese and English. Applies to every conversation and needs an admin |
+| Notice language | Chinese on Feishu, English on Lark. Applies to every conversation and needs an admin |
 | Group sessions | One per topic. Changing it needs an admin |
 
 ## Change the model
 
-Press Model in the console, or send `/config`. Choose a model and your next message uses it, with the context kept.
+Press Switch model in the console, or send `/config`. Choose a model and your next message uses it, with the context kept.
 
 Admins can also add model services and keys from this card. These changes are saved in dsh’s own configuration, so they appear in the terminal and dsh Web too.
 
@@ -35,7 +35,6 @@ Open the plugins page in dsh Web on your computer and find the dsh-lark-bot card
 - The region, app ID and app secret
 - The project folder new sessions open
 - The default model, parallel tasks, notifications and permissions
-- The runtime mode, which is normally left as `sdk`
 
 The model, parallel tasks and notifications apply from the next task or notification. The bot reconnects after other changes. Anything you set in a chat takes priority over these defaults.
 
