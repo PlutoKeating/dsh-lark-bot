@@ -158,6 +158,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
      组件时改用不折叠版本，再失败则无卡继续；文字消息发送失败时改用纯文本卡片。
    - `src/bridge/chat-bubbles.ts` 在审批卡、通知、命令回复等发到同一聊天后通知 presenter，下一步另开新卡，最新进度
      保持在会话底部。
+   - `src/bridge/card-callbacks.ts` 让点击引起的卡片更新随点击的应答返回，避免飞书把卡片复原。
    - `src/bridge/lark-channel.ts` 合并并串行更新卡片，失败有限重试；卡片被撤回后停止更新该卡。任何卡片故障都不影响
      事件消费与回答。
    - 最终回答经 `ReplyDispatcher` 发送，受 `/replies` 的合并与频率策略约束；中间气泡即时发送。

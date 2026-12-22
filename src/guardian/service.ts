@@ -22,6 +22,7 @@ import { parseCardDensity } from '../card/density.js';
 import { formatDuration } from '../card/process-card.js';
 import { IdleWatchdog } from '../bridge/run-flow.js';
 import { RunPresenter } from '../bridge/run-presenter.js';
+import { answerCardActions } from '../bridge/card-callbacks.js';
 import { adaptLarkChannel } from '../bridge/lark-channel.js';
 import { redactSecrets, truncateUtf8Safe } from '../config/security.js';
 import { resolveAppPaths, type AppPaths } from '../config/app-paths.js';
@@ -575,9 +576,10 @@ export class GuardianService {
       respectProxyEnv: true,
     });
 
+    const answerCardAction = answerCardActions(channel);
     channel.on({
       message: (msg) => this.track(this.handleMessage(msg)),
-      cardAction: (event) => this.track(this.handleCardAction(event)),
+      cardAction: (event) => answerCardAction(event.messageId, () => this.track(this.handleCardAction(event))),
       error: (error) => {
         this.log().fail('guardian-channel', error);
       },

@@ -846,6 +846,8 @@ export interface Logger {
   `openCard(chatId, card, options)` 返回 `LiveCard`：`update(card)` 合并 300 ms 内的变化并单路串行更新，
   `settle(card)` 等到该版本可见；单次更新最多尝试 3 次。卡片被撤回（飞书错误码 `230011`）后停止更新。更新失败不向
   调用方抛出；首次发送失败向上抛出，由 `RunPresenter` 降级。
+- `src/bridge/card-callbacks.ts`：`answerCardActions(channel)` 处理卡片点击的应答。飞书会把应答之前或同时更新的卡片复原，因此处理点击期间对
+  该卡片的更新随应答返回（`card.type=raw`），之后的更新等应答发出 500 ms 再执行；处理超过 2.5 秒先应答。
 - `src/bridge/chat-bubbles.ts`：`ChatBubbles` 包装出站发送，让正在展示的 run 知道卡片下方出现了新消息。
 - `src/bridge/message-reactions.ts`：在用户消息上维护 `OneSecond` / `Typing` / `Get` 表情回执，缺少权限时跳过。
 - `src/onboard/quick-commands.ts`：启动时通过 `/open-apis/application/v7/app_slash_commands` 注册 `/` 面板命令，只补缺少的。

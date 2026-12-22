@@ -1,3 +1,4 @@
+import { answerCardActions } from './card-callbacks.js';
 import { createLarkChannel, type LarkChannel, type NormalizedMessage } from '@larksuite/channel';
 import type { AgentAdapter } from '../adapters/types.js';
 import type { ActiveRuns } from '../bot/active-runs.js';
@@ -596,9 +597,10 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     });
   }
 
+  const answerCardAction = answerCardActions(channel);
   channel.on({
     message: processMessage,
-    cardAction: async (event) => {
+    cardAction: (event) => answerCardAction(event.messageId, async () => {
       const value =
         event.action.value && typeof event.action.value === 'object'
           ? (event.action.value as Record<string, unknown>)
@@ -873,7 +875,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           return toast('error', '操作失败，请重试', 'That failed; try again');
         }
       }
-    },
+    }),
     botAdded: (event) => {
       if (!mayUseBot('group', event.chatId, event.operator.openId)) return;
       const scope = isolatedScope({ chatId: event.chatId, chatMode: 'group' }, 'group');
