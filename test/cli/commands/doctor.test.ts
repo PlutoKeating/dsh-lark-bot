@@ -85,7 +85,7 @@ describe('runDoctor', () => {
     }
     const output = outputChunks.join('');
     expect(output).toContain('upgrade: 有新版本 9.9.9（当前 0.13.1）');
-    expect(output).toContain('dsh-lark-bot upgrade');
+    expect(output).toContain('dsh-lark-bot@latest upgrade');
     expect(probe).toHaveBeenCalledWith('dsh-lark-bot');
   });
 

@@ -57,10 +57,15 @@ export function buildProgram(): Command {
     .option('--guardian', 'install the safety-net guardian service (installed by default; compatibility)')
     .option('--no-guardian', 'skip installing the safety-net guardian service (installed by default)')
     .action(async (opts: { profile?: string; guardian?: boolean }) => {
-      await runSetup({
-        ...(opts.profile ? { profile: opts.profile } : {}),
-        guardian: opts.guardian !== false,
-      });
+      try {
+        await runSetup({
+          ...(opts.profile ? { profile: opts.profile } : {}),
+          guardian: opts.guardian !== false,
+        });
+      } catch (error) {
+        process.stderr.write(`\n❌ ${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 1;
+      }
     });
 
   program
