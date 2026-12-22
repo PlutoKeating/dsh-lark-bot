@@ -165,16 +165,22 @@ function deepEqualJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** `llm-deepseek` names a model's input kinds `inputModalities`; `llm-pi-ai` names them `input`. */
+type ModalityField = 'inputModalities' | 'input';
+
+function declaredModalities(raw: Record<string, unknown>): Array<'text' | 'image'> | undefined {
+  const value = raw.input ?? raw.inputModalities;
+  if (!Array.isArray(value)) return undefined;
+  return value.filter(
+    (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
+  );
+}
+
 function parseModels(value: unknown): DshModelEntry[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const models: DshModelEntry[] = [];
   for (const raw of value) {
     if (!isMapLike(raw) || typeof raw.id !== 'string' || raw.id.length === 0) continue;
-    const configuredModalities = Array.isArray(raw.inputModalities)
-      ? raw.inputModalities.filter(
-        (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
-      )
-      : undefined;
     models.push({
       id: raw.id,
       name: typeof raw.name === 'string' ? raw.name : undefined,
@@ -186,7 +192,7 @@ function parseModels(value: unknown): DshModelEntry[] | undefined {
       // whole turn fails.
       inputModalities: normalizeVisionModelInputModalities(
         raw.id,
-        configuredModalities,
+        declaredModalities(raw),
         false,
       ),
       imagePixelBudget:
@@ -207,7 +213,7 @@ function deepseekModels(section: Record<string, unknown>): Record<string, unknow
   return Array.isArray(section.models) ? rawModels(section.models) : [...DEEPSEEK_CATALOG];
 }
 
-function modelRecord(input: DshModelEntry): Record<string, unknown> {
+function modelRecord(input: DshModelEntry, field: ModalityField): Record<string, unknown> {
   const record: Record<string, unknown> = { id: input.id };
   if (input.name !== undefined) record.name = input.name;
   if (input.contextWindow !== undefined) record.contextWindow = input.contextWindow;
@@ -219,7 +225,7 @@ function modelRecord(input: DshModelEntry): Record<string, unknown> {
     input.inputModalities,
     false,
   );
-  if (modalities !== undefined) record.inputModalities = modalities;
+  if (modalities !== undefined) record[field] = modalities;
   if (input.imagePixelBudget !== undefined) record.imagePixelBudget = input.imagePixelBudget;
   if (input.imageMaxBytes !== undefined) record.imageMaxBytes = input.imageMaxBytes;
   return record;
@@ -589,10 +595,6 @@ export class DshProviderManager {
     return summaries;
   }
 
-  async defaultModel(): Promise<string | undefined> {
-    return (await this.defaultModelSelection())?.model;
-  }
-
   /** Read the full `agent-default-model` selection (provider + model). */
   async defaultModelSelection(): Promise<DshModelSelection | undefined> {
     return defaultModelSelectionFromSettings(await this.readSettings()) ?? DSH_DEFAULT_MODEL;
@@ -692,34 +694,62 @@ export class DshProviderManager {
     }
     await this.settings.write(DEEPSEEK_NAMESPACE, {
       ...current,
-      models: [...models, modelRecord(input)],
+      models: [...models, modelRecord(input, 'inputModalities')],
     });
   }
 
   /**
-   * Ensure the selected DeepSeek vision model is present in the catalog that
-   * the managed SDK/ACP runtime actually consumes. The upstream DeepSeek
-   * adapter treats an unlisted model as text-only even when its id identifies
-   * a vision endpoint, so read-time normalization alone is insufficient.
-   * Returns true only when settings were changed.
+   * Declare image input for the selected vision model where the managed runtime
+   * reads it: both providers treat an undeclared model as text-only and refuse
+   * the image. Returns true only when settings were changed.
    */
   async ensureRuntimeModelModalities(route: DshModelSelection): Promise<boolean> {
-    if (route.provider !== DEEPSEEK_PROVIDER || !isVisionModelId(route.model)) return false;
+    return route.provider === DEEPSEEK_PROVIDER
+      ? this.ensureDeepseekModalities(route.model)
+      : this.ensurePiAiModalities(route);
+  }
+
+  private async ensureDeepseekModalities(modelId: string): Promise<boolean> {
+    if (!isVisionModelId(modelId)) return false;
     const current = this.deepseekSection();
     const models = deepseekModels(current);
-    const existing = models.find((model) => model.id === route.model);
-    const configured = Array.isArray(existing?.inputModalities)
-      ? existing.inputModalities.filter(
-        (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
-      )
-      : undefined;
-    const inputModalities = normalizeVisionModelInputModalities(route.model, configured, false)!;
+    const existing = models.find((model) => model.id === modelId);
+    const inputModalities = normalizeVisionModelInputModalities(
+      modelId,
+      existing && declaredModalities(existing),
+      false,
+    )!;
     if (existing && deepEqualJson(existing.inputModalities, inputModalities)) return false;
     await this.settings.write(DEEPSEEK_NAMESPACE, {
       ...current,
       models: existing
         ? models.map((model) => model === existing ? { ...model, inputModalities } : model)
-        : [...models, { id: route.model, inputModalities }],
+        : [...models, { id: modelId, inputModalities }],
+    });
+    return true;
+  }
+
+  private async ensurePiAiModalities(route: DshModelSelection): Promise<boolean> {
+    const settings = await this.readSettings();
+    const piAi = isMapLike(settings[PIAI_NAMESPACE]) ? settings[PIAI_NAMESPACE] : {};
+    const providers = isMapLike(piAi.providers) ? piAi.providers : {};
+    const section: unknown = providers[route.provider];
+    if (!isMapLike(section)) return false;
+    const models = rawModels(section.models);
+    const existing = models.find((model) => model.id === route.model);
+    if (existing === undefined || existing.input !== undefined) return false;
+    const input = normalizeVisionModelInputModalities(route.model, declaredModalities(existing), false);
+    if (input === undefined) return false;
+    const { inputModalities: _misplaced, ...rest } = existing;
+    await this.settings.write(PIAI_NAMESPACE, {
+      ...piAi,
+      providers: {
+        ...providers,
+        [route.provider]: {
+          ...section,
+          models: models.map((model) => model === existing ? { ...rest, input } : model),
+        },
+      },
     });
     return true;
   }
@@ -750,7 +780,7 @@ export class DshProviderManager {
     if (input.baseURL !== undefined) {
       section.baseURL = normalizeBaseUrl(input.baseURL);
     }
-    if (input.models !== undefined) section.models = input.models.map(modelRecord);
+    if (input.models !== undefined) section.models = input.models.map((model) => modelRecord(model, 'input'));
 
     if (existing === undefined) {
       if (typeof section.api !== 'string') {
@@ -832,7 +862,7 @@ export class DshProviderManager {
       ...piAi,
       providers: {
         ...providers,
-        [providerId]: { ...section, models: [...models, modelRecord(input)] },
+        [providerId]: { ...section, models: [...models, modelRecord(input, 'input')] },
       },
     });
   }
