@@ -475,13 +475,17 @@ describe('dsh-lark-bot bundle plugin', () => {
         { env: {}, adapter: fakeAdapter(), createChannel: vi.fn(() => channel) as never },
       );
       const service = provided.larkBridge as LarkBridgeService;
-      const settle = async (done: () => boolean): Promise<void> => {
-        for (let i = 0; i < 500 && !done(); i += 1) await new Promise((resolve) => setImmediate(resolve));
+      // Only setTimeout is faked, so wait for real file I/O between the steps.
+      const until = async (done: () => boolean): Promise<void> => {
+        const deadline = Date.now() + 4_000;
+        while (!done() && Date.now() < deadline) await new Promise((resolve) => setImmediate(resolve));
       };
-      await settle(() => vi.getTimerCount() > 0 && channel.disconnect.mock.calls.length > 0);
+      const warnings = (ctx as unknown as { logger: { warn: ReturnType<typeof vi.fn> } }).logger.warn;
+      await until(() => warnings.mock.calls.length > 0);
+      expect(warnings.mock.calls[0]?.[0]).toContain('trying again in 5s');
       expect(service.status().state).toBe('stopped');
       await vi.advanceTimersByTimeAsync(5_000);
-      await settle(() => service.status().state === 'running');
+      await until(() => service.status().state === 'running');
       expect(connect).toHaveBeenCalledTimes(2);
       expect(service.status().state).toBe('running');
       await dispose();
