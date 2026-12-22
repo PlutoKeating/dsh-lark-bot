@@ -3,7 +3,6 @@ import {
   compareVersions,
   fetchNpmLatestVersion,
   fetchNpmLatestVersionOnce,
-  isVersionUpgrade,
   packageSpecFor,
   parseVersion,
 } from '../../src/upgrade/versions.js';
@@ -52,14 +51,6 @@ describe('compareVersions', () => {
   it('falls back to lexical comparison for garbage input', () => {
     expect(compareVersions('latest', 'latest')).toBe(0);
     expect(compareVersions('abc', 'xyz')).toBe(-1);
-  });
-});
-
-describe('isVersionUpgrade', () => {
-  it('detects strictly newer versions', () => {
-    expect(isVersionUpgrade('0.10.2', '0.11.0')).toBe(true);
-    expect(isVersionUpgrade('0.11.0', '0.11.0')).toBe(false);
-    expect(isVersionUpgrade('0.11.0', '0.10.2')).toBe(false);
   });
 });
 

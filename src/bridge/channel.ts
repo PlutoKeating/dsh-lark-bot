@@ -19,12 +19,12 @@ import {
   tryHandleCommand,
   type CommandChannel,
   type CommandContext,
+  wizardContext,
 } from '../commands/index.js';
 import { renderStatusCard } from '../card/status-card.js';
 import {
   handleConfigHubAction,
   handleWizardCardAction,
-  type ConfigWizardContext,
 } from '../commands/config-wizard.js';
 import { extractQuestionAnswer } from '../card/question-card.js';
 import type { AccessManager } from '../config/access-manager.js';
@@ -39,6 +39,8 @@ import type { ChatBubbles } from './chat-bubbles.js';
 import type { MessageReactions } from './message-reactions.js';
 import { handleConsoleAction, isConsoleRequest } from '../commands/console.js';
 import { QUICK_COMMANDS, registerQuickCommands } from '../onboard/quick-commands.js';
+import { configEnglish } from '../card/config-cards.js';
+import { EXECUTION_MODE_NAMES } from '../card/execution-mode-card.js';
 import { settleCard } from '../card/settled-card.js';
 import type { SendOptions } from './send-options.js';
 import { adaptLarkChannel } from './lark-channel.js';
@@ -324,7 +326,6 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       ...(deps.secretRequests
         ? { secretService: {
             request: async (input: Parameters<NonNullable<CommandContext['secretService']>['request']>[0]) => {
-              if (!commandChannel.sendCard) throw new Error('secure cards are unavailable');
               const request = deps.secretRequests!.register({
                 scope: input.scope, ownerId: input.ownerId, target: input.target,
                 reference: input.reference, purpose: input.purpose,
@@ -515,14 +516,11 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       return true;
     });
     if (!handled) {
-      // While a run is flushing or the scope is blocked, a new message is
+      // While a run is flushing, a new message is
       // not processed immediately. Acknowledge the queue position so the
       // user always knows the message was received and will be worked on.
       const queued = deps.pending.size(scope);
-      const busy =
-        queued > 0 ||
-        deps.pending.isFlushing(scope) ||
-        deps.pending.isBlocked(scope);
+      const busy = queued > 0 || deps.pending.isFlushing(scope);
       const workspaceCwd = deps.workspaces.cwdFor(scope) ?? deps.defaultWorkspace;
       const queuedMessage = botSender
         ? {
@@ -624,15 +622,22 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         requestedScope !== undefined &&
         !canOperateCardScope(requestedScope, event.chatId, event.operator?.openId)
       ) {
-        return {
-          toast: { type: 'error', content: '不能操作其他成员的隔离会话 / You cannot operate another member’s isolated session' },
-        };
+        return toast('error', '不能操作其他成员的隔离会话', 'You cannot operate another member’s isolated session');
       }
       const scope = requestedScope ?? currentScope;
       const entry = deps.scopeDirectory?.entry(scope) ?? deps.scopeDirectory?.entry(event.chatId);
       if (!mayUseBot(entry?.chatMode, event.chatId, event.operator.openId)) {
-        return { toast: { type: 'error', content: '没有使用权限 / You are not allowed to use this bot' } };
+        return toast('error', '没有使用权限', 'You are not allowed to use this bot');
       }
+      const actionContext = (): CommandContext => commandContext({
+        scope,
+        chatId: event.chatId,
+        messageId: event.messageId,
+        threadId,
+        chatMode: entry?.chatMode ?? (threadId ? 'topic' : 'group'),
+        isolationMode: isolationStore.get(event.chatId),
+        senderId: event.operator.openId,
+      });
       if (value?.cmd === 'channel-upgrade') {
         const actorId = event.operator?.openId;
         const boundActor = typeof value.actorId === 'string' ? value.actorId : undefined;
@@ -642,7 +647,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           !deps.channelUpdates || !actorId || actorId !== boundActor || !offerId || !decision ||
           !deps.accessManager.isAdmin(actorId)
         ) {
-          return { toast: { type: 'error', content: '此更新卡无效或无权操作 / This update card is invalid or unauthorized' } };
+          return toast('error', '此更新卡无效或无权操作', 'This update card is invalid or unauthorized');
         }
         const outcome = await deps.channelUpdates.decide({
           offerId,
@@ -656,29 +661,26 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           },
         });
         if (outcome.kind === 'stale') {
-          return { toast: { type: 'error', content: '此更新卡已失效，请重新发送 /upgrade / This card is stale; send /upgrade again' } };
+          return toast('error', '此更新卡已失效，请重新发送 /upgrade', 'This card is stale; send /upgrade again');
         }
         if (outcome.kind === 'busy') {
-          return { toast: { type: 'info', content: '已有更新正在进行 / An update is already running' } };
+          return toast('info', '已有更新正在进行', 'An update is already running');
         }
         if (outcome.kind === 'failed') {
-          return { toast: { type: 'error', content: '更新启动失败，请重新发送 /upgrade / Failed to start; send /upgrade again' } };
+          return toast('error', '更新启动失败，请重新发送 /upgrade', 'Failed to start; send /upgrade again');
         }
         if (event.messageId) {
           void settleCard(
             channel,
             event.messageId,
             outcome.kind === 'cancelled'
-              ? bilingualMarkdown('已取消更新，未做任何更改。', 'Update cancelled. Nothing was changed.')
-              : bilingualMarkdown(`⬆️ 已开始更新到 \`${outcome.targetVersion}\`，Guardian 将完成更新并重载机器人。`, `⬆️ Updating to \`${outcome.targetVersion}\`. Guardian will finish the update and reload the bot.`),
+              ? { zh: '已取消更新', en: 'Update cancelled' }
+              : { zh: `⬆️ 正在更新到 ${outcome.targetVersion}，完成后会告诉你`, en: `⬆️ Updating to ${outcome.targetVersion}; you will hear back when it is done` },
           );
         }
-        return {
-          toast: {
-            type: outcome.kind === 'cancelled' ? 'info' : 'success',
-            content: outcome.kind === 'cancelled' ? '已取消 / Cancelled' : '已开始更新 / Update started',
-          },
-        };
+        return outcome.kind === 'cancelled'
+          ? toast('info', '已取消', 'Cancelled')
+          : toast('success', '已开始更新', 'Update started');
       }
       if ((value?.cmd === 'secret-submit' || value?.cmd === 'secret-cancel') && deps.secretRequests) {
         const id = typeof value.id === 'string' ? value.id : '';
@@ -696,28 +698,25 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           if (event.messageId) void settleCard(
             channel,
             event.messageId,
-            bilingualMarkdown('已取消安全密钥请求。', 'Secure secret request cancelled.'),
+            { zh: '已取消填写密钥', en: 'Secret request cancelled' },
           );
-          return { toast: { type: 'success', content: '已取消 / Cancelled' } };
+          return toast('success', '已取消', 'Cancelled');
         }
         if (!receipt.ok) {
-          return { toast: { type: 'error', content: receipt.error === 'forbidden'
-            ? '仅请求者可以提交 / Only the requester can submit'
-            : '提交失败或请求已过期 / Submission failed or expired' } };
+          return receipt.error === 'forbidden'
+            ? toast('error', '仅请求者可以提交', 'Only the requester can submit')
+            : toast('error', '提交失败或请求已过期', 'Submission failed or expired');
         }
         if (event.messageId) {
           void settleCard(
             channel,
             event.messageId,
-            bilingualMarkdown('✅ **已安全保存** — 密钥值未发送给 Agent', '✅ **Saved securely** — the value was not sent to the agent'),
+            { zh: '✅ 密钥已保存', en: '✅ Secret saved' },
           );
         }
-        return { toast: { type: 'success', content: '已安全保存 / Saved securely' } };
+        return toast('success', '已安全保存', 'Saved securely');
       }
       if (value?.cmd === 'status-refresh') {
-        if (!event.messageId || !commandChannel.updateCard) {
-          return { toast: { type: 'error', content: '当前渠道不支持原位刷新 / In-place refresh is unavailable' } };
-        }
         try {
           const actionIsolation =
             value.isolation === 'p2p' ||
@@ -761,10 +760,10 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
             defaultWorkspace: deps.defaultWorkspace,
           });
           await commandChannel.updateCard(event.messageId, renderStatusCard(input));
-          return { toast: { type: 'success', content: '状态已刷新 / Status refreshed' } };
+          return toast('success', '状态已刷新', 'Status refreshed');
         } catch (error) {
           log.fail('channel-status', error, { scope });
-          return { toast: { type: 'error', content: '状态刷新失败 / Status refresh failed' } };
+          return toast('error', '状态刷新失败', 'Status refresh failed');
         }
       }
       if (value?.cmd === 'console') {
@@ -773,15 +772,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           const result = await handleConsoleAction(
             value,
             event.action.option ?? (typeof form === 'string' ? form : undefined),
-            commandContext({
-              scope,
-              chatId: event.chatId,
-              messageId: event.messageId,
-              threadId,
-              chatMode: entry?.chatMode ?? (threadId ? 'topic' : 'group'),
-              isolationMode: isolationStore.get(event.chatId),
-              senderId: event.operator.openId,
-            }),
+            actionContext(),
           );
           return result.toast ? { toast: result.toast } : undefined;
         } catch (error) {
@@ -789,13 +780,10 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           return { toast: { type: 'error', content: error instanceof Error ? error.message : String(error) } };
         }
       }
-      if (value?.cmd === 'stop') {
-        const runId = typeof value.runId === 'string' ? value.runId : undefined;
-        // Cards created before run-scoped stop actions carry no run id. A tool may take
-        // seconds to exit, longer than Feishu waits for the answer to a click.
-        const stopping = runId ? deps.activeRuns.interruptRun(scope, runId) : deps.activeRuns.interrupt(scope);
-        void stopping.catch((error: unknown) => log.fail('channel', error, { scope, step: 'stop' }));
-        return { toast: { type: 'info', content: '正在停止 / Stopping' } };
+      if (value?.cmd === 'stop' && typeof value.runId === 'string') {
+        // A tool may take seconds to exit, longer than Feishu waits for the answer to a click.
+        void deps.activeRuns.interruptRun(scope, value.runId).catch((error: unknown) => log.fail('channel', error, { scope, step: 'stop' }));
+        return toast('info', '正在停止', 'Stopping');
       }
       if (value?.cmd === 'execution-mode' && deps.executionModes) {
         const mode = value.mode;
@@ -806,14 +794,19 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           actorId !== event.operator?.openId ||
           (mode !== 'quick' && mode !== 'balanced' && mode !== 'deep')
         ) {
-          return { toast: { type: 'error', content: '此模式卡已失效，请重新发送 /mode / This mode card is stale; send /mode again' } };
+          return toast('error', '此卡片已失效，请重新发送 /mode', 'This card is stale; send /mode again');
         }
         try {
           await deps.executionModes.set(scope, mode);
-          return { toast: { type: 'success', content: `已切换为 ${mode}，下一轮生效 / Switched to ${mode} for the next turn` } };
+          const name = EXECUTION_MODE_NAMES[mode];
+          void settleCard(channel, event.messageId, {
+            zh: `✅ 任务强度：${name.zh}，下一条消息生效`,
+            en: `✅ Effort: ${name.en}, from the next message`,
+          });
+          return toast('success', `已切换为${name.zh}`, `Switched to ${name.en}`);
         } catch (error) {
           log.fail('execution-mode', error, { scope });
-          return { toast: { type: 'error', content: '执行模式保存失败 / Failed to save execution mode' } };
+          return toast('error', '执行模式保存失败', 'Failed to save execution mode');
         }
       }
       if (value?.cmd === 'approve' && typeof value.id === 'string' && deps.approvals) {
@@ -821,20 +814,10 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         const settled = deps.approvals.resolve(scope, value.id, outcome);
         if (!settled) {
           log.warn('card-action', 'stale', { kind: 'approval', scope, messageId: event.messageId });
-          return {
-            toast: {
-              type: 'error',
-              content: '此审批卡已失效，请使用最新卡片 / This approval card is stale; use the latest card',
-            },
-          };
+          return toast('error', '此审批卡已失效，请使用最新卡片', 'This approval card is stale; use the latest card');
         }
         const allowed = outcome === 'allowed-once';
-        return {
-          toast: {
-            type: allowed ? 'success' : 'info',
-            content: allowed ? '已允许 / Allowed' : '已拒绝 / Rejected',
-          },
-        };
+        return allowed ? toast('success', '已允许', 'Allowed') : toast('info', '已拒绝', 'Rejected');
       }
       if (value?.cmd === 'question-submit' && typeof value.id === 'string' && deps.questions) {
         const question = deps.questions.get(scope, value.id);
@@ -842,30 +825,18 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         if (question) {
           const answer = extractQuestionAnswer(
             question.kind,
-            form?.answer,
+            form?.answer ?? value.answer,
             question.options,
           );
           const settled = deps.questions.resolve(scope, value.id, answer);
           if (!settled) {
             log.warn('card-action', 'stale', { kind: 'question', scope, messageId: event.messageId });
-            return {
-              toast: {
-                type: 'error',
-                content: '此问答卡已失效，请使用最新卡片 / This question card is stale; use the latest card',
-              },
-            };
+            return toast('error', '此问答卡已失效，请使用最新卡片', 'This question card is stale; use the latest card');
           }
-          return {
-            toast: { type: 'success', content: '回答已提交 / Answer submitted' },
-          };
+          return toast('success', '回答已提交', 'Answer submitted');
         }
         log.warn('card-action', 'stale', { kind: 'question', scope, messageId: event.messageId });
-        return {
-          toast: {
-            type: 'error',
-            content: '此问答卡已失效，请使用最新卡片 / This question card is stale; use the latest card',
-          },
-        };
+        return toast('error', '此问答卡已失效，请使用最新卡片', 'This question card is stale; use the latest card');
       }
       if (value?.cmd === 'plan-submit' && typeof value.id === 'string' && deps.plans) {
         const decision = value.decision === 'approved' ? 'approved' : 'revise';
@@ -880,44 +851,27 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         });
         if (!settled) {
           log.warn('card-action', 'stale', { kind: 'plan', scope, messageId: event.messageId });
-          return {
-            toast: {
-              type: 'error',
-              content: '此计划卡已失效，请使用最新卡片 / This plan card is stale; use the latest card',
-            },
-          };
+          return toast('error', '此计划卡已失效，请使用最新卡片', 'This plan card is stale; use the latest card');
         }
         const approved = decision === 'approved';
-        return {
-          toast: {
-            type: approved ? 'success' : 'info',
-            content: approved ? '计划已批准 / Plan approved' : '已要求继续规划 / Continue planning requested',
-          },
-        };
+        return approved
+          ? toast('success', '按计划开始', 'Started')
+          : toast('info', '已要求改计划', 'Changes requested');
       }
-      if (value?.cmd === 'wizard' && deps.wizardStore) {
+      if (value?.cmd === 'wizard' || value?.cmd === 'cfg') {
+        const context = { ...wizardContext(actionContext()), cardMessageId: event.messageId };
+        const choice = { ...value, option: event.action.option };
         try {
-          await handleWizardCardAction(
-            value,
-            event.action.formValue,
-            wizardContextFor(event, deps, commandChannel, scope),
-          );
+          if (value.cmd === 'wizard') {
+            await handleWizardCardAction(choice, event.action.formValue, context);
+            return;
+          }
+          const result = await handleConfigHubAction(typeof value.action === 'string' ? value.action : '', context, choice);
+          return result ? toast('info', result.replaceAll('`', ''), configEnglish(result).replaceAll('`', '')) : undefined;
         } catch (error) {
           log.fail('channel-wizard', error, { scope });
+          return toast('error', '操作失败，请重试', 'That failed; try again');
         }
-        return;
-      }
-      if (value?.cmd === 'cfg' && deps.wizardStore) {
-        try {
-          await handleConfigHubAction(
-            typeof value.action === 'string' ? value.action : '',
-            wizardContextFor(event, deps, commandChannel, scope),
-            value,
-          );
-        } catch (error) {
-          log.fail('channel-wizard', error, { scope });
-        }
-        return;
       }
     },
     botAdded: (event) => {
@@ -1139,9 +1093,7 @@ function unquoted(channel: CommandChannel): CommandChannel {
   return {
     ...channel,
     sendMarkdown: (chatId, markdown, options) => channel.sendMarkdown(chatId, markdown, drop(options)),
-    ...(channel.sendCard
-      ? { sendCard: (chatId: string, card: object, options?: SendOptions) => channel.sendCard!(chatId, card, drop(options)) }
-      : {}),
+    sendCard: (chatId, card, options) => channel.sendCard(chatId, card, drop(options)),
   };
 }
 
@@ -1166,36 +1118,9 @@ const EMPTY_ISOLATION_STORE: Pick<IsolationStore, 'get' | 'set'> = {
   set: () => {},
 };
 
-function wizardContextFor(
-  event: { chatId: string; operator: { openId: string } },
-  deps: Pick<
-    StartChannelDeps,
-    | 'dshConfig'
-    | 'accessManager'
-    | 'models'
-    | 'wizardStore'
-    | 'defaultModel'
-    | 'resolveDefaultModel'
-    | 'setDefaultModelPreference'
-  >,
-  channel: CommandChannel,
-  scope: string,
-): ConfigWizardContext {
-  return {
-    scope,
-    chatId: event.chatId,
-    senderId: event.operator.openId,
-    channel,
-    dshConfig: deps.dshConfig,
-    accessManager: deps.accessManager,
-    models: deps.models,
-    wizards: deps.wizardStore,
-    defaultModel: deps.defaultModel,
-    ...(deps.resolveDefaultModel
-      ? { resolveDefaultModel: () => deps.resolveDefaultModel!(scope) }
-      : {}),
-    ...(deps.setDefaultModelPreference
-      ? { setDefaultModelPreference: deps.setDefaultModelPreference }
-      : {}),
-  };
+type ToastType = 'success' | 'info' | 'error';
+
+/** Feishu shows each person the toast in the language of their client. */
+function toast(type: ToastType, zh: string, en: string) {
+  return { toast: { type, content: zh, i18n: { zh_cn: zh, en_us: en } } };
 }

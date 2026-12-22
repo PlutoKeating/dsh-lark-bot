@@ -17,7 +17,7 @@
 
 版本约束规则：
 
-- SDK server 与 ACP 组件来自用户已安装的 dsh（`@deepseek-ai/dsh-sdk-app`、`@deepseek-ai/dsh-acp-app`），本包不单独
+- SDK server 来自用户已安装的 dsh（`@deepseek-ai/dsh-sdk-app`），本包不单独
   安装或锁定它们。`dsh-agent`、`dsh-attachment`、`dsh-llm`、`dsh-sdk-jsonrpc-server`、`dsh-sdk-protocol` 声明为可选
   peer，范围与 dsh 相同。
 - 本包不直接依赖 `@deepseek-ai/dsh-tools`；工具以 raw JSON Schema 注册到宿主 registry，避免两份模块级
@@ -44,7 +44,7 @@ DeepSeek Harness 仍是预发布版本（0.3.0-rc 系列），接口可能有破
 
 1. **确认上游**：`pnpm upstream:report`（或每日 CI `upstream-release-watch` 任务）合并检查
    GitHub Releases 与 npm 全版本/time/dist-tags；阅读自动创建的 `upstream-update` Issue，再人工判断
-   SDK/ACP release notes 中的破坏性变更。
+   SDK release notes 中的破坏性变更。
 2. **更新单一事实来源**：改 `src/config/dsh-compat.ts` 中 `harness` / `sdkClient`（Node 要求变化时一并改 `node`），
    `verifiedAt` 留待验证后填写。
 3. **同步锁定**：把 `package.json` 的 `@deepseek-ai/dsh-sdk-client` 改为同一精确版本，按需调整 `engines.dsh`、
@@ -53,7 +53,7 @@ DeepSeek Harness 仍是预发布版本（0.3.0-rc 系列），接口可能有破
    上游一致性检查 + 真实 dsh 可用性探测）。发布 workflow 在上传任何包之前也会独立执行同一探针，
    因而普通 CI 失败时不能绕过兼容门禁继续发布。
 5. **单独复跑真实可用性探测**：定位兼容问题时可运行 `pnpm compat:probe`（本机），或检查推送后 CI `compat-probe`
-   任务。它在临时 DSH_HOME 安装锁定版 dsh，用本地 OpenAI-compatible fixture 走 SDK / ACP 初始化、文本任务、计划与
+   任务。它在临时 DSH_HOME 安装锁定版 dsh，用本地 OpenAI-compatible fixture 走 SDK 初始化、文本任务、计划与
    一次性审批、`lark_notify` / `lark_ask_user` / `lark_request_plan_approval` 回调，并由
    `scripts/probe-bridge-adapter.mjs` 直接驱动本仓库的 SDK 适配器。
 6. **实机回归**：重启 profile（`dsh --profile <name>`，或守护模式下
@@ -68,7 +68,7 @@ DeepSeek Harness 仍是预发布版本（0.3.0-rc 系列），接口可能有破
 | 机制 | 位置 | 作用 |
 | :--- | :--- | :--- |
 | 上游雷达 | `scripts/check-dsh-upstream.mjs` + `scripts/upstream-release-config.mjs` + `.github/workflows/dsh-upstream.yml`（每日 03:17 UTC + 手动触发） | dsh + dsh-TUI 双源归一；逐版本创建/补充 `upstream-update` Issue；同时校验本地矩阵、workshop、lockfile 与无直接 dsh-tools 依赖 |
-| 真实探测 | `scripts/probe-dsh-compat.mjs` + `scripts/probe-bridge-adapter.mjs` + `.github/workflows/ci.yml`（`compat-probe` 任务）+ `.github/workflows/release.yml`（发布前门禁） | 临时 DSH_HOME 安装锁定 dsh，验证 SDK / ACP 初始化、任务、审批、图片能力与 bridge 回调；模拟模型回合设有请求上限，断言漂移时快速失败 |
+| 真实探测 | `scripts/probe-dsh-compat.mjs` + `scripts/probe-bridge-adapter.mjs` + `.github/workflows/ci.yml`（`compat-probe` 任务）+ `.github/workflows/release.yml`（发布前门禁） | 临时 DSH_HOME 安装锁定 dsh，验证 SDK 初始化、任务、审批、图片能力与 bridge 回调；模拟模型回合设有请求上限，断言漂移时快速失败 |
 | 发版前检查 | `pnpm release:check`（= `ci:local` + 上游一致性 + 真实兼容探针） | 本地全量门禁；GitHub Release 在发布包之前重复真实探针 |
 
 ## 5. 风险披露
@@ -77,4 +77,3 @@ DeepSeek Harness 仍是预发布版本（0.3.0-rc 系列），接口可能有破
 - 探测任务需要网络与 `pnpm`；失败时优先看 workflow 日志中的 dsh 安装 / 握手错误。
 - 发布雷达的首次基线见 `scripts/upstream-release-config.mjs`；基线只控制通知起点，不代表本项目已经兼容该版本。
   GitHub/npm 单源故障会在 Issue 中标注降级，双源均失败则 workflow 失败且不创建不完整通知。
-- 各预发布版本的历史审计见 [`DSH_RC7_AUDIT.md`](DSH_RC7_AUDIT.md) 与 [`DSH_RC8_AUDIT.md`](DSH_RC8_AUDIT.md)。

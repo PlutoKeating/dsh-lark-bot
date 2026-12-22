@@ -4,7 +4,6 @@ import type {
   SendOptions,
 } from '@larksuite/channel';
 import { createHash } from 'node:crypto';
-import type { CommandChannel } from '../commands/index.js';
 import type { LiveCard, StreamingChannel } from './types.js';
 import type { MentionTarget, SendOptions as BridgeSendOptions } from './send-options.js';
 import { log } from '../core/logger.js';
@@ -131,7 +130,7 @@ class PatchedCard implements LiveCard {
 }
 
 export function adaptLarkChannel(channel: LarkChannel): StreamingChannel {
-  const base: CommandChannel = {
+  return {
     async sendMarkdown(chatId, markdown, options) {
       await channel.send(chatId, { markdown }, toLarkSendOptions(options));
     },
@@ -152,10 +151,6 @@ export function adaptLarkChannel(channel: LarkChannel): StreamingChannel {
         toLarkSendOptions(options),
       );
     },
-  };
-
-  return {
-    ...base,
     async sendCard(chatId, card, options) {
       if (options?.idempotencyKey) {
         const uuid = createHash('sha256').update(options.idempotencyKey).digest('hex').slice(0, 50);
@@ -193,9 +188,6 @@ export function adaptLarkChannel(channel: LarkChannel): StreamingChannel {
       }
       const result = await channel.send(chatId, { card }, toLarkSendOptions(options));
       return result.messageId;
-    },
-    async recallMessage(messageId) {
-      await channel.recallMessage(messageId);
     },
     async createChat(opts) {
       return channel.createChat(opts);

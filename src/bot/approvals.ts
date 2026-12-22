@@ -11,7 +11,7 @@ interface PendingApproval {
 
 /**
  * Pending approval registry. Cards are rendered by the caller; this store
- * correlates card button clicks with the ACP `request_permission` promise and
+ * correlates card button clicks with the runtime approval promise and
  * guarantees every request is settled when a run ends or is disposed.
  */
 export class ApprovalRegistry {

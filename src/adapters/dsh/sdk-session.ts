@@ -161,6 +161,11 @@ class SessionActivity {
     else this.end({ type: 'error', message, terminationReason: 'failed' });
   }
 
+  rejectResume(message: string): void {
+    if (this.stopRequested) this.complete('interrupted');
+    else this.end({ type: 'error', message, terminationReason: 'failed', resumeRejected: true });
+  }
+
   private end(event: AgentEvent): void {
     if (this.ended) return;
     this.ended = true;
@@ -286,7 +291,7 @@ export class SdkRuntime {
       try {
         await this.client.resumeSession(activity.sessionId);
       } catch (error) {
-        throw new Error(`session resume rejected: ${errorMessage(error)}`);
+        return activity.rejectResume(errorMessage(error));
       }
     }
     this.opened.add(activity.sessionId);

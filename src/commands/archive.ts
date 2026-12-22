@@ -79,7 +79,7 @@ export async function handleArchive(args: string, ctx: CommandContext): Promise<
     return;
   }
 
-  const history = ctx.sessions.fullHistoryFor(ctx.scope, cwd);
+  const history = ctx.sessions.historyFor(ctx.scope, cwd);
   const note = args.trim() || undefined;
   const record = await archiver.archive({
     scope: ctx.scope,
@@ -131,12 +131,6 @@ async function sendArchiveFiles(
   },
   target?: string,
 ): Promise<{ zh: string; en: string }> {
-  if (!ctx.channel.sendFile) {
-    return {
-      zh: '当前渠道不支持文件上传；归档已保存在上述本地路径。',
-      en: 'This channel does not support file uploads; the archive remains at the local paths above.',
-    };
-  }
   const failures: string[] = [];
   let sent = 0;
   for (const [path, fileName] of [

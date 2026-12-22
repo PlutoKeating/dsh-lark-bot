@@ -133,7 +133,8 @@ describe('SdkRuntime turns', () => {
     const events = await collect(runtime.run(options()));
     expect(events.at(-1)).toEqual({
       type: 'error',
-      message: 'session resume rejected: no such session',
+      message: 'no such session',
+      resumeRejected: true,
       terminationReason: 'failed',
     });
     expect(client.prompts).toEqual([]);

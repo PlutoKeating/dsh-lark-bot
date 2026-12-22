@@ -2,6 +2,24 @@
 
 > 前半部分是面向用户的版本迁移说明，后半部分是更新链路的架构（组件、路径、执行顺序与已知边界）。
 
+## 从 0.20 升级到 0.21
+
+`npx dsh-lark-bot@latest upgrade --profile <name> --yes --restart`，配置、会话、归档、角色、权限和白名单保留。
+
+**已删除**
+
+- 运行方式选项（`DSH_LARK_ADAPTER` 与 dsh Web 里的 adapter 字段）：统一使用官方 SDK。旧设置会被忽略，可以删掉。
+  `$DSH_HOME/profiles/dsh-lark-acp` 不再使用，可以删掉。
+- `DSH_LARK_IMAGE_MAX_DIMENSION` 与可选依赖 `sharp`：图片原样交给 dsh 处理。
+- `setup --guardian`：守护本来就默认安装，只保留 `--no-guardian`。
+- v0.16.0 以前的会话文件不再迁移：启动时改名为 `sessions.json.v1.bak`，从空状态开始。那时创建的 worktree 留在原处。
+
+**行为变化**
+
+- 所有卡片一行只有一个按钮，次要信息折叠或移除；控制台首页只留常用操作，其余在「更多」里。
+- 提示语言默认按租户：飞书中文，Lark 英文。需要中英并列时用 `/language set plain bilingual`。
+- 升级前发出的旧卡片按钮可能失效，重新发「菜单」即可。
+
 ## 从 0.19 升级到 0.20
 
 0.20 跟随 dsh 0.3。先升级 Node 与 dsh，再升级 bridge。
@@ -57,7 +75,7 @@
 | 组件 Component | 路径 Path | 说明 Notes |
 | :--- | :--- | :--- |
 | 包本体 Package | `~/.dsh/profiles/<profile>/node_modules/dsh-lark-bot` | pnpm 安装（vendor tgz 或 npm），`dsh plugin add <name>@<version>` 更新 |
-| runtime profile（sdk/acp） | `$DSH_HOME/profiles/dsh-lark-sdk` / `dsh-lark-acp` | 由 `src/adapters/dsh/managed-profile.ts` 生成，只链接本包，其余组件来自已安装的 dsh；`upgrade` 核对链接与文件内容，重写 ACP profile 时保留当前 provider/model route |
+| runtime profile | `$DSH_HOME/profiles/dsh-lark-sdk` | 由 `src/adapters/dsh/managed-profile.ts` 生成，只链接本包，其余组件来自已安装的 dsh；bridge 每次启动 SDK 进程前核对并按需重写 |
 | guardian 服务单元 | `~/.config/systemd/user/dsh-lark-guardian.service`（Linux）等 | ExecStart 指向稳定 CLI 入口，PATH 不含 update worker / package-bin 临时目录（见 §5） |
 | 正常引擎服务 | `~/.dsh-lark/service/<profile>.json|env|intent.json` + OS 用户服务 | 可选；稳定 CLI runner 启动同一 dsh profile；env 在 POSIX 为 0600、Windows 为 owner-only ACL；intent 记录显式 stop/uninstall |
 | dsh profile 进程 | `dsh --profile <name>` | 桥接引擎在进程内运行；换包后需重启才加载新代码 |
@@ -66,7 +84,7 @@
 | 飞书内升级交接 | `~/.dsh-lark/profiles/<bridge>/guardian/update.json` | 0600；精确目标版本、原 chat/thread 路由、执行终态与一次性回执 |
 | 多机器人 fleet | `~/.dsh-lark/fleet.json` | 每个实例指向独立 dsh profile 与 `bots/<name>/dsh` DSH_HOME；升级状态与重启仍按 profile 管理 |
 | 兼容矩阵 | `docs/COMPATIBILITY.md` | 版本 pin 与上游一致性的单一事实来源 |
-| 会话/worktree/archive schema | `<bridge-profile>/sessions.json` + `worktrees/` + `archives/` | 首次启动从旧 worktree 的 Git registry 核验 owning repo，把 schema 1 会话与旧 retention archive header 归回真实项目；owner 匹配时原位迁移，不匹配时保留旧树并另建 hashed worktree |
+| 会话/worktree/archive | `<bridge-profile>/sessions.json` + `worktrees/` + `archives/` | 升级不改动；v0.16.0 以前格式的会话文件改名为 `sessions.json.v1.bak` |
 
 
 ## 3. 版本探测 · Version probing（#14 修复后的语义）
@@ -101,15 +119,7 @@
 4. guardian 重装：`resolveGuardianCliEntry` **优先 profile 内已装包**；Linux unit 通过
    `stableGuardianServicePath` 保留 Node 与稳定用户/系统工具目录，同时过滤 `_npx`、update-worker
    npm cache 和 `node_modules/.bin`（见 §5）；
-5. runtime profile 一致性修复：核对 sdk/acp profile 指向本包的链接，以及 `package.json`、`cordis.patch.yml` 与当前包
-   应生成的内容是否一致，不一致就重写；ACP 重写前解析并保留既有 provider/model route。bridge 工具行
-   （`notify`/`file`/`secret`/`ask`/`plan`/`approval`/`skill`/`sdk-server`）只在目标包导出对应 subpath 时写入，因此
-   回滚到导出更少的旧版本不会产生 `ERR_PACKAGE_PATH_NOT_EXPORTED`；
-6. 新版 bridge 首次启动时迁移 workspace session schema；若存在旧版 scope-only Git worktree，先从
-   Git registry 解析 owning repo；先以逐文件原子、半完成可重试的幂等流程把旧 execution-cwd
-   retention archive header 归回该项目并生成 migration commit，全部成功后才提交 session schema 2。
-   请求 base 匹配 owner 时原位移动到 path-hash
-   目录；不匹配或不可验证时保留旧树，并为当前 base 新建独立树，避免错误迁移或覆盖 dirty state；
+5. 新版 bridge 首次启动 SDK 进程时按当前版本重写 runtime profile；
 7. 先记录 `upgrade-state.json`（支持 `--rollback`；运行中实例先标记 pending restart）；
 8. `doctor` 升级后验证；
 9. 带 `--restart` 时最后探测正常引擎 service metadata；已安装则通过对应 OS controller 刷新环境并
@@ -162,9 +172,7 @@ package 遮蔽或异常宿主 umask 破坏 npm 子目录。失败输出只映射
 | Windows | `pnpm.cmd` 解析（#7 cross-spawn）；guardian 用启动项 | 已修复，需回归 |
 | 回滚 | `upgrade-state.json` + `--rollback` | 已支持 |
 | 运行中实例待生效 | `pendingRestart` 记录 + doctor 提示 | 已实现 |
-| runtime 链接漂移 | doctor 检测 sdk/acp 链接版本与已装版本不一致 | 已实现 |
-| runtime profile 内容漂移 | upgrade 按当前包精确比较；ACP 按既有 provider/model route 生成期望内容，陈旧时重写；回滚时按已安装包实际导出的 subpath 生成 | 已实现 + 单测覆盖（含回滚兼容） |
-| schema 1 workspace/worktree/archive | 从旧树核验 owning repo并归属 session/retention archive；owner 匹配时原位移动，不匹配时保留旧树并为当前项目另建 | 已实现 + 单测覆盖 owner match/mismatch/archive rebind |
+| runtime profile 漂移 | 每次启动 SDK 进程前核对链接与文件内容，不一致就重写 | 已实现 + 单测覆盖 |
 | 多机器人版本漂移 | 每个实例是独立 dsh profile，单次 upgrade 不做 fleet-wide mutation | `bot list` 后逐 profile 升级并 doctor |
 
 ### 6.1 npx 引导回归矩阵 · Bootstrap regression matrix
@@ -215,6 +223,5 @@ cordis hmr 与 SDK runtime 的连接保持），属于架构演进方向，不�
 - [x] `/new` / `/reset` 每次 best-effort 检查，只有新版本时发送一条短文本
 - [x] `npx` 引导回归矩阵（镜像 / 离线 / 指定版本 / 回滚 / 406 / Windows 单测覆盖）
 - [x] 运行中实例：`pendingRestart` 记录 + doctor 提示 + `--restart` / `--rollback`
-- [x] 版本 pin / runtime 一致性：guardian 单元路径、runtime 链接与 profile 内容（ACP 保留 provider/model route）
-  均由 upgrade 检测并修复
+- [x] 版本 pin / runtime 一致性：guardian 单元路径、由 upgrade 检测并修复；runtime profile 由 bridge 启动时核对
 - [x] 最小重启窗口 + 安全网兜底 + 回滚；热重载分析落盘（架构演进方向，边界明确）

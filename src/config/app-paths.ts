@@ -7,7 +7,6 @@ export interface AppPaths {
   fleetFile: string;
   handoffFile: string;
   botDshHome: (name: string) => string;
-  activeProfileFile: string;
   serviceDir: string;
   serviceEnvFile: (profile: string) => string;
   serviceMetadataFile: (profile: string) => string;
@@ -24,7 +23,6 @@ export interface AppPaths {
   replyPoliciesFile: (profile: string) => string;
   executionModesFile: (profile: string) => string;
   languagePoliciesFile: (profile: string) => string;
-  sessionCatalogFile: (profile: string) => string;
   archivesDir: (profile: string) => string;
   workspacesFile: (profile: string) => string;
   mediaDir: (profile: string) => string;
@@ -47,7 +45,6 @@ export function resolveAppPaths(root: string = defaultHome()): AppPaths {
     fleetFile: join(root, 'fleet.json'),
     handoffFile: join(root, 'handoffs.json'),
     botDshHome: (name) => join(root, 'bots', name, 'dsh'),
-    activeProfileFile: join(root, 'active-profile'),
     serviceDir: join(root, 'service'),
     serviceEnvFile: (profile) => join(root, 'service', `${profile}.env`),
     serviceMetadataFile: (profile) => join(root, 'service', `${profile}.json`),
@@ -64,7 +61,6 @@ export function resolveAppPaths(root: string = defaultHome()): AppPaths {
     replyPoliciesFile: (profile) => profilePath(profile, 'reply-policies.json'),
     executionModesFile: (profile) => profilePath(profile, 'execution-modes.json'),
     languagePoliciesFile: (profile) => profilePath(profile, 'language-policy.json'),
-    sessionCatalogFile: (profile) => profilePath(profile, 'sessions.json.catalog.json'),
     archivesDir: (profile) => profilePath(profile, 'archives'),
     workspacesFile: (profile) => profilePath(profile, 'workspaces.json'),
     mediaDir: (profile) => profilePath(profile, 'media'),

@@ -36,8 +36,6 @@ export interface Config {
   tenant?: 'feishu' | 'lark';
   /** Default workspace for new sessions (env `DSH_LARK_WORKSPACE`). */
   workspace?: string;
-  /** Agent backend mode: `sdk` (default) / `acp` / `headless`. `web` is an old name for `sdk`. */
-  adapter?: 'sdk' | 'acp' | 'headless' | 'web';
   /** Default model (env `DSH_LARK_MODEL`). */
   model?: string;
   /** Max agent runs accepted concurrently in one scope. */
@@ -75,9 +73,6 @@ export const Config = Schema.object({
     .volatile(),
   workspace: Schema.string()
     .description('新会话默认打开的项目文件夹 / Default project folder for new sessions')
-    .volatile(),
-  adapter: Schema.union(['sdk', 'acp', 'headless', 'web'])
-    .description('运行方式；推荐 sdk，保存后自动重连 / Runtime mode; sdk is recommended')
     .volatile(),
   model: Schema.string()
     .description('新任务默认使用的 provider/model 路由 / Default provider/model route for new tasks')
@@ -312,7 +307,7 @@ function isDisabled(config: Config): boolean {
 
 function sameConfig(left: Config, right: Config): boolean {
   const keys: Array<keyof Config> = [
-    'profile', 'home', 'appId', 'appSecret', 'tenant', 'workspace', 'adapter',
+    'profile', 'home', 'appId', 'appSecret', 'tenant', 'workspace',
     'model', 'scopeConcurrency',
     'notificationDefault', 'permissionDefault', 'disabled',
   ];
@@ -321,7 +316,7 @@ function sameConfig(left: Config, right: Config): boolean {
 
 function sameRestartConfig(left: Config, right: Config): boolean {
   const keys: Array<keyof Config> = [
-    'profile', 'home', 'appId', 'appSecret', 'tenant', 'workspace', 'adapter',
+    'profile', 'home', 'appId', 'appSecret', 'tenant', 'workspace',
     'permissionDefault', 'disabled',
   ];
   return keys.every((key) => left[key] === right[key]);
@@ -334,7 +329,6 @@ function envForConfig(config: Config, base: NodeJS.ProcessEnv): RuntimeEnv {
   if (config.appId) env.DSH_LARK_APP_ID = config.appId;
   if (config.appSecret) env.DSH_LARK_APP_SECRET = config.appSecret;
   if (config.workspace) env.DSH_LARK_WORKSPACE = config.workspace;
-  if (config.adapter) env.DSH_LARK_ADAPTER = config.adapter;
   if (config.model) env.DSH_LARK_MODEL = config.model;
   if (config.scopeConcurrency !== undefined) {
     env.DSH_LARK_SCOPE_CONCURRENCY = String(config.scopeConcurrency);

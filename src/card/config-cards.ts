@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import type { DshProviderSummary } from '../config/dsh-config.js';
 import { localizedCard, type CardLocale } from './i18n.js';
+import { body, button, form, header, input as textInput, md, note, select } from './kit.js';
 
 export interface ConfigHubInput {
   providers: DshProviderSummary[];
@@ -19,6 +21,8 @@ export interface WizardOptionsStepCard {
   question: string;
   options: WizardOption[];
   hint?: string;
+  /** Why the previous answer was refused. */
+  problem?: string;
 }
 
 export interface WizardTextStepCard {
@@ -27,6 +31,8 @@ export interface WizardTextStepCard {
   question: string;
   placeholder?: string;
   hint?: string;
+  /** Why the previous answer was refused. */
+  problem?: string;
   /** Block empty submissions client-side; omit for optional fields. */
   required?: boolean;
 }
@@ -35,55 +41,19 @@ export interface WizardConfirmStepCard {
   flow: string;
   step: number;
   summary: string;
-  confirmLabel?: string;
-}
-
-function button(
-  text: string,
-  value: Record<string, unknown>,
-  type: 'default' | 'primary' | 'danger' = 'default',
-): object {
-  return {
-    tag: 'button',
-    text: { tag: 'plain_text', content: text },
-    type,
-    value,
-  };
 }
 
 /**
- * Feishu card schema 2.0 dropped the legacy `action` container (sub-code
- * 200861: "cards of schema V2 no longer support this capability"). Buttons
- * must live directly in `body.elements`; a `column_set` of auto-width
- * columns reproduces the old horizontal row layout.
+ * The Feishu SDK drops a repeated identical action on one message, comparing
+ * the first 128 characters. Cards here are replaced in place, so every version
+ * needs values of its own.
  */
-function buttonRow(buttons: object[]): object {
-  return {
-    tag: 'column_set',
-    flex_mode: 'none',
-    horizontal_spacing: 'default',
-    columns: buttons.map((button) => ({
-      tag: 'column',
-      width: 'auto',
-      vertical_align: 'center',
-      elements: [button],
-    })),
-  };
+function cardVersion(): string {
+  return randomUUID().slice(0, 8);
 }
 
-function wizardValue(flow: string, step: number, extra: Record<string, unknown>): Record<string, unknown> {
-  return { cmd: 'wizard', flow, step, ...extra };
-}
-
-function commonModelPrefix(models: readonly { id: string }[]): string {
-  if (models.length < 2) return '';
-  let prefix = models[0]?.id ?? '';
-  for (const model of models.slice(1)) {
-    while (prefix && !model.id.startsWith(prefix)) prefix = prefix.slice(0, -1);
-  }
-  const separator = Math.max(prefix.lastIndexOf('-'), prefix.lastIndexOf('/'));
-  return separator >= 0 ? prefix.slice(0, separator + 1) : '';
-}
+/** More options than this scroll off a phone screen as buttons. */
+const MAX_OPTION_BUTTONS = 6;
 
 function providersWithDefault(input: ConfigHubInput): DshProviderSummary[] {
   if (!input.defaultSelection) return input.providers;
@@ -116,194 +86,128 @@ function providersWithDefault(input: ConfigHubInput): DshProviderSummary[] {
   }];
 }
 
+/** Pick a model with one tap; everything rarer is in the second dropdown. */
 export function renderConfigHubCard(input: ConfigHubInput): object {
-  const body = (locale: CardLocale) => {
+  const version = cardVersion();
+  const providers = providersWithDefault(input);
+  const defaultModel = input.defaultSelection && `${input.defaultSelection.provider}/${input.defaultSelection.model}`;
+  const models = providers.flatMap((provider) => provider.models.map(({ id }) => ({ provider, id })));
+  const missing = providers.filter((provider) => provider.credentialRef !== undefined && !provider.credentialReady);
+
+  const variant = (locale: CardLocale) => {
     const zh = locale === 'zh_cn';
-    const providers = providersWithDefault(input);
-    const providerLines = providers.map((provider) => {
-    const models = provider.models.length > 0
-      ? provider.models.map((model) => `\`${model.id}\``).join(' ')
-      : zh ? '（无）' : '(none)';
-    const credential = provider.credentialReady
-      ? '✅'
-      : provider.credentialRef === undefined
-        ? zh ? '🔑未配置' : '🔑not configured'
-        : zh ? '🔑缺失' : '🔑missing';
-    return `- **${provider.displayName}**（\`${provider.id}\`）${credential}\n  ${models}`;
-  });
-  const defaultLine = input.defaultSelection
-    ? `\`${input.defaultSelection.model}\`（provider \`${input.defaultSelection.provider}\`）`
-    : zh ? '（未设置）' : '(not set)';
-  const modelIdCounts = new Map<string, number>();
-  for (const provider of providers) {
-    for (const model of provider.models) {
-      modelIdCounts.set(model.id, (modelIdCounts.get(model.id) ?? 0) + 1);
-    }
-  }
-  const modelButtons = providers.flatMap((provider) => {
-    const prefix = commonModelPrefix(provider.models);
-    return provider.models.map((model) => {
-      const selection = `${provider.id}/${model.id}`;
-      const current = selection === input.currentSelection;
-      const compactId = model.id.slice(prefix.length) || model.id;
-      return (
-      button(
-          `${current ? '✅ ' : ''}${compactId}${(modelIdCounts.get(model.id) ?? 0) > 1 ? ` · ${provider.displayName}` : ''}`,
-          { cmd: 'cfg', action: 'model-use-direct', provider: provider.id, model: model.id },
-          current ? 'primary' : 'default',
-        )
-      );
-    });
-  });
-  const modelRows: object[] = [];
-  for (let index = 0; index < modelButtons.length; index += 2) {
-    modelRows.push(buttonRow(modelButtons.slice(index, index + 2)));
-  }
-
+    const title = zh ? '切换模型' : 'Switch model';
     return {
-      elements: [
-        {
-          tag: 'markdown',
-          content: [
-            zh ? '**🔧 Provider / 模型 / 凭据管理**' : '**🔧 Provider / model / credential management**',
-            '',
-            ...providerLines,
-            '',
-            zh ? `当前会话模型：\`${input.currentModel}\`` : `Current session model: \`${input.currentModel}\``,
-            zh ? `dsh 默认模型：${defaultLine}` : `dsh default model: ${defaultLine}`,
-          ].join('\n'),
-        },
-        ...[
-          ...(modelRows.length > 0
-            ? [
-              {
-                tag: 'markdown',
-                content: zh ? '**快速切换模型**（点击后下一轮消息生效）' : '**Quick model switch** (takes effect on the next message)',
-              },
-              ...modelRows,
-            ]
-            : []),
-          buttonRow([
-            button(zh ? '↩️ 恢复默认' : '↩️ Restore default', { cmd: 'cfg', action: 'model-reset' }),
-          ]),
-        ],
-        buttonRow([
-          button(zh ? '➕ 添加 Provider' : '➕ Add provider', { cmd: 'cfg', action: 'provider-add' }, 'primary'),
-          button(zh ? '✏️ 修改 Provider' : '✏️ Edit provider', { cmd: 'cfg', action: 'provider-update' }),
-          button(zh ? '🗑 删除 Provider' : '🗑 Remove provider', { cmd: 'cfg', action: 'provider-remove' }, 'danger'),
-        ]),
-        buttonRow([
-          button(zh ? '🧠 添加模型' : '🧠 Add model', { cmd: 'cfg', action: 'model-add' }),
-          button(zh ? '❌ 删除模型' : '❌ Remove model', { cmd: 'cfg', action: 'model-remove' }, 'danger'),
-          button(zh ? '🎯 切换模型' : '🎯 Switch model', { cmd: 'cfg', action: 'model-use' }),
-        ]),
-        buttonRow([
-          button(zh ? '🏠 设置默认模型' : '🏠 Set default model', { cmd: 'cfg', action: 'model-default' }),
-          button(zh ? '🔑 设置凭据' : '🔑 Set credential', { cmd: 'cfg', action: 'key-set' }),
-          button(zh ? '🔓 删除凭据' : '🔓 Remove credential', { cmd: 'cfg', action: 'key-remove' }, 'danger'),
-        ]),
-        buttonRow([
-          button(zh ? '🔄 刷新' : '🔄 Refresh', { cmd: 'cfg', action: 'refresh' }),
-          button(zh ? '✖️ 关闭' : '✖️ Close', { cmd: 'cfg', action: 'dismiss' }),
-        ]),
-      ],
-    };
-  };
-  return localizedCard({
-    zhCn: { summary: 'Provider / 模型 / 凭据管理', body: body('zh_cn') },
-    enUs: { summary: 'Provider / model / credential management', body: body('en_us') },
-  });
-}
-
-/** BotFather-style step card: tap one of the options. */
-export function renderWizardOptionsCard(input: WizardOptionsStepCard): object {
-  const body = (locale: CardLocale) => {
-    const cancel = button(locale === 'zh_cn' ? '取消' : 'Cancel', wizardValue(input.flow, input.step, { cancel: true }));
-    const rows: object[] = [];
-  for (let index = 0; index < input.options.length; index += 3) {
-    rows.push(
-      buttonRow(
-        input.options
-          .slice(index, index + 3)
-          .map((option, offset) =>
-            button(locale === 'zh_cn' ? option.label : configEnglish(option.label), wizardValue(input.flow, input.step, { choose: index + offset })),
-          ),
-      ),
-    );
-  }
-  rows.push(buttonRow([cancel]));
-    return {
-      elements: [
-        {
-          tag: 'markdown',
-          content: [locale === 'zh_cn' ? input.question : configEnglish(input.question), input.hint ? `\n${locale === 'zh_cn' ? input.hint : configEnglish(input.hint)}` : ''].join(''),
-        },
-        ...rows,
-      ],
-    };
-  };
-  return localizedCard({
-    zhCn: { summary: '向导 · 选择', body: body('zh_cn') },
-    enUs: { summary: 'Wizard · Choose', body: body('en_us') },
-  });
-}
-
-/**
- * BotFather-style step card: type a value into the input. The input and its
- * submit button are wrapped in a `form` container — schema 2.0 only returns
- * input values in the callback when the input lives inside a form.
- */
-export function renderWizardTextStepCard(input: WizardTextStepCard): object {
-  const body = (locale: CardLocale) => ({
-      elements: [
-        {
-          tag: 'markdown',
-          content: [locale === 'zh_cn' ? input.question : configEnglish(input.question), input.hint ? `\n${locale === 'zh_cn' ? input.hint : configEnglish(input.hint)}` : ''].join(''),
-        },
-        {
-          tag: 'form',
-          name: `form-${input.flow}-${input.step}`,
-          elements: [
-            {
-              tag: 'input',
-              name: 'answer',
-              ...(input.required === true ? { required: true } : {}),
-              placeholder: { tag: 'plain_text', content: input.placeholder ?? (locale === 'zh_cn' ? '请输入…' : 'Enter a value…') },
-            },
-            {
-              ...button(locale === 'zh_cn' ? '提交' : 'Submit', wizardValue(input.flow, input.step, { submit: true }), 'primary'),
-              form_action_type: 'submit',
-              name: `btn-submit-${input.flow}-${input.step}`,
-            },
+      summary: title,
+      header: header(title, 'blue', input.currentModel),
+      body: body(
+        ...(missing.length > 0
+          ? [md(zh
+              ? `⚠️ 缺少密钥：${missing.map(({ displayName }) => displayName).join('、')}`
+              : `⚠️ Missing key: ${missing.map(({ displayName }) => displayName).join(', ')}`)]
+          : []),
+        ...(models.length > 0
+          ? [select({
+              placeholder: zh ? '选择模型' : 'Choose a model',
+              current: input.currentSelection,
+              value: { cmd: 'cfg', version, action: 'model-use-direct' },
+              options: models.map(({ provider, id }) => {
+                const selection = `${provider.id}/${id}`;
+                return [selection, [
+                  id,
+                  ...(models.filter((model) => model.id === id).length > 1 ? [provider.displayName] : []),
+                  ...(selection === defaultModel ? [zh ? '默认' : 'default'] : []),
+                ].join(' · ')] as const;
+              }),
+            })]
+          : []),
+        button(zh ? '用默认模型' : 'Use the default', { cmd: 'cfg', version, action: 'model-reset' }),
+        select({
+          placeholder: zh ? '管理模型和密钥' : 'Manage models and keys',
+          value: { cmd: 'cfg', version, action: 'manage' },
+          options: [
+            ['key-set', zh ? '设置密钥' : 'Set a key'],
+            ['model-default', zh ? '设默认模型' : 'Set the default model'],
+            ['model-add', zh ? '添加模型' : 'Add a model'],
+            ['provider-add', zh ? '添加服务商' : 'Add a provider'],
+            ['provider-update', zh ? '修改服务商' : 'Edit a provider'],
+            ['model-remove', zh ? '删除模型' : 'Remove a model'],
+            ['provider-remove', zh ? '删除服务商' : 'Remove a provider'],
+            ['key-remove', zh ? '删除密钥' : 'Remove a key'],
           ],
-        },
-        button(locale === 'zh_cn' ? '取消' : 'Cancel', wizardValue(input.flow, input.step, { cancel: true })),
-      ],
-    });
-  return localizedCard({
-    zhCn: { summary: '向导 · 输入', body: body('zh_cn') },
-    enUs: { summary: 'Wizard · Input', body: body('en_us') },
+        }),
+      ),
+    };
+  };
+  return localizedCard({ zhCn: variant('zh_cn'), enUs: variant('en_us') });
+}
+
+interface WizardFrame {
+  flow: string;
+  step: number;
+  hint?: string;
+  problem?: string;
+}
+
+/** Every wizard step looks the same: the question on top, cancel at the bottom. */
+function renderWizardCard(
+  frame: WizardFrame,
+  question: string,
+  controls: (locale: CardLocale, value: (extra: Record<string, unknown>) => object) => object[],
+): object {
+  const version = cardVersion();
+  const value = (extra: Record<string, unknown>) =>
+    ({ cmd: 'wizard', flow: frame.flow, step: frame.step, version, ...extra });
+  const variant = (locale: CardLocale) => {
+    const say = (copy: string): string => locale === 'zh_cn' ? copy : configEnglish(copy);
+    return {
+      summary: say(question),
+      header: header(say(question), 'blue'),
+      body: body(
+        ...(frame.problem ? [md(`⚠️ ${say(frame.problem)}`)] : []),
+        ...controls(locale, value),
+        button(say('取消'), value({ cancel: true }), { type: 'text' }),
+        ...(frame.hint ? [note(say(frame.hint))] : []),
+      ),
+    };
+  };
+  return localizedCard({ zhCn: variant('zh_cn'), enUs: variant('en_us') });
+}
+
+export function renderWizardOptionsCard(input: WizardOptionsStepCard): object {
+  return renderWizardCard(input, input.question, (locale, value) => {
+    const labels = input.options.map(({ label }) => locale === 'zh_cn' ? label : configEnglish(label));
+    return labels.length <= MAX_OPTION_BUTTONS
+      ? labels.map((label, index) => button(label, value({ choose: index })))
+      : [select({
+          placeholder: locale === 'zh_cn' ? '请选择' : 'Choose',
+          value: value({ choose: 'option' }),
+          options: labels.map((label, index) => [String(index), label] as const),
+        })];
   });
+}
+
+/** Schema 2.0 returns input values only when the input lives inside a form. */
+export function renderWizardTextStepCard(input: WizardTextStepCard): object {
+  return renderWizardCard(input, input.question, (locale, value) => [form(
+    `form-${input.flow}-${input.step}`,
+    textInput(
+      'answer',
+      input.placeholder ?? (locale === 'zh_cn' ? '请输入' : 'Enter a value'),
+      input.required === true ? { required: true } : {},
+    ),
+    button(locale === 'zh_cn' ? '下一步' : 'Next', value({ submit: true }), {
+      type: 'primary', submitAs: `btn-submit-${input.flow}-${input.step}`,
+    }),
+  )]);
 }
 
 /** Final review card before a write is applied. */
 export function renderWizardConfirmStepCard(input: WizardConfirmStepCard): object {
-  const body = (locale: CardLocale) => ({
-      elements: [
-        {
-          tag: 'markdown',
-          content: locale === 'zh_cn' ? `**确认以下内容？**\n\n${input.summary}` : `**Confirm these changes?**\n\n${configEnglish(input.summary)}`,
-        },
-        buttonRow([
-          button(locale === 'zh_cn' ? (input.confirmLabel ?? '✅ 确认') : configEnglish(input.confirmLabel ?? '✅ 确认'), wizardValue(input.flow, input.step, { confirm: true }), 'primary'),
-          button(locale === 'zh_cn' ? '取消' : 'Cancel', wizardValue(input.flow, input.step, { cancel: true })),
-        ]),
-      ],
-    });
-  return localizedCard({
-    zhCn: { summary: '向导 · 确认', body: body('zh_cn') },
-    enUs: { summary: 'Wizard · Confirm', body: body('en_us') },
-  });
+  return renderWizardCard(input, '确认这样改？', (locale, value) => [
+    md(locale === 'zh_cn' ? input.summary : configEnglish(input.summary)),
+    button(locale === 'zh_cn' ? '确认' : 'Confirm', value({ confirm: true }), { type: 'primary' }),
+  ]);
 }
 
 const CONFIG_COPY: ReadonlyArray<readonly [string, string]> = [
@@ -333,6 +237,9 @@ const CONFIG_COPY: ReadonlyArray<readonly [string, string]> = [
   ['凭据引用名', 'Credential reference'],
   ['粘贴密钥值', 'Paste the credential value'],
   ['选择要删除的凭据引用', 'Choose a credential reference to remove'],
+  ['确认这样改？', 'Apply this change?'],
+  ['取消', 'Cancel'],
+  ['👇 在下面的卡片里填写密钥', '👇 Enter the key in the card below'],
   ['✅ 确认', '✅ Confirm'],
   ['小写字母开头，仅含 a-z 0-9 . _ -', 'Start with a lowercase letter; use only a-z, 0-9, ., _, or -'],
   ['环境变量名：字母/数字/下划线，字母开头', 'Environment variable name: letters, digits, and underscores; start with a letter'],
@@ -343,7 +250,6 @@ const CONFIG_COPY: ReadonlyArray<readonly [string, string]> = [
   ['当前环境不支持交互卡片，请用文字命令完成该操作', 'Interactive cards are unavailable here; use the text command instead'],
   ['管理卡片刷新失败', 'Management card refresh failed'],
   ['操作失败', 'Operation failed'],
-  ['请重新填写', 'Please enter it again'],
   ['该项不能为空', 'This field cannot be empty'],
   ['【确认】', '**Confirm**'],
   ['该向导已失效或已过期（30 分钟无操作自动取消），请重新发起。', 'This wizard is invalid or expired (it cancels after 30 minutes of inactivity). Start it again.'],
@@ -354,7 +260,6 @@ const CONFIG_COPY: ReadonlyArray<readonly [string, string]> = [
   ['凭据缺失', 'credential missing'],
   ['当前环境不支持交互卡片，请用 `/provider` `/model` `/key` 文字命令。', 'Interactive cards are unavailable here; use the `/provider`, `/model`, or `/key` text command.'],
   ['该模型已不可用，请刷新后重试。', 'This model is no longer available. Refresh and try again.'],
-  ['已热切换当前会话模型', 'Switched this session model'],
   ['已恢复默认模型', 'Restored the default model'],
   ['下一轮消息生效，上下文保留', 'takes effect on the next message; context is preserved'],
   ['未知操作。', 'Unknown operation.'],
@@ -413,6 +318,11 @@ function translateConfigLine(line: string): string {
     const content = translateConfigLine(titled[2] ?? '');
     return `【${title}】${content}`;
   }
+
+  const switched = /^已切换到 (`.+`)，下一条消息生效，上下文保留。$/u.exec(line);
+  if (switched) return `Switched to ${switched[1]} from the next message; context is kept.`;
+  const restored = /^已恢复默认模型 (`.+`)，下一条消息生效。$/u.exec(line);
+  if (restored) return `Back to the default model ${restored[1]} from the next message.`;
 
   let translated = line;
   const prefix = CONFIG_PREFIX_COPY.find(([zh]) => translated.startsWith(zh));

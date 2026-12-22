@@ -45,8 +45,8 @@ export interface ApprovalHandlerDeps {
   onApprovalWaiting?: (scope: string, toolName: string) => () => void;
   channel: {
     sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
-    sendMarkdown?(chatId: string, markdown: string, options?: SendOptions): Promise<void>;
-    updateCard?(messageId: string, card: object): Promise<void>;
+    sendMarkdown(chatId: string, markdown: string, options?: SendOptions): Promise<void>;
+    updateCard(messageId: string, card: object): Promise<void>;
   };
 }
 
@@ -75,7 +75,7 @@ export function buildApprovalHandler(
         ? { threadId: destination.threadId, replyTo: destination.messageId }
         : undefined;
       try {
-        await deps.channel.sendMarkdown?.(
+        await deps.channel.sendMarkdown(
           destination.chatId,
           bilingualMarkdown(
             `⛔ **权限策略拒绝**\n\n\`\`\`text\n${policyDenialText(denial)}\n\`\`\``,
@@ -120,10 +120,6 @@ export function buildApprovalHandler(
         renderApprovalCard({
           ...request,
           actionScope: scope,
-          englishOptionNames: {
-            'allow-once': 'Allow once',
-            'reject-once': 'Reject',
-          },
         }),
         options,
       );

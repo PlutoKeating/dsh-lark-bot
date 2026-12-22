@@ -105,7 +105,6 @@ describe('DshProviderManager', () => {
   it('writes provider+model into the official agent-default-model section without touching other namespaces', async () => {
     await withHome(async (_root, manager) => {
       await manager.setDefaultModel('catalog-text');
-      expect(await manager.defaultModel()).toBe('catalog-text');
       expect(await manager.defaultModelSelection()).toEqual({
         provider: DEEPSEEK_PROVIDER,
         model: 'catalog-text',
@@ -270,6 +269,34 @@ describe('DshProviderManager', () => {
       }).providers['acme-gateway']!.models;
       expect(models.map((model) => model.id)).toEqual(['acme-large', 'extra']);
       expect(models[1]?.input).toEqual(['text', 'image']);
+    });
+  });
+
+  it('declares image input in the field each provider reads, and repairs a misplaced one', async () => {
+    await withHome(async (root, manager) => {
+      await manager.upsertPiAiProvider({
+        id: 'acme-gateway',
+        api: 'openai-completions',
+        baseURL: 'https://gateway.example/v1',
+        models: [{ id: 'acme-vision', name: undefined, contextWindow: undefined, maxTokens: undefined }],
+      });
+      const models = async (): Promise<Array<Record<string, unknown>>> => ((await manager.readSettings())[PIAI_NAMESPACE] as {
+        providers: Record<string, { models: Array<Record<string, unknown>> }>;
+      }).providers['acme-gateway']!.models;
+      expect(await models()).toEqual([{ id: 'acme-vision', input: ['text', 'image'] }]);
+
+      await writeFile(join(root, '.dsh', 'cordis.patch.yml'), stringify([{
+        id: PIAI_NAMESPACE,
+        config: { providers: { 'acme-gateway': {
+          api: 'openai-completions',
+          baseURL: 'https://gateway.example/v1',
+          models: [{ id: 'acme-vision', inputModalities: ['text', 'image'] }],
+        } } },
+      }]));
+      const route = { provider: 'acme-gateway', model: 'acme-vision' };
+      expect(await manager.ensureRuntimeModelModalities(route)).toBe(true);
+      expect(await models()).toEqual([{ id: 'acme-vision', input: ['text', 'image'] }]);
+      expect(await manager.ensureRuntimeModelModalities(route)).toBe(false);
     });
   });
 

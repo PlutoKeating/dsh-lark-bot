@@ -10,8 +10,6 @@ interface LocalizedCardInput {
   zhCn: CardVariant;
   enUs: CardVariant;
   config?: Record<string, unknown>;
-  /** Make the protocol fallback readable when an old client ignores i18n. */
-  bilingualFallback?: boolean;
 }
 
 /**
@@ -30,14 +28,13 @@ export function localizedCard(input: LocalizedCardInput): object {
   }
 
   const body = withV2CallbackBehaviors(
-    localizeNode(input.zhCn.body, input.enUs.body, 'body', input.bilingualFallback === true),
+    localizeNode(input.zhCn.body, input.enUs.body, 'body'),
   );
   const header = input.zhCn.header
     ? localizeNode(
         input.zhCn.header,
         input.enUs.header ?? input.zhCn.header,
         'header',
-        input.bilingualFallback === true,
       )
     : undefined;
 
@@ -48,9 +45,7 @@ export function localizedCard(input: LocalizedCardInput): object {
       locales: ['zh_cn', 'en_us'],
       use_custom_translation: true,
       summary: {
-        content: input.bilingualFallback
-          ? bilingualMarkdown(input.zhCn.summary, input.enUs.summary)
-          : input.zhCn.summary,
+        content: input.zhCn.summary,
         i18n_content: {
           zh_cn: input.zhCn.summary,
           en_us: input.enUs.summary,
@@ -121,14 +116,13 @@ function localizeNode(
   zhCn: unknown,
   enUs: unknown,
   path: string,
-  bilingualFallback: boolean,
 ): unknown {
   if (Array.isArray(zhCn)) {
     if (!Array.isArray(enUs) || zhCn.length !== enUs.length) {
       throw new Error(`Localized card structure differs at ${path}`);
     }
     return zhCn.map((item, index) =>
-      localizeNode(item, enUs[index], `${path}[${index}]`, bilingualFallback));
+      localizeNode(item, enUs[index], `${path}[${index}]`));
   }
   if (!zhCn || typeof zhCn !== 'object') {
     if (Object.is(zhCn, enUs)) return zhCn;
@@ -151,11 +145,11 @@ function localizeNode(
         merged.content = zhValue;
         continue;
       }
-      merged.content = bilingualFallback ? bilingualMarkdown(zhValue, enValue) : zhValue;
+      merged.content = zhValue;
       merged.i18n_content = { zh_cn: zhValue, en_us: enValue };
       continue;
     }
-    merged[key] = localizeNode(zhValue, enValue, `${path}.${key}`, bilingualFallback);
+    merged[key] = localizeNode(zhValue, enValue, `${path}.${key}`);
   }
   return merged;
 }

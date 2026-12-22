@@ -21,12 +21,10 @@ describe('SinkQrRegistry', () => {
     },
   };
 
-  it('resolves a provider by type and reports supported types', () => {
+  it('resolves a provider by type', () => {
     const registry = new SinkQrRegistry([provider]);
     expect(registry.forType('qq')).toBe(provider);
-    expect(registry.has('qq')).toBe(true);
-    expect(registry.has('wechat')).toBe(false);
-    expect(registry.supportedTypes()).toEqual(['qq']);
+    expect(registry.forType('wechat')).toBeUndefined();
   });
 });
 

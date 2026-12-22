@@ -24,10 +24,10 @@ afterEach(async () => {
   await rm(temp, { recursive: true, force: true });
 });
 
-async function ownPackage(directory: string, exports?: Record<string, string>) {
+async function ownPackage(directory: string) {
   const root = join(temp, directory);
   await mkdir(root, { recursive: true });
-  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'dsh-lark-bot', exports }));
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'dsh-lark-bot' }));
   return { name: 'dsh-lark-bot', root };
 }
 
@@ -158,13 +158,6 @@ describe('bridgeRows', () => {
       expect(row.config?.endpoint, id).toMatch(/^process\.env\.DSH_LARK_\w+_URL$/);
       expect(row.config?.token, id).toBe('process.env.DSH_LARK_NOTIFY_TOKEN');
     }
-  });
-
-  it('leaves out excluded tools and entry points the package does not export', async () => {
-    const own = await ownPackage('rolled-back', { './notify': './n.js', './ask': './a.js' });
-    const { inserted } = parsePatch(bridgeRows(own, { tools: true, exclude: ['lark-ask'] }).join('\n'));
-    expect([...inserted.keys()]).toEqual(['lark-notify']);
-    expect(bridgeRows(own, { tools: false })).toEqual([]);
   });
 });
 

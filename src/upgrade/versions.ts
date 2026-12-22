@@ -55,11 +55,6 @@ export function compareVersions(a: string, b: string): number {
   return pa.prerelease < pb.prerelease ? -1 : 1;
 }
 
-/** True when `to` is strictly newer than `from`. */
-export function isVersionUpgrade(from: string, to: string): boolean {
-  return compareVersions(to, from) > 0;
-}
-
 /**
  * Resolve the npm `latest` dist-tag version for a package. Returns undefined
  * when the registry is unreachable or the package/version is unknown, so the

@@ -74,20 +74,9 @@ export class ConfigStore {
     return this.data;
   }
 
-  getActiveProfile(): ProfileConfig | undefined {
-    const data = this.getData();
-    return data.profiles[data.activeProfile];
-  }
-
   getProfile(name: string): ProfileConfig | undefined {
     const data = this.getData();
     return data.profiles[name];
-  }
-
-  listProfiles(): Array<{ name: string; profile: ProfileConfig }> {
-    return Object.entries(this.getData().profiles)
-      .map(([name, profile]) => ({ name, profile }))
-      .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Remove credentials/config only; per-profile session/worktree data stays on disk. */

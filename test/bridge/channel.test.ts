@@ -171,7 +171,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-upgrade-home') }),
       defaultModel: 'deepseek-v4-flash', channelUpdates: { check: vi.fn(), decide } as never,
       accessManager: { isAdmin: (id: string) => id === 'ou_admin', subscribe: vi.fn(), snapshot: () => ({ allowedUsers: [], allowedChats: [], admins: ['ou_admin'] }) } as never,
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
 
@@ -209,7 +209,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
       defaultModel: 'deepseek-v4-flash', executionModes,
       accessManager: await openAccess(),
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
 
@@ -244,7 +244,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
       defaultModel: 'deepseek-v4-flash', executionModes,
       accessManager: { isAdmin: () => false, subscribe: vi.fn(), snapshot: () => ({ allowedUsers: ['ou_owner'], allowedChats: ['chat-other'], admins: [] }) } as never,
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
 
@@ -273,7 +273,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
       defaultModel: 'deepseek-v4-flash', executionModes,
       accessManager,
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
 
@@ -308,7 +308,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-group-admin-home') }),
       defaultModel: 'deepseek-v4-flash',
       accessManager: { isAdmin: () => false, subscribe: vi.fn(), snapshot: () => ({ allowedUsers: [], allowedChats: [], admins: [] }) } as never,
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       replyPolicies: replyPolicies as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
@@ -334,7 +334,7 @@ describe('startChannel', () => {
     const fake = makeChannel();
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
     const handoffGuard = {
       recordHuman: vi.fn().mockResolvedValue(undefined),
@@ -440,7 +440,6 @@ describe('startChannel', () => {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
         isFlushing: vi.fn().mockReturnValue(false),
-        isBlocked: vi.fn().mockReturnValue(false),
       } as never,
       defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
@@ -454,7 +453,7 @@ describe('startChannel', () => {
       raw: {},
     });
 
-    expect(response).toEqual({ toast: { type: 'success', content: '状态已刷新 / Status refreshed' } });
+    expect(response).toEqual({ toast: { type: 'success', content: '状态已刷新', i18n: { zh_cn: '状态已刷新', en_us: 'Status refreshed' } } });
     expect(fake.updatedCards).toHaveLength(1);
     expect(fake.updatedCards[0]?.messageId).toBe('status-message');
     expect(JSON.stringify(fake.updatedCards[0]?.card)).toContain('40 / 100（40.0%）');
@@ -505,7 +504,6 @@ describe('startChannel', () => {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
         isFlushing: vi.fn().mockReturnValue(false),
-        isBlocked: vi.fn().mockReturnValue(false),
       } as never,
       approvals,
       defaultWorkspace: '/tmp/project',
@@ -529,7 +527,7 @@ describe('startChannel', () => {
 
     await expect(outcome).resolves.toBe('allowed-once');
     expect(response).toEqual({
-      toast: { type: 'success', content: '已允许 / Allowed' },
+      toast: { type: 'success', content: '已允许', i18n: { zh_cn: '已允许', en_us: 'Allowed' } },
     });
   });
 
@@ -576,7 +574,6 @@ describe('startChannel', () => {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
         isFlushing: vi.fn().mockReturnValue(false),
-        isBlocked: vi.fn().mockReturnValue(false),
       } as never,
       questions,
       plans,
@@ -600,7 +597,7 @@ describe('startChannel', () => {
 
     await expect(pendingQuestion.promise).resolves.toBe('Yes');
     expect(response).toEqual({
-      toast: { type: 'success', content: '回答已提交 / Answer submitted' },
+      toast: { type: 'success', content: '回答已提交', i18n: { zh_cn: '回答已提交', en_us: 'Answer submitted' } },
     });
     const pendingPlan = plans.register('chat-1', 'session-plan');
     const planResponse = await (fake.handlers.cardAction as (event: unknown) => Promise<unknown>)({
@@ -622,7 +619,7 @@ describe('startChannel', () => {
       feedback: '先不要修改文件',
     });
     expect(planResponse).toEqual({
-      toast: { type: 'info', content: '已要求继续规划 / Continue planning requested' },
+      toast: { type: 'info', content: '已要求改计划', i18n: { zh_cn: '已要求改计划', en_us: 'Changes requested' } },
     });
 
     const stalePlanResponse = await (fake.handlers.cardAction as (event: unknown) => Promise<unknown>)({
@@ -639,10 +636,7 @@ describe('startChannel', () => {
       },
     });
     expect(stalePlanResponse).toEqual({
-      toast: {
-        type: 'error',
-        content: '此计划卡已失效，请使用最新卡片 / This plan card is stale; use the latest card',
-      },
+      toast: { type: 'error', content: '此计划卡已失效，请使用最新卡片', i18n: { zh_cn: '此计划卡已失效，请使用最新卡片', en_us: 'This plan card is stale; use the latest card' } },
     });
   });
 
@@ -659,7 +653,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -709,7 +702,7 @@ describe('startChannel', () => {
     const questions = new QuestionRegistry();
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -760,7 +753,7 @@ describe('startChannel', () => {
     questions.bindMessage('chat-1:member:user-1', pendingQuestion.id, 'member-question-card');
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -811,7 +804,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
     let isolationMode: 'group' | 'topic' | 'member' = 'topic';
     const isolationStore = {
@@ -942,7 +934,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -1030,7 +1021,7 @@ describe('startChannel', () => {
         operator: { openId: 'user-2' },
       });
       expect(rejected).toEqual({
-        toast: { type: 'error', content: '不能操作其他成员的隔离会话 / You cannot operate another member’s isolated session' },
+        toast: { type: 'error', content: '不能操作其他成员的隔离会话', i18n: { zh_cn: '不能操作其他成员的隔离会话', en_us: 'You cannot operate another member’s isolated session' } },
       });
     }
     expect(interrupt).not.toHaveBeenCalled();
@@ -1044,7 +1035,7 @@ describe('startChannel', () => {
       raw: { message: { thread_id: 'thread-9' } },
     });
     expect(missingOperator).toEqual({
-      toast: { type: 'error', content: '不能操作其他成员的隔离会话 / You cannot operate another member’s isolated session' },
+      toast: { type: 'error', content: '不能操作其他成员的隔离会话', i18n: { zh_cn: '不能操作其他成员的隔离会话', en_us: 'You cannot operate another member’s isolated session' } },
     });
     expect(interrupt).not.toHaveBeenCalled();
   });
@@ -1058,7 +1049,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(2),
       isFlushing: vi.fn().mockReturnValue(true),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -1115,7 +1105,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
     const historyItem = (messageId: string) => ({
       messageId,
@@ -1257,7 +1246,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
     const configStore = new ConfigStore(':memory:');
     await configStore.load();
@@ -1347,7 +1335,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
     const home = join(tmpdir(), 'dsh-lark-bot-bad-settings');
     await mkdir(join(home, '.dsh'), { recursive: true });
@@ -1397,7 +1384,7 @@ describe('startChannel', () => {
     const fake = makeChannel();
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
     const jobs = new JobLedger(':memory:');
     await jobs.load();
@@ -1435,7 +1422,7 @@ describe('startChannel', () => {
     const fake = makeChannel();
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
     await startChannel({
       appId: 'cli_test', appSecret: 'secret', tenant: 'feishu', adapter: fakeAdapter(),

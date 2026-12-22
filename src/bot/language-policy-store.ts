@@ -15,10 +15,17 @@ export const DEFAULT_LANGUAGE_POLICY: Readonly<LanguagePolicy> = Object.freeze({
 
 interface StoredLanguagePolicy { schemaVersion: 1; plain: PlainLanguage; agent: AgentLanguage }
 
+/** Nobody should read every notice twice: Feishu speaks Chinese and Lark English until someone chooses. */
+export function defaultLanguagePolicy(tenant: 'feishu' | 'lark'): LanguagePolicy {
+  return { ...DEFAULT_LANGUAGE_POLICY, plain: tenant === 'feishu' ? 'zh' : 'en' };
+}
+
 export class LanguagePolicyStore {
-  private policy: LanguagePolicy = { ...DEFAULT_LANGUAGE_POLICY };
+  private policy: LanguagePolicy;
   private saving: Promise<void> = Promise.resolve();
-  constructor(private readonly path: string) {}
+  constructor(private readonly path: string, private readonly defaults: LanguagePolicy = DEFAULT_LANGUAGE_POLICY) {
+    this.policy = { ...defaults };
+  }
 
   async load(): Promise<void> {
     if (this.path === ':memory:') return;
@@ -26,7 +33,7 @@ export class LanguagePolicyStore {
       const parsed = JSON.parse(await readFile(this.path, 'utf8')) as Partial<StoredLanguagePolicy>;
       this.policy = {
         ui: 'per-viewer',
-        plain: parsed.plain === 'zh' || parsed.plain === 'en' ? parsed.plain : 'bilingual',
+        plain: parsed.plain ?? this.defaults.plain,
         agent: parsed.agent === 'zh' || parsed.agent === 'en' ? parsed.agent : 'auto',
       };
     } catch (error) {
@@ -44,8 +51,8 @@ export class LanguagePolicyStore {
   }
 
   async reset(field: 'plain' | 'agent' | 'all'): Promise<void> {
-    if (field === 'plain' || field === 'all') this.policy.plain = DEFAULT_LANGUAGE_POLICY.plain;
-    if (field === 'agent' || field === 'all') this.policy.agent = DEFAULT_LANGUAGE_POLICY.agent;
+    if (field === 'plain' || field === 'all') this.policy.plain = this.defaults.plain;
+    if (field === 'agent' || field === 'all') this.policy.agent = this.defaults.agent;
     await this.persist();
   }
 
@@ -59,6 +66,4 @@ export class LanguagePolicyStore {
     this.saving = pending.catch(() => undefined);
     await pending;
   }
-
-  async flush(): Promise<void> { await this.saving; }
 }

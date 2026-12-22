@@ -11,10 +11,8 @@ export interface LiveCard {
 }
 
 export interface StreamingChannel extends CommandChannel {
-  sendCard?(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
-  recallMessage?(messageId: string): Promise<void>;
   openCard(chatId: string, card: object, options?: SendOptions): Promise<LiveCard>;
   /** Returns the reaction id needed to remove it. */
-  addReaction?(messageId: string, emojiType: string): Promise<string>;
-  removeReaction?(messageId: string, reactionId: string): Promise<void>;
+  addReaction(messageId: string, emojiType: string): Promise<string>;
+  removeReaction(messageId: string, reactionId: string): Promise<void>;
 }

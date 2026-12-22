@@ -41,13 +41,6 @@ export class WorkspaceStore {
     this.schedulePersist();
   }
 
-  removeCwd(scopeId: string): boolean {
-    if (!(scopeId in this.data.chats)) return false;
-    delete this.data.chats[scopeId];
-    this.schedulePersist();
-    return true;
-  }
-
   listNamed(): Record<string, string> {
     return { ...this.data.named };
   }

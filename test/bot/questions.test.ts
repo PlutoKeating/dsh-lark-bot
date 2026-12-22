@@ -19,8 +19,8 @@ describe('QuestionRegistry', () => {
       kind: 'single',
       question: 'Pick',
       options: ['x'],
-    });
-    expect(registry.settleAll('chat-a')).toBe(1);
+    }, 'session-a');
+    expect(registry.settleSession('chat-a', 'session-a')).toBe(1);
     await expect(promise).resolves.toBeUndefined();
     expect(registry.get('chat-a', id)).toBeUndefined();
   });
@@ -39,13 +39,13 @@ describe('QuestionRegistry', () => {
     expect(registry.resolve('chat-a', first.id, 'A1')).toBe(true);
     expect(settled).toEqual([1]);
 
-    expect(registry.settleAll('chat-a')).toBe(1);
+    expect(registry.cancel('chat-a', second.id)).toBe(true);
     expect(settled).toEqual([1, 0]);
     await expect(second.promise).resolves.toBeUndefined();
 
     unsubscribe();
-    registry.register('chat-a', { kind: 'text', question: 'Q3' });
-    registry.settleAll('chat-a');
+    const third = registry.register('chat-a', { kind: 'text', question: 'Q3' });
+    registry.cancel('chat-a', third.id);
     expect(settled).toEqual([1, 0]);
   });
 
@@ -66,7 +66,7 @@ describe('QuestionRegistry', () => {
     expect(registry.resolve('chat-a:thread-1', first.id, 'answer')).toBe(true);
     expect(registry.pendingForMessage('card-1')).toBeUndefined();
     expect(registry.pendingForMessage('card-2')?.id).toBe(second.id);
-    registry.settleAll('chat-a:thread-1');
+    registry.cancel('chat-a:thread-1', second.id);
     expect(registry.pendingForMessage('card-2')).toBeUndefined();
     await expect(first.promise).resolves.toBe('answer');
     await expect(second.promise).resolves.toBeUndefined();

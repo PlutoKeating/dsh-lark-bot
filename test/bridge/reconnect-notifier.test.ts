@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ReconnectNotifier } from '../../src/bridge/reconnect-notifier.js';
 import { ScopeDirectory } from '../../src/bridge/scope-directory.js';
+import { channelStubs } from '../fixtures/channel.js';
 
 describe('ReconnectNotifier', () => {
   it('notifies only the latest destination and reports recovered duration', async () => {
@@ -11,7 +12,7 @@ describe('ReconnectNotifier', () => {
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
     let now = 1_000;
     const notifier = new ReconnectNotifier(
-      { sendMarkdown },
+      { ...channelStubs(), sendMarkdown },
       directory,
       () => now,
       () => ({
@@ -40,7 +41,7 @@ describe('ReconnectNotifier', () => {
 
   it('does not send a recovery notice without a reconnect episode', async () => {
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
-    await new ReconnectNotifier({ sendMarkdown }, undefined).reconnected();
+    await new ReconnectNotifier({ ...channelStubs(), sendMarkdown }, undefined).reconnected();
     expect(sendMarkdown).not.toHaveBeenCalled();
   });
 });

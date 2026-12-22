@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../../src/adapters/types.js';
 import { RunPresenter, type RunPresenterOptions } from '../../src/bridge/run-presenter.js';
 import type { SendOptions } from '../../src/bridge/types.js';
+import { channelStubs } from '../fixtures/channel.js';
 
 /** Records the chat exactly as a user would see it, cards updated in place. */
 function makeChat() {
   const chat: Array<{ kind: 'text' | 'card'; content: string; options: SendOptions | undefined }> = [];
   const channel: RunPresenterOptions['channel'] = {
+    ...channelStubs(),
     async sendMarkdown(_chatId, markdown, options) {
       chat.push({ kind: 'text', content: markdown, options });
     },

@@ -364,7 +364,7 @@ export class RunPresenter {
   private async sendAsCard(text: string, options: SendOptions): Promise<void> {
     for (let start = 0; start < text.length; start += FALLBACK_CARD_CHARS) {
       try {
-        await this.options.channel.sendCard?.(this.options.chatId, {
+        await this.options.channel.sendCard(this.options.chatId, {
           schema: '2.0',
           body: {
             elements: [{

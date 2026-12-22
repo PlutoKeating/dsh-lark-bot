@@ -3,22 +3,6 @@ import { redactSecrets } from '../config/security.js';
 
 const MAX_LOG_BYTES = 64 * 1024;
 const SENSITIVE_ENV_KEY = /(secret|token|password|api[_-]?key|credential)/i;
-const SAFE_LOG_CATEGORIES = new Set([
-  'approval-card', 'approvals', 'archive', 'channel', 'cli', 'fleet', 'group-poller',
-  'job-ledger', 'notify', 'plan-card', 'run-flow', 'session',
-  'tui-compat', 'wizard',
-]);
-const SAFE_LOG_EVENTS = new Set([
-  'cancel-confirm-failed', 'cancel-recall-failed', 'card-send-failed',
-  'card-stream-finalize-failed', 'card-update-failed', 'checkpoint-failed',
-  'corrupt-file-moved', 'fail', 'git-commit-failed', 'git-prune-commit-failed',
-  'git-workspace-migration-commit-failed', 'heal-archived', 'hub-card-send-failed',
-  'identity-unavailable', 'legacy-card-failed', 'native-card-fallback',
-  'no-allowed-users', 'pruned', 'reconnected', 'reconnecting', 'resume-fallback',
-  'server-started', 'settled-pending', 'stale-message-dropped', 'started',
-  'mux-connected', 'mux-error', 'optional-seams-attached', 'optional-seams-unavailable',
-  'status-cleanup-failed',
-]);
 const SAFE_LOG_NUMBER_FIELDS = new Set([
   'count', 'durationMs', 'events', 'outputLength', 'pollIntervalMs', 'restarts',
   'timeoutMs',
@@ -182,6 +166,11 @@ function boundedLogTail(lines: string[]): string {
  * Fail-closed log projection: retain only static event metadata plus numeric/boolean fields.
  * Arbitrary strings (messages, prompts, paths, errors and unknown credentials) never leave.
  */
+/** Categories and events are fixed names in the code; anything else could be user content. */
+function logName(value: unknown): string {
+  return typeof value === 'string' && /^[a-z][a-z-]{0,40}$/.test(value) ? value : 'other';
+}
+
 function projectDiagnosticLogs(lines: string[]): string[] {
   const projected: string[] = [];
   for (const line of lines) {
@@ -200,12 +189,8 @@ function projectDiagnosticLogs(lines: string[]): string[] {
       projected.push(JSON.stringify({
         time: new Date(timestamp).toISOString(),
         level: entry.level,
-        category: typeof entry.category === 'string' && SAFE_LOG_CATEGORIES.has(entry.category)
-          ? entry.category
-          : 'other',
-        event: typeof entry.event === 'string' && SAFE_LOG_EVENTS.has(entry.event)
-          ? entry.event
-          : 'other',
+        category: logName(entry.category),
+        event: logName(entry.event),
         fields,
       }));
     } catch {

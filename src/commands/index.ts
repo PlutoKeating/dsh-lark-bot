@@ -24,11 +24,8 @@ import type { SessionArchive } from '../session/archive.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
 import type { WorkspaceStore } from '../workspace/store.js';
-import { renderWorkspaceCard } from '../card/workspace-card.js';
 import {
   renderStatusCard,
-  statusCardMarkdown,
-  statusCardMarkdownEnglish,
   type StatusCardInput,
 } from '../card/status-card.js';
 import { parseCardDensity, type CardDensity } from '../card/density.js';
@@ -81,18 +78,18 @@ export interface CommandChannel {
     markdown: string,
     options?: SendOptions,
   ): Promise<void>;
-  sendCard?(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
-  updateCard?(messageId: string, card: object): Promise<void>;
-  sendFile?(
+  sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
+  updateCard(messageId: string, card: object): Promise<void>;
+  sendFile(
     chatId: string,
     fileName: string,
     content: Buffer,
     options?: SendOptions,
   ): Promise<void>;
   /** Upload a raw image buffer (PNG/JPEG) as an image message (for QR binds). */
-  sendImage?(chatId: string, content: Buffer, options?: SendOptions): Promise<void>;
+  sendImage(chatId: string, content: Buffer, options?: SendOptions): Promise<void>;
   /** Create a group chat and seed it with members (Feishu `im.v1.chat.create`). */
-  createChat?(opts: {
+  createChat(opts: {
     name: string;
     description?: string;
     inviteUserIds?: string[];
@@ -248,10 +245,6 @@ async function handleNewGroup(args: string, ctx: CommandContext): Promise<void> 
     );
     return;
   }
-  if (!ctx.channel.createChat) {
-    await reply(ctx, '当前渠道不支持自动建群。', 'This channel cannot create groups automatically.');
-    return;
-  }
   if (!ctx.senderId) {
     await reply(ctx, '无法识别发送者 open_id，不能自动建群。', 'The sender open_id is unavailable, so the group cannot be created automatically.');
     return;
@@ -322,31 +315,7 @@ async function handleWs(args: string, ctx: CommandContext): Promise<void> {
   const name = rest.join(' ').trim();
 
   if (!sub || sub === 'list') {
-    const current = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
-    const named = ctx.workspaces.listNamed();
-    const index = ctx.workspaces.listIndex();
-    if (ctx.channel.sendCard) {
-      await ctx.channel.sendCard(ctx.chatId, renderWorkspaceCard({ current, index }));
-      return;
-    }
-    const lines = Object.entries(named).map(
-      ([key, value]) => `- **${key}** → \`${value}\`${value === current ? ' ← 当前' : ''}`,
-    );
-    await reply(
-      ctx,
-      [
-        `当前 cwd：\`${current}\``,
-        '',
-        ...(lines.length > 0 ? lines : ['暂无命名工作空间。']),
-      ].join('\n'),
-      [
-        `Current cwd: \`${current}\``,
-        '',
-        ...(Object.entries(named).length > 0
-          ? Object.entries(named).map(([key, value]) => `- **${key}** → \`${value}\`${value === current ? ' ← current' : ''}`)
-          : ['No named workspaces.']),
-      ].join('\n'),
-    );
+    await handleMenu('workspace', ctx);
     return;
   }
 
@@ -521,20 +490,9 @@ async function configuredContextWindow(
 }
 
 async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
-  const input = await statusCardInputFor(ctx);
-
-  if (ctx.channel.sendCard) {
-    try {
-      await ctx.channel.sendCard(ctx.chatId, renderStatusCard(input), {
-        replyTo: ctx.messageId,
-      });
-      return;
-    } catch {
-      // Older clients / tenants may reject Card JSON 2.0; preserve the same
-      // truthful snapshot as Markdown instead of failing the command.
-    }
-  }
-  await reply(ctx, bilingualMarkdown(statusCardMarkdown(input), statusCardMarkdownEnglish(input)));
+  await ctx.channel.sendCard(ctx.chatId, renderStatusCard(await statusCardInputFor(ctx)), {
+    replyTo: ctx.messageId,
+  });
 }
 
 async function handleIsolation(args: string, ctx: CommandContext): Promise<void> {
@@ -611,10 +569,6 @@ async function handleUpgrade(_args: string, ctx: CommandContext): Promise<void> 
     await reply(ctx, `✅ 当前已是最新版本：\`${result.current}\`。`, `✅ Already up to date: \`${result.current}\`.`);
     return;
   }
-  if (!ctx.channel.sendCard) {
-    await reply(ctx, '当前渠道无法发送更新确认卡，未执行任何更新。', 'This channel cannot send an update confirmation card. Nothing was changed.');
-    return;
-  }
   await ctx.channel.sendCard(ctx.chatId, renderUpdateCard({
     scope: ctx.scope,
     actorId: ctx.senderId,
@@ -629,8 +583,8 @@ async function handleUpgrade(_args: string, ctx: CommandContext): Promise<void> 
 
 async function handleDoctor(_args: string, ctx: CommandContext): Promise<void> {
   if (!requireAdmin(ctx)) return;
-  if (!ctx.createDiagnosticBundle || !ctx.channel.sendFile) {
-    await reply(ctx, '当前渠道不支持生成或发送诊断文件。', 'Diagnostic generation or file delivery is unavailable in this channel.');
+  if (!ctx.createDiagnosticBundle) {
+    await reply(ctx, '诊断文件暂时不可用。', 'Diagnostics are unavailable.');
     return;
   }
   let file: DiagnosticFile;
@@ -1150,7 +1104,7 @@ function requireAdmin(ctx: CommandContext): boolean {
 }
 
 /** Build the interactive config-wizard context from a command context. */
-function wizardContext(ctx: CommandContext): ConfigWizardContext {
+export function wizardContext(ctx: CommandContext): ConfigWizardContext {
   return {
     scope: ctx.scope,
     chatId: ctx.chatId,
@@ -1162,10 +1116,11 @@ function wizardContext(ctx: CommandContext): ConfigWizardContext {
     wizards: ctx.wizardStore,
     defaultModel: ctx.defaultModel,
     ...(ctx.resolveDefaultModel ? { resolveDefaultModel: ctx.resolveDefaultModel } : {}),
+    ...(ctx.setDefaultModelPreference ? { setDefaultModelPreference: ctx.setDefaultModelPreference } : {}),
     ...(ctx.secretService && ctx.senderId
-      ? { requestSecret: (reference: string, purpose: string) => ctx.secretService!.request({
+      ? { requestSecret: (reference: string) => ctx.secretService!.request({
           scope: ctx.scope, chatId: ctx.chatId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
-          ownerId: ctx.senderId!, target: 'dsh-credential', reference, purpose,
+          ownerId: ctx.senderId!, target: 'dsh-credential', reference, purpose: '',
         }) }
       : {}),
   };

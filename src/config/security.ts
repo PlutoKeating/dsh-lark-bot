@@ -1,5 +1,4 @@
 import { lstatSync, realpathSync } from 'node:fs';
-import { isIP } from 'node:net';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 const REDACTED = '[redacted]';
@@ -97,65 +96,4 @@ export function isEventFresh(
 ): boolean {
   if (timestampMs === undefined) return true;
   return now - timestampMs <= windowMs;
-}
-
-/** Interactive tools that cannot be answered back through IM; default-deny. */
-export const DEFAULT_DENIED_INTERACTIVE_TOOLS: readonly string[] = [
-  'ask_user_question',
-  'terminal',
-  'browser',
-  'vim',
-  'code',
-];
-
-export function isDeniedTool(name: string): boolean {
-  const normalized = name.trim().toLowerCase();
-  return DEFAULT_DENIED_INTERACTIVE_TOOLS.includes(normalized);
-}
-
-function ipv4IsPrivate(parts: number[]): boolean {
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b !== undefined && b >= 64 && b <= 127) return true;
-  return false;
-}
-
-function ipv6IsPrivate(host: string): boolean {
-  const normalized = host.toLowerCase();
-  if (normalized === '::1' || normalized === '0:0:0:0:0:0:0:1') return true;
-  if (normalized === '::' || normalized.startsWith('0:')) return true;
-  if (normalized.startsWith('fe80:')) return true;
-  if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
-  return false;
-}
-
-/**
- * SSRF guard: only http(s) URLs whose hostname is a public address are safe.
- * Loopback, link-local, private, CGNAT and IPv6 ULA ranges are rejected.
- */
-export function isSafeHttpUrl(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  let host = parsed.hostname.toLowerCase();
-  if (host.startsWith('[') && host.endsWith(']')) {
-    host = host.slice(1, -1);
-  }
-  if (host === 'localhost' || host.endsWith('.localhost')) return false;
-  const ipVersion = isIP(host);
-  if (ipVersion === 4) {
-    return !ipv4IsPrivate(host.split('.').map((part) => Number(part)));
-  }
-  if (ipVersion === 6) {
-    return !ipv6IsPrivate(host);
-  }
-  // Hostnames resolve later; the URL-level guard is the transport boundary.
-  return true;
 }

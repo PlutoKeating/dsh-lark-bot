@@ -3,6 +3,7 @@ import { PlanApprovalRegistry } from '../../src/bot/plan-approvals.js';
 import { ScopeDirectory } from '../../src/bridge/scope-directory.js';
 import { buildPlanHandler } from '../../src/notify/plan-handler.js';
 import { SessionStore } from '../../src/session/store.js';
+import { channelStubs } from '../fixtures/channel.js';
 
 describe('buildPlanHandler', () => {
   it('sends the full plan before the decision card and returns feedback', async () => {
@@ -23,7 +24,7 @@ describe('buildPlanHandler', () => {
       sessions,
       scopeDirectory: directory,
       plans,
-      channel: { sendMarkdown, sendCard },
+      channel: { ...channelStubs(), sendMarkdown, sendCard },
     });
 
     const resultPromise = handler({
@@ -56,7 +57,7 @@ describe('buildPlanHandler', () => {
       sessions: new SessionStore(':memory:'),
       scopeDirectory: new ScopeDirectory(':memory:'),
       plans: new PlanApprovalRegistry(),
-      channel: { sendMarkdown, sendCard },
+      channel: { ...channelStubs(), sendMarkdown, sendCard },
     });
     await expect(handler({ token: 't', sessionId: 'missing', plan: 'Plan' })).resolves.toEqual({
       ok: false,
@@ -114,7 +115,7 @@ describe('buildPlanHandler', () => {
       sessions,
       scopeDirectory: directory,
       plans,
-      channel: { sendMarkdown, sendCard },
+      channel: { ...channelStubs(), sendMarkdown, sendCard },
     });
     const controller = new AbortController();
 

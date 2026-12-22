@@ -29,9 +29,9 @@ export class ChatBubbles {
     return {
       ...channel,
       sendMarkdown: announce(channel.sendMarkdown),
-      ...(channel.sendCard ? { sendCard: announce(channel.sendCard) } : {}),
-      ...(channel.sendFile ? { sendFile: announce(channel.sendFile) } : {}),
-      ...(channel.sendImage ? { sendImage: announce(channel.sendImage) } : {}),
+      sendCard: announce(channel.sendCard),
+      sendFile: announce(channel.sendFile),
+      sendImage: announce(channel.sendImage),
     };
   }
 }

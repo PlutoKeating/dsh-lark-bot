@@ -4,7 +4,6 @@ import { access, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/pro
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { log } from '../core/logger.js';
-import { writeFileAtomic } from '../platform/atomic-write.js';
 import type { ChatMessage } from './store.js';
 
 const execFileAsync = promisify(execFile);
@@ -230,67 +229,6 @@ export class SessionArchive {
     );
   }
 
-  /**
-   * Rebind schema-1 retention archives from their generated execution
-   * worktree to the canonical user project. Both representations are updated
-   * with per-file atomic replacements. Partial JSONL/Markdown completion is
-   * detected on retry; schema adoption happens only after this method returns.
-   */
-  async rebindWorkspaceCwd(scope: string, fromCwd: string, toCwd: string): Promise<number> {
-    if (fromCwd === toCwd) return 0;
-    const scopeDir = join(this.archiveDir, archiveScopeSlug(scope));
-    if (!(await exists(scopeDir))) return 0;
-    const files = await readdir(scopeDir);
-    const ids = new Set(files.flatMap((file) => {
-      if (file.endsWith('.jsonl')) return [file.slice(0, -'.jsonl'.length)];
-      if (file.endsWith('.md')) return [file.slice(0, -'.md'.length)];
-      return [];
-    }));
-    let migrated = 0;
-    for (const id of ids) {
-      // Require both siblings. A missing/corrupt migration input must keep the
-      // schema-1 retry marker instead of being silently skipped as invisible.
-      const jsonlPath = join(scopeDir, `${id}.jsonl`);
-      const markdownPath = join(scopeDir, `${id}.md`);
-      const [jsonl, markdown] = await Promise.all([
-        readFile(jsonlPath, 'utf8'),
-        readFile(markdownPath, 'utf8'),
-      ]);
-      const [first = '', ...rest] = jsonl.split('\n');
-      const header = JSON.parse(first) as Record<string, unknown>;
-      const jsonNeedsMigration = header.cwd === fromCwd;
-      const jsonAlreadyMigrated = header.cwd === toCwd;
-      if (!jsonNeedsMigration && !jsonAlreadyMigrated) continue;
-      const markdownMigration = replaceArchiveMetadataCwd(markdown, fromCwd, toCwd);
-      const markdownNeedsMigration = markdownMigration.changed;
-      if (!jsonNeedsMigration && !markdownNeedsMigration) continue;
-      header.cwd = toCwd;
-      const nextJsonl = [JSON.stringify(header), ...rest].join('\n');
-      const nextMarkdown = markdownMigration.markdown;
-      await Promise.all([
-        writeFileAtomic(jsonlPath, nextJsonl),
-        writeFileAtomic(markdownPath, nextMarkdown),
-      ]);
-      migrated += 1;
-    }
-    if (migrated > 0) {
-      try {
-        await this.ensureGit();
-        await this.runGit(['add', '-A', '.'], this.archiveDir);
-        await this.runGit(
-          ['commit', '-m', `migrate ${String(migrated)} archive workspace reference(s)`, '--no-verify'],
-          this.archiveDir,
-        );
-      } catch (error) {
-        log.warn('archive', 'git-workspace-migration-commit-failed', {
-          scope,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-    return migrated;
-  }
-
   /** Remove archives beyond per-scope + workspace count/age limits. */
   async prune(options: ArchivePruneOptions = {}): Promise<number> {
     const records = await this.list(options.scope, options.cwd);
@@ -366,21 +304,6 @@ export class SessionArchive {
   }
 }
 
-function replaceArchiveMetadataCwd(
-  markdown: string,
-  fromCwd: string,
-  toCwd: string,
-): { markdown: string; changed: boolean } {
-  const lines = markdown.split('\n');
-  const transcriptStart = lines.findIndex((line) => line.startsWith('## '));
-  const metadataEnd = transcriptStart < 0 ? lines.length : transcriptStart;
-  const fromLine = `- cwd: \`${fromCwd}\``;
-  const index = lines.slice(0, metadataEnd).findIndex((line) => line === fromLine);
-  if (index < 0) return { markdown, changed: false };
-  lines[index] = `- cwd: \`${toCwd}\``;
-  return { markdown: lines.join('\n'), changed: true };
-}
-
 async function defaultRunGit(args: string[], cwd: string): Promise<string> {
   const result = await execFileAsync('git', args, { cwd, encoding: 'utf8' });
   return result.stdout;
@@ -421,9 +344,4 @@ async function safeRemove(path: string): Promise<void> {
   } catch {
     // Best effort; the archive file may already be gone.
   }
-}
-
-export function archiveDisplay(record: ArchiveRecord): string {
-  const commit = record.gitCommit ? ` (git ${record.gitCommit})` : '';
-  return `\`${record.archiveId}\` · ${record.messageCount} msgs · ${record.source}${commit}`;
 }

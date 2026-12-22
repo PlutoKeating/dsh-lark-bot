@@ -19,7 +19,6 @@ describe('dsh Web settings card', () => {
       'workspace',
       'model',
       'scopeConcurrency',
-      'adapter',
       'notificationDefault',
       'permissionDefault',
     ]);
@@ -41,7 +40,7 @@ describe('dsh Web settings card', () => {
     ]));
     expect(buildWebDiagnostic({
       status: 'ready',
-      value: { tenant: 'feishu', adapter: 'sdk' },
+      value: { tenant: 'feishu' },
       writable: false,
     })).toMatch(/App ID.*远端只读/s);
   });
@@ -93,11 +92,11 @@ describe('dsh Web settings card', () => {
     await saveSettingsDraft(
       { mutate },
       {
-        value: { appId: 'cli_old', workspace: '/old', adapter: 'sdk' },
+        value: { appId: 'cli_old', workspace: '/old' },
         user: { workspace: '/old' },
         revision: 7,
       },
-      { appId: 'cli_new', appSecret: '', workspace: '', adapter: 'sdk' },
+      { appId: 'cli_new', appSecret: '', workspace: '' },
     );
     expect(mutate).toHaveBeenCalledOnce();
     expect(mutate).toHaveBeenCalledWith([

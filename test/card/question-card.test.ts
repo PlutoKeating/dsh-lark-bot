@@ -5,23 +5,21 @@ import {
 } from '../../src/card/question-card.js';
 
 describe('question cards', () => {
-  it('renders text, single and multi variants', () => {
-    for (const kind of ['text', 'single', 'multi'] as const) {
-      const card = renderQuestionCard({
-        id: 'q-1',
-        kind,
-        question: 'Pick one',
-        options: ['a', 'b'],
-      }) as {
-        body: {
-          elements: Array<{ tag: string; elements?: unknown[]; actions?: unknown[] }>;
-        };
-      };
-      expect(card.body.elements.length).toBeGreaterThan(0);
-      expect(card.body.elements.some((element) => element.tag === 'action')).toBe(false);
-      const form = card.body.elements.find((element) => element.tag === 'form');
-      expect(form?.elements).toBeDefined();
-    }
+  it('answers a short single choice with one tap and everything else with a form', () => {
+    const single = JSON.stringify(renderQuestionCard({ id: 'q-1', kind: 'single', question: 'Pick', options: ['a', 'b'] }));
+    expect(single).toContain('"cmd":"question-submit","answer":"option-1","id":"q-1"');
+    expect(single).not.toContain('"tag":"form"');
+    const many = Array.from({ length: 9 }, (_, index) => `o${index}`);
+    for (const card of [
+      renderQuestionCard({ id: 'q-1', kind: 'multi', question: 'Pick', options: ['a', 'b'] }),
+      renderQuestionCard({ id: 'q-1', kind: 'single', question: 'Pick', options: many }),
+    ]) expect(JSON.stringify(card)).toContain('"tag":"form"');
+  });
+
+  it('spells out options that do not fit on a button', () => {
+    const long = '先把旧接口保留一个版本，同时在日志里提醒调用方尽快迁移';
+    const content = JSON.stringify(renderQuestionCard({ id: 'q', kind: 'single', question: 'How?', options: [long, 'No'] }));
+    expect(content).toContain(`1. ${long}`);
   });
 
   it('wraps the input and submit button in a form for schema 2.0', () => {
@@ -47,8 +45,7 @@ describe('question cards', () => {
       options: ['A', 'B'],
     });
     const content = JSON.stringify(card);
-    expect(content).toContain('直接回复本卡片');
-    expect(content).toContain('补充说明');
+    expect(content).toContain('回复这张卡片');
   });
 
   it('extracts single-choice answers back to labels', () => {

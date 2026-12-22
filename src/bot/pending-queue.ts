@@ -4,14 +4,11 @@ export type PendingFlush<T> = (scope: string, batch: T[]) => void | Promise<void
 
 /**
  * Per-scope debounced message queue with bounded concurrency. A scope may run
- * several flushes in parallel up to `concurrencyFor(scope)`; `block` stops
- * NEW flushes from starting while already-running ones finish, and `unblock`
- * resumes scheduling.
+ * several flushes in parallel up to `concurrencyFor(scope)`.
  */
 export class PendingQueue<T> {
   private readonly pending = new Map<string, T[]>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly blocked = new Set<string>();
   private readonly flushingCount = new Map<string, number>();
 
   constructor(
@@ -24,16 +21,6 @@ export class PendingQueue<T> {
     const batch = this.pending.get(scope) ?? [];
     batch.push(item);
     this.pending.set(scope, batch);
-    this.schedule(scope);
-  }
-
-  block(scope: string): void {
-    this.blocked.add(scope);
-    this.clearTimer(scope);
-  }
-
-  unblock(scope: string): void {
-    this.blocked.delete(scope);
     this.schedule(scope);
   }
 
@@ -67,20 +54,11 @@ export class PendingQueue<T> {
     return this.pending.get(scope)?.length ?? 0;
   }
 
-  isBlocked(scope: string): boolean {
-    return this.blocked.has(scope);
-  }
-
   isFlushing(scope: string): boolean {
     return (this.flushingCount.get(scope) ?? 0) > 0;
   }
 
-  activeFlushes(scope: string): number {
-    return this.flushingCount.get(scope) ?? 0;
-  }
-
   private schedule(scope: string): void {
-    if (this.blocked.has(scope)) return;
     if ((this.flushingCount.get(scope) ?? 0) >= this.concurrencyFor(scope)) return;
     if (this.timers.has(scope)) return;
     if (!this.hasPending(scope)) return;
