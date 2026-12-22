@@ -610,7 +610,6 @@ export function approvalHandlerFor(
         input.chatId,
         renderApprovalCard({
           id: cardRequest.id,
-          ...(cardRequest.callId === undefined ? {} : { callId: cardRequest.callId }),
           toolName: cardRequest.toolName,
           reason: cardRequest.reason,
           ...(cardRequest.toolInput === undefined ? {} : { toolInput: cardRequest.toolInput }),

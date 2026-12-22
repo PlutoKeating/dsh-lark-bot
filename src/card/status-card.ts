@@ -4,6 +4,7 @@ import type { SessionMetrics } from '../session/store.js';
 import type { NotificationPreference } from '../bot/notification-preference-store.js';
 import type { ReplyPolicy } from '../bot/reply-policy-store.js';
 import { localizedCard, type CardLocale } from './i18n.js';
+import { body, button, fold, header, md, note, shortPath } from './kit.js';
 import type { ExecutionMode } from '../bot/execution-mode-store.js';
 
 export interface StatusCardInput {
@@ -61,14 +62,12 @@ function tokenLine(metrics: SessionMetrics | undefined, locale: CardLocale): str
   ].join(' · ');
 }
 
-function statusCardMarkdownFor(input: StatusCardInput, locale: CardLocale): string {
+function details(input: StatusCardInput, locale: CardLocale): string {
   const zh = locale === 'zh_cn';
   const runs = input.activeRunIds.length > 0
     ? input.activeRunIds.map((runId) => `\`${runId}\``).join(' ')
     : zh ? '无（空闲）' : 'None (idle)';
   return [
-    zh ? '**📊 会话状态**' : '**📊 Session status**',
-    '',
     `🧭 **scope**：\`${input.scope}\``,
     `📁 **cwd**：\`${input.cwd}\``,
     `🤖 **model**：\`${input.model}\``,
@@ -109,60 +108,56 @@ function statusCardMarkdownFor(input: StatusCardInput, locale: CardLocale): stri
 }
 
 export function statusCardMarkdown(input: StatusCardInput): string {
-  return statusCardMarkdownFor(input, 'zh_cn');
+  return `**📊 会话状态**\n\n${details(input, 'zh_cn')}`;
 }
 
 export function statusCardMarkdownEnglish(input: StatusCardInput): string {
-  return statusCardMarkdownFor(input, 'en_us');
+  return `**📊 Session status**\n\n${details(input, 'en_us')}`;
+}
+
+/** What someone away from the desk wants to know; the rest is folded. */
+function glance(input: StatusCardInput, locale: CardLocale): string {
+  const zh = locale === 'zh_cn';
+  const running = input.activeRunIds.length;
+  const { approvals, questions, plans } = input.pending;
+  const waiting = [
+    ...(approvals > 0 ? [zh ? `${approvals} 个审批` : `${approvals} approval${approvals === 1 ? '' : 's'}`] : []),
+    ...(questions > 0 ? [zh ? `${questions} 个提问` : `${questions} question${questions === 1 ? '' : 's'}`] : []),
+    ...(plans > 0 ? [zh ? `${plans} 个计划` : `${plans} plan${plans === 1 ? '' : 's'}`] : []),
+  ];
+  const used = input.metrics?.contextUsedTokens;
+  const limit = input.metrics?.contextWindow;
+  return [
+    ...(waiting.length > 0
+      ? [zh ? `👉 **等你处理：${waiting.join('、')}**` : `👉 **Waiting for you: ${waiting.join(', ')}**`]
+      : []),
+    running > 0
+      ? zh ? `⏳ ${running} 个任务进行中` : `⏳ ${running} running`
+      : zh ? '💤 空闲' : '💤 Idle',
+    ...(used !== undefined && limit !== undefined && limit > 0
+      ? [zh ? `🧠 上下文已用 ${Math.round((used / limit) * 100)}%` : `🧠 ${Math.round((used / limit) * 100)}% of context used`]
+      : []),
+  ].join('\n');
 }
 
 export function renderStatusCard(input: StatusCardInput): object {
   // Without it the Feishu SDK takes a second refresh for a redelivered first one.
   const version = randomUUID().slice(0, 8);
-  const body = (locale: CardLocale) => ({
-      elements: [
-        { tag: 'markdown', content: statusCardMarkdownFor(input, locale) },
-        {
-          tag: 'column_set',
-          flex_mode: 'none',
-          horizontal_spacing: 'default',
-          columns: [
-            {
-              tag: 'column',
-              width: 'auto',
-              vertical_align: 'center',
-              elements: [
-                {
-                  tag: 'button',
-                  text: { tag: 'plain_text', content: locale === 'zh_cn' ? '🔄 刷新' : '🔄 Refresh' },
-                  type: 'primary',
-                  value: {
-                    cmd: 'status-refresh',
-                    version,
-                    scope: input.scope,
-                    isolation: input.isolation,
-                  },
-                },
-              ],
-            },
-            {
-              tag: 'column',
-              width: 'auto',
-              vertical_align: 'center',
-              elements: [
-                {
-                  tag: 'button',
-                  text: { tag: 'plain_text', content: locale === 'zh_cn' ? '🎛 控制台' : '🎛 Console' },
-                  value: { cmd: 'console', version, line: '/menu', scope: input.scope },
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-  return localizedCard({
-    zhCn: { summary: '会话状态与 token 用量', body: body('zh_cn') },
-    enUs: { summary: 'Session status and token usage', body: body('en_us') },
-  });
+  const { approvals, questions, plans } = input.pending;
+  const variant = (locale: CardLocale) => {
+    const zh = locale === 'zh_cn';
+    return {
+      summary: zh ? '状态' : 'Status',
+      header: header(shortPath(input.cwd), approvals + questions + plans > 0 ? 'orange' : 'blue', shortPath(input.model)),
+      body: body(
+        md(glance(input, locale)),
+        fold(zh ? '详情' : 'Details', note(details(input, locale))),
+        button(zh ? '刷新' : 'Refresh', {
+          cmd: 'status-refresh', version, scope: input.scope, isolation: input.isolation,
+        }),
+        button(zh ? '控制台' : 'Console', { cmd: 'console', version, line: '/menu', scope: input.scope }),
+      ),
+    };
+  };
+  return localizedCard({ zhCn: variant('zh_cn'), enUs: variant('en_us') });
 }

@@ -24,7 +24,6 @@ import type { SessionArchive } from '../session/archive.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
 import type { WorkspaceStore } from '../workspace/store.js';
-import { renderWorkspaceCard } from '../card/workspace-card.js';
 import {
   renderStatusCard,
   statusCardMarkdown,
@@ -324,9 +323,8 @@ async function handleWs(args: string, ctx: CommandContext): Promise<void> {
   if (!sub || sub === 'list') {
     const current = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
     const named = ctx.workspaces.listNamed();
-    const index = ctx.workspaces.listIndex();
     if (ctx.channel.sendCard) {
-      await ctx.channel.sendCard(ctx.chatId, renderWorkspaceCard({ current, index }));
+      await handleMenu('workspace', ctx);
       return;
     }
     const lines = Object.entries(named).map(
@@ -1150,7 +1148,7 @@ function requireAdmin(ctx: CommandContext): boolean {
 }
 
 /** Build the interactive config-wizard context from a command context. */
-function wizardContext(ctx: CommandContext): ConfigWizardContext {
+export function wizardContext(ctx: CommandContext): ConfigWizardContext {
   return {
     scope: ctx.scope,
     chatId: ctx.chatId,
@@ -1163,9 +1161,9 @@ function wizardContext(ctx: CommandContext): ConfigWizardContext {
     defaultModel: ctx.defaultModel,
     ...(ctx.resolveDefaultModel ? { resolveDefaultModel: ctx.resolveDefaultModel } : {}),
     ...(ctx.secretService && ctx.senderId
-      ? { requestSecret: (reference: string, purpose: string) => ctx.secretService!.request({
+      ? { requestSecret: (reference: string) => ctx.secretService!.request({
           scope: ctx.scope, chatId: ctx.chatId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
-          ownerId: ctx.senderId!, target: 'dsh-credential', reference, purpose,
+          ownerId: ctx.senderId!, target: 'dsh-credential', reference, purpose: '',
         }) }
       : {}),
   };

@@ -212,12 +212,30 @@ describe('config wizard', () => {
     });
   });
 
+  it('turns the tapped card into the next step, and reports a refused answer on it', async () => {
+    await withContext(async (ctx, _root, channel) => {
+      const updateCard = vi.fn().mockResolvedValue(undefined);
+      ctx.channel = { ...ctx.channel, updateCard };
+      ctx.cardMessageId = 'hub';
+      const shown = () => updateCard.mock.calls.at(-1)![1] as Record<string, unknown>;
+      await handleConfigHubAction('manage', ctx, { option: 'provider-add' });
+      await handleWizardCardAction(choose(shown(), 0), undefined, ctx);
+      await handleWizardCardAction(wizardValue(shown()), { answer: 'Not Valid' }, ctx);
+      expect(wizardValue(shown()).step).toBe(1);
+      expect(JSON.stringify(shown())).toContain('⚠️');
+      await handleWizardCardAction(cancelValue(shown()), undefined, ctx);
+      expect(JSON.stringify(shown())).toContain('已取消');
+      expect(updateCard.mock.calls.every(([id]) => id === 'hub')).toBe(true);
+      expect(channel.markdowns).toEqual([]);
+      expect(channel.sendCard).not.toHaveBeenCalled();
+    });
+  });
+
   it('renders schema-2.0 cards without the deprecated action container', async () => {
     await withContext(async (ctx, _root, channel) => {
       await handleConfigHubAction('refresh', ctx);
       const hub = lastCard(channel);
       expect(JSON.stringify(hub)).not.toContain('"tag":"action"');
-      expect(JSON.stringify(hub)).toContain('"tag":"column_set"');
 
       await beginWizard(ctx, 'provider-add');
       const options = lastCard(channel);
@@ -262,7 +280,7 @@ describe('config wizard', () => {
       expect(content).toContain('provider-add');
       expect(content).toContain('key-set');
       expect(content).toContain('model-use');
-      expect(content).toContain('content":"✅ v4-flash"');
+      expect(content).toContain('initial_option":"deepseek-official/deepseek-v4-flash"');
       expect(content).toContain('model-use-direct');
       expect(content).toContain('model-reset');
     });
@@ -288,9 +306,7 @@ describe('config wizard', () => {
       await handleConfigHubAction('refresh', ctx);
       const content = JSON.stringify(lastCard(channel));
       expect(content).toContain('deepseek-v4-flash-vision-exp');
-      expect(content).toContain('content":"flash-vision-exp');
-      expect(content).toContain('content":"✅ flash"');
-      expect(content).toContain('content":"pro"');
+      expect(content).toContain('content":"deepseek-v4-flash-vision-exp · 默认"');
 
       await handleConfigHubAction('model-use-direct', ctx, {
         provider: 'deepseek-official',
@@ -310,7 +326,7 @@ describe('config wizard', () => {
         { model: 'deepseek-v4-pro' },
       );
       expect(ctx.models.get('chat-a')).toBe('deepseek-official/deepseek-v4-pro');
-      expect(channel.markdowns.join('\n')).toContain('下一轮消息生效');
+      expect(channel.markdowns.join('\n')).toContain('下一条消息生效');
 
       await handleConfigHubAction('model-reset', ctx);
       expect(ctx.models.get('chat-a')).toBeUndefined();
@@ -322,7 +338,7 @@ describe('config wizard', () => {
     await withContext(async (ctx, _root, channel) => {
       ctx.resolveDefaultModel = async () => 'deepseek-v4-pro';
       await handleConfigHubAction('refresh', ctx);
-      expect(JSON.stringify(lastCard(channel))).toContain('content":"✅ v4-pro"');
+      expect(JSON.stringify(lastCard(channel))).toContain('initial_option":"deepseek-official/deepseek-v4-pro"');
 
       ctx.models.set(ctx.scope, 'deepseek-official/deepseek-v4-flash');
       await handleConfigHubAction('model-reset', ctx);
@@ -371,8 +387,7 @@ describe('config wizard', () => {
       await handleConfigHubAction('refresh', ctx);
       const card = JSON.stringify(lastCard(channel));
       expect(card).toContain('shared · gateway-a');
-      expect(card).toContain('✅ shared · gateway-b');
-      expect(card).not.toContain('✅ shared · gateway-a');
+      expect(card).toContain('"initial_option":"gateway-b/shared"');
     });
   });
 
@@ -437,7 +452,7 @@ describe('config wizard', () => {
         ctx,
       );
       await handleWizardCardAction(confirmValue(lastCard(channel)), undefined, ctx);
-      expect(requestSecret).toHaveBeenCalledWith('kingapi', expect.any(String));
+      expect(requestSecret).toHaveBeenCalledWith('kingapi');
       expect(channel.markdowns.join('\n')).not.toContain('sk-auto-link');
     });
   });

@@ -2,59 +2,39 @@ import { describe, expect, it } from 'vitest';
 import { renderApprovalCard } from '../../src/card/approval-card.js';
 
 describe('renderApprovalCard', () => {
-  it('renders allow and reject buttons keyed by request id in a column_set row', () => {
-    const card = renderApprovalCard({
-      id: 'call-1',
-      toolName: 'bash',
-      reason: 'run tests',
-      toolInput: { command: 'pnpm test', cwd: '/workspace' },
-      actionScope: 'chat:member:u1',
-      options: [
-        { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
-        { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
-      ],
-    }) as {
-      body: {
-        elements: Array<{
-          tag: string;
-          columns?: Array<{ elements: Array<{
-            tag: string;
-            behaviors?: Array<{ type: string; value?: Record<string, unknown> }>;
-          }> }>;
-        }>;
-      };
-    };
-    expect(card.body.elements.some((element) => element.tag === 'action')).toBe(false);
-    const row = card.body.elements.find((element) => element.tag === 'column_set');
-    const values =
-      row?.columns
-        ?.flatMap((column) => column.elements)
-        .filter((button) => button.tag === 'button')
-        .map((button) => button.behaviors?.find((behavior) => behavior.type === 'callback')?.value) ?? [];
-    expect(values).toContainEqual({
-      cmd: 'approve',
-      id: 'call-1',
-      outcome: 'allow',
-      scope: 'chat:member:u1',
-    });
-    expect(values).toContainEqual({
-      cmd: 'approve',
-      id: 'call-1',
-      outcome: 'reject',
-      scope: 'chat:member:u1',
-    });
-    expect(JSON.stringify(card)).toContain('pnpm test');
-    expect(JSON.stringify(card)).toContain('run tests');
+  const options = [
+    { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' as const },
+    { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' as const },
+  ];
+
+  it('shows purpose, command and directory, with allow and reject bound to the request', () => {
+    const content = JSON.stringify(renderApprovalCard({
+      id: 'call-1', toolName: 'bash', reason: 'run tests', options, actionScope: 'chat:member:u1',
+      toolInput: { command: 'pnpm test', description: 'Run the suite', workdir: '/workspace' },
+    }));
+    for (const outcome of ['allow', 'reject']) {
+      expect(content).toContain(JSON.stringify({ cmd: 'approve', id: 'call-1', outcome, scope: 'chat:member:u1' }));
+    }
+    for (const shown of ['pnpm test', 'run tests', 'Run the suite', '/workspace']) expect(content).toContain(shown);
+    expect(content).not.toContain('collapsible_panel');
   });
 
-  it('skips the button row when there is nothing to approve or reject', () => {
-    const card = renderApprovalCard({
-      id: 'call-2',
-      toolName: 'bash',
-      reason: 'no options',
-      options: [],
-    }) as { body: { elements: Array<{ tag: string }> } };
-    expect(card.body.elements.some((element) => element.tag === 'column_set')).toBe(false);
+  it('never cuts a long command silently', () => {
+    const command = `echo ${'a'.repeat(900)} && rm -rf /important`;
+    const content = JSON.stringify(renderApprovalCard({ id: 'c', toolName: 'bash', reason: undefined, options, toolInput: { command } }));
+    expect(content).toContain('内容较长，展开看全部');
+    expect(content).toContain('rm -rf /important');
+  });
+
+  it('shows arguments it does not understand in full', () => {
+    const content = JSON.stringify(renderApprovalCard({ id: 'c', toolName: 'deploy', reason: undefined, options, toolInput: { target: 'prod' } }));
+    expect(content).toContain('prod');
+    expect(content).not.toContain('collapsible_panel');
+  });
+
+  it('has no buttons when there is nothing to decide', () => {
+    expect(JSON.stringify(renderApprovalCard({ id: 'c', toolName: 'bash', reason: undefined, options: [] })))
+      .not.toContain('"tag":"button"');
   });
 
   it('redacts secrets and truncates multibyte card text by UTF-8 bytes', () => {

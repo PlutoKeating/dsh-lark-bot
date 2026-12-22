@@ -120,10 +120,6 @@ export function buildApprovalHandler(
         renderApprovalCard({
           ...request,
           actionScope: scope,
-          englishOptionNames: {
-            'allow-once': 'Allow once',
-            'reject-once': 'Reject',
-          },
         }),
         options,
       );

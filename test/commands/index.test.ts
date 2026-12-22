@@ -941,8 +941,8 @@ describe('command router', () => {
     await tryHandleCommand('/mode', ctx);
     const card = JSON.stringify(sendCard.mock.calls[0]?.[1]);
     expect(card).toContain('快速');
-    expect(card).toContain('平衡');
-    expect(card).toContain('深度');
+    expect(card).toContain('均衡');
+    expect(card).toContain('深入');
     expect(card).toContain('Quick');
     expect(card).toContain('Balance');
     expect(card).toContain('Deep');
@@ -1066,9 +1066,9 @@ describe('command router', () => {
     expect(card).toContain('0.13.1');
     expect(card).toContain('0.14.0');
     expect(card).toContain('offer-1');
-    expect(card).toContain('确认更新');
-    expect(card).toContain('取消');
-    expect(card).toContain('正在执行的任务会被中断');
+    expect(card).toContain('"content":"更新"');
+    expect(card).toContain('暂不');
+    expect(card).toContain('进行中的任务会中断');
   });
 
   it('/jobs only lists and retries jobs in the current scope and workspace', async () => {

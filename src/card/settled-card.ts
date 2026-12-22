@@ -1,8 +1,15 @@
 import type { ApprovalOutcome } from '../adapters/types.js';
 import type { PlanDecision } from '../bot/plan-approvals.js';
 import { log } from '../core/logger.js';
-import { bilingualMarkdown } from './i18n.js';
-import { summarizeToolInput } from './process-card.js';
+import { localizedCard } from './i18n.js';
+import { body, inlineCode, md } from './kit.js';
+import { summarizeToolInput, toolPurpose, toolVerb } from './tool-text.js';
+
+/** The same text for Chinese and English readers; Feishu shows each person their own. */
+export interface LocalizedText {
+  zh: string;
+  en: string;
+}
 
 export interface CardUpdater {
   updateCard?(messageId: string, card: object): Promise<void>;
@@ -12,40 +19,42 @@ export interface CardUpdater {
 export async function settleCard(
   channel: CardUpdater,
   messageId: string | undefined,
-  markdown: string,
+  text: LocalizedText,
 ): Promise<void> {
   if (messageId === undefined) return;
   try {
-    await channel.updateCard?.(messageId, {
-      schema: '2.0',
-      body: { elements: [{ tag: 'markdown', content: markdown }] },
-    });
+    await channel.updateCard?.(messageId, localizedCard({
+      zhCn: { summary: text.zh, body: body(md(text.zh)) },
+      enUs: { summary: text.en, body: body(md(text.en)) },
+    }));
   } catch (error) {
     log.warn('card', 'settle-failed', { messageId, error });
   }
 }
 
-export function approvalSettledText(toolName: string, toolInput: unknown, outcome: ApprovalOutcome): string {
-  const summary = summarizeToolInput(toolInput).replaceAll('`', "'").replaceAll(/\s+/gu, ' ');
-  const call = `**${toolName}**${summary ? ` \`${summary}\`` : ''}`;
-  if (outcome === 'allowed-once') return bilingualMarkdown(`✅ 已允许 ${call}`, `✅ Allowed ${call}`);
-  if (outcome === 'rejected') return bilingualMarkdown(`⛔ 已拒绝 ${call}`, `⛔ Rejected ${call}`);
-  return bilingualMarkdown(`⏹ 审批已取消 ${call}`, `⏹ Approval cancelled ${call}`);
+export function approvalSettledText(toolName: string, toolInput: unknown, outcome: ApprovalOutcome): LocalizedText {
+  const summary = summarizeToolInput(toolInput);
+  const call = (locale: 'zh_cn' | 'en_us'): string =>
+    `**${toolPurpose(toolInput) ?? toolVerb(toolName, locale)}**${summary ? ` ${inlineCode(summary)}` : ''}`;
+  const [zh, en] = outcome === 'allowed-once'
+    ? ['✅ 已允许', '✅ Allowed']
+    : outcome === 'rejected' ? ['⛔ 已拒绝', '⛔ Rejected'] : ['⏹ 审批已取消', '⏹ Approval cancelled'];
+  return { zh: `${zh} ${call('zh_cn')}`, en: `${en} ${call('en_us')}` };
 }
 
-export function planSettledText(decision: PlanDecision | undefined): string {
-  if (!decision) return bilingualMarkdown('⏹ 计划确认已取消', '⏹ Plan approval cancelled');
-  const feedback = decision.feedback ? `：${decision.feedback}` : '';
-  if (decision.decision === 'revise') {
-    return bilingualMarkdown(`📝 要求继续修改计划${feedback}`, `📝 Changes requested${feedback}`);
-  }
-  return decision.wholeTurn
-    ? bilingualMarkdown(`✅ 计划已批准，本轮不再询问${feedback}`, `✅ Plan approved for this whole turn${feedback}`)
-    : bilingualMarkdown(`✅ 计划已批准${feedback}`, `✅ Plan approved${feedback}`);
+export function planSettledText(decision: PlanDecision | undefined): LocalizedText {
+  if (!decision) return { zh: '⏹ 计划确认已取消', en: '⏹ Plan approval cancelled' };
+  const [zh, en] = decision.decision === 'revise'
+    ? ['📝 按意见改计划', '📝 Changes requested']
+    : decision.wholeTurn
+      ? ['✅ 按计划开始，这轮不再问', '✅ Started; no more questions this turn']
+      : ['✅ 按计划开始', '✅ Started'];
+  const { feedback } = decision;
+  return { zh: feedback ? `${zh}：${feedback}` : zh, en: feedback ? `${en}: ${feedback}` : en };
 }
 
-export function questionSettledText(question: string, answer: string | string[] | undefined): string {
-  if (answer === undefined) return bilingualMarkdown(`⏹ 提问已取消：${question}`, `⏹ Question cancelled: ${question}`);
-  const text = Array.isArray(answer) ? answer.join('、') : answer;
-  return `❓ ${question}\n\n✅ **${text}**`;
+export function questionSettledText(question: string, answer: string | string[] | undefined): LocalizedText {
+  if (answer === undefined) return { zh: `⏹ 提问已取消：${question}`, en: `⏹ Question cancelled: ${question}` };
+  const text = `${question}\n✅ **${Array.isArray(answer) ? answer.join('、') : answer}**`;
+  return { zh: text, en: text };
 }

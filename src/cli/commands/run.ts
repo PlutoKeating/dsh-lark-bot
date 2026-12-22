@@ -26,7 +26,7 @@ import {
 } from '../../bot/notification-preference-store.js';
 import { ReplyPolicyStore } from '../../bot/reply-policy-store.js';
 import { ExecutionModeStore } from '../../bot/execution-mode-store.js';
-import { LanguagePolicyStore } from '../../bot/language-policy-store.js';
+import { defaultLanguagePolicy, LanguagePolicyStore } from '../../bot/language-policy-store.js';
 import { startChannel, type QueuedMessage } from '../../bridge/channel.js';
 import { adaptLarkChannel } from '../../bridge/lark-channel.js';
 import { presentFollowUp, runAgentBatch, type RunFlowInput } from '../../bridge/run-flow.js';
@@ -246,7 +246,10 @@ export async function startBridgeEngine(
   const notificationSinks = new OutboundSinkRegistry(notificationChannels);
   const replyPolicies = new ReplyPolicyStore(paths.replyPoliciesFile(profileName));
   const executionModes = new ExecutionModeStore(paths.executionModesFile(profileName));
-  const languagePolicies = new LanguagePolicyStore(paths.languagePoliciesFile(profileName));
+  const languagePolicies = new LanguagePolicyStore(
+    paths.languagePoliciesFile(profileName),
+    defaultLanguagePolicy(activeProfile.tenant),
+  );
   const updateHandoff = new GuardianUpdateHandoff({
     file: paths.profilePath(profileName, 'guardian', 'update.json'),
     packageName: ownPackageInfo().name,
