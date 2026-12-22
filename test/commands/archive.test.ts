@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { afterEach } from 'vitest';
+import { channelStubs } from '../fixtures/channel.js';
 
 const archiveRoots: string[] = [];
 afterEach(async () => Promise.all(archiveRoots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
@@ -89,7 +90,7 @@ describe('archive slash commands', () => {
     const sendFile = vi.fn().mockResolvedValue(undefined);
     const ctx = makeContext({
       threadId: 'thread-a',
-      channel: { sendMarkdown: vi.fn().mockResolvedValue(undefined), sendFile },
+      channel: { ...channelStubs(), sendMarkdown: vi.fn().mockResolvedValue(undefined), sendFile },
       archiver: {
         archive: vi.fn().mockResolvedValue({
           archiveId: 'archive-1', scope: 'chat-a', cwd: '/tmp/default', source: 'manual',
@@ -113,7 +114,7 @@ describe('archive slash commands', () => {
     await writeFile(markdownPath, '# archive');
     await writeFile(jsonlPath, '{}\n');
     const sendFile = vi.fn().mockResolvedValue(undefined);
-    const ctx = makeContext({ channel: { sendMarkdown: vi.fn().mockResolvedValue(undefined), sendFile } });
+    const ctx = makeContext({ channel: { ...channelStubs(), sendMarkdown: vi.fn().mockResolvedValue(undefined), sendFile } });
     vi.mocked(ctx.archiver.list).mockResolvedValue([{ archiveId: 'archive-1', scope: 'chat-a', cwd: '/tmp/default', source: 'manual', note: undefined, messageCount: 0, archivedAt: '', markdownPath, jsonlPath, gitCommit: undefined }]);
     await tryHandleCommand('/archive send archive-1', ctx);
     expect(sendFile).toHaveBeenCalledTimes(2);
@@ -133,7 +134,7 @@ describe('archive slash commands', () => {
       senderId: 'admin',
       accessManager: { isAdmin: () => true } as unknown as AccessManager,
       scopeDirectory,
-      channel: { sendMarkdown: vi.fn().mockResolvedValue(undefined), sendFile },
+      channel: { ...channelStubs(), sendMarkdown: vi.fn().mockResolvedValue(undefined), sendFile },
     });
     vi.mocked(ctx.archiver.list).mockResolvedValue([{ archiveId: 'archive-1', scope: 'chat-a', cwd: '/tmp/default', source: 'manual', note: undefined, messageCount: 0, archivedAt: '', markdownPath, jsonlPath, gitCommit: undefined }]);
 

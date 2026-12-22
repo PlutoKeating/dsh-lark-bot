@@ -15,7 +15,6 @@ export const UPSTREAMS = [
       '@deepseek-ai/dsh',
       '@deepseek-ai/dsh-sdk-client',
       '@deepseek-ai/dsh-sdk-jsonrpc-server',
-      '@deepseek-ai/dsh-acp',
     ],
   },
   {

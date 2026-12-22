@@ -152,18 +152,6 @@ export class JobLedger {
     return outcome;
   }
 
-  hasRecentDuplicate(message: DurableQueuedMessage, windowMs: number): boolean {
-    if (windowMs <= 0) return false;
-    const cutoff = this.now() - windowMs;
-    return Object.values(this.data.records).some((record) =>
-      record.receivedAt >= cutoff &&
-      record.message.messageId !== message.messageId &&
-      record.message.scope === message.scope &&
-      record.message.workspaceCwd === message.workspaceCwd &&
-      sameTaskIdentity(record.message, message) &&
-      nearDuplicate(record.message.content, message.content));
-  }
-
   queued(): JobRecord[] {
     return this.all()
       .filter((record) => record.state === 'queued')

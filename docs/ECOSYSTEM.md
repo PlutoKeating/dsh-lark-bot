@@ -32,8 +32,8 @@ DeepSeek Harness 生态有一个社区维护的**目录与兼容性雷达**（`a
 - 随包发布的子路径导出：`./plugin`（bundle 行对应的 cordis 插件）、`./client`（dsh Web 配置卡）、`./notify`
   （`lark_notify`）、`./file`（当前会话定向的 `lark_send_file`）、`./secret`（`lark_request_secret`）、`./ask`
   （`lark_ask_user`）、`./plan`（`lark_request_plan_approval`）、`./approval`（dsh `approval/request` answerer）、
-  `./sdk-server`（受管 SDK profile 的 SDK server）、`./skill`（runtime Skill）。SDK / ACP runtime profile 自动装配工具
-  行，SDK 与宿主 bundle 装配 approval（ACP 使用原生 permission 请求）；plan 插件还通过宿主 `tools/pre-execute` 在当前
+  `./sdk-server`（受管 SDK profile 的 SDK server）、`./skill`（runtime Skill）。SDK runtime profile 自动装配工具行与
+  approval；plan 插件还通过宿主 `tools/pre-execute` 在当前
   turn 批准前阻断 mutating/execute/`run_code` 调用。
 - `peerDependencies` 声明 `@deepseek-ai/cordis: ^4.2.1` 与 `@deepseek-ai/schemastery: ^3.20.1`；dsh 组件为可选 peer，
   不直接声明 `dsh-tools`，工具通过宿主 registry 注册以保持单实例。
@@ -41,7 +41,7 @@ DeepSeek Harness 生态有一个社区维护的**目录与兼容性雷达**（`a
   `allowBuilds: { protobufjs: true }` 后重试（与官方 dsh-lark-channel 行为一致）。
 - 多机器人仍遵循同一 bundle 形态：`bot add` 为每个实例建立独立 dsh profile、DSH_HOME 与用户服务，
   共享的 `fleet.json` / `handoffs.json` 只承担可信身份发现和有界交接协调，不承载密钥或 agent
-  session。附加实例使用各自独立的 SDK/ACP/headless runtime。发版自检至少
+  session。附加实例使用各自独立的 SDK runtime。发版自检至少
   覆盖一个额外实例的 `bot status`，并逐个 profile 运行升级/doctor。
 
 ## 3. README 规范 · README Specification
@@ -63,14 +63,14 @@ README 必须覆盖以下九个章节（本仓库已全部填实，见根目录 
 此外按 omdsh-dev/community 收录要求补充：
 
 - `维护与支持 / Maintenance` — 维护状态、主维护者、问题 / 安全报告渠道。
-- `已知限制 / Known limitations` — ACP 每轮新建会话、插话仅 SDK 支持、嵌套 runtime 取舍、
+- `已知限制 / Known limitations` — 嵌套 runtime 取舍、
   未实现能力（飞书文档评论等）、pnpm≥10 构建策略说明。
 
 ## 4. DSH 版本声明 · DSH Version Declaration
 
 - README「兼容性」章节需声明支持的 dsh 版本 / mainline commit 及**最后验证日期**。
 - dsh 仍是预发布版本，接口**频繁破坏性变更**。交付时锁定一个验证过的 commit，并在 dsh 升级后复验更新。
-- 接入点集中在 `src/adapters/`（ACP / SDK），dsh 漂移时只改这一层，不波及桥接核心。
+- 接入点集中在 `src/adapters/`，dsh 漂移时只改这一层，不波及桥接核心。
 - 锁定版本以 [`src/config/dsh-compat.ts`](../src/config/dsh-compat.ts) 为单一事实来源，
   矩阵文档与升级手册见 [`docs/COMPATIBILITY.md`](COMPATIBILITY.md)。
 
@@ -81,7 +81,7 @@ README 必须覆盖以下九个章节（本仓库已全部填实，见根目录 
   open/closed `upstream-update` Issue 幂等同步；发现新版本本身不令任务失败，也不自动判断兼容性、
   改代码或建 PR。同时校验 `dsh-compat.ts` 与 `package.json` 的 SDK 锁定版本无漂移。
 - `scripts/probe-dsh-compat.mjs`（+ CI `compat-probe` 任务）：临时 DSH_HOME 安装锁定版
-  dsh，走真实 SDK / ACP 初始化、任务、审批与 bridge 回调，满足 L4 运行实测。
+  dsh，走真实 SDK 初始化、任务、审批与 bridge 回调，满足 L4 运行实测。
 - `scripts/check-publish-bundle.mjs`（+ `pnpm release:check` / release CI 的 Build 后步骤）：
   校验 `dist/` 与 `package.json` 所有 `exports` 子路径及 CLI `bin` 入口一一对应，缺产物
   （如新增入口漏拷）直接失败，确保 npm 发布包完整可加载。
@@ -147,7 +147,7 @@ P1 代码完成后，实现工程师在提交前逐项确认：
 - [x] 「兼容性」章节声明了 dsh 版本 / commit + 验证日期（dsh 0.3.0-rc.4，2026-12-22）
 - [x] 「权限与数据」章节完整披露风险
 - [x] `pnpm typecheck` 通过（L3）
-- [x] 至少完成一次最小任务的运行实测并记录环境（L4：SDK / ACP runtime 握手 + 真实任务流式，
+- [x] 至少完成一次最小任务的运行实测并记录环境（L4：SDK runtime 握手 + 真实任务流式，
       记录于 `docs/adapter-notes.md`；`DSH_LARK_E2E=1` 门控测试可复跑）
 - [x] `dsh-plugin` topic 仍在
 - [x] `git status` 干净，无密钥 / 构建产物 / 本地配置混入提交

@@ -49,7 +49,7 @@ app → once bound, message the bot directly; groups / threads default to `@bot`
 
 - **Just talk**: every passage the agent writes is an ordinary message, sent as soon as it is finished. The tool calls between two passages fold into one live card; open it to see each step, or stop the task from it.
 - **Interject at any time**: a message sent during a task reaches the agent before its next step. The emoji on your message shows whether it is waiting, being worked on, or read. The console lets you queue or interrupt instead.
-- **No commands to remember**: send “menu” for the console card. Stop, new session, workspace, model, permissions, roles and settings are buttons and dropdowns.
+- **No commands to remember**: send “menu” for the console card. Stop, new session, switch project and switch model are one tap away; everything else is under More. There is one button per row, so it works one-handed on a phone.
 - **Your permission level**: ask every time, auto-allow tools, always deny, or **bypass all permissions**. Bypass skips plan approval, tool approval and the dsh file sandbox, for one conversation or globally. Admins set it.
 - **Answer by typing**: reply to a question card with text, approve a plan with “ok”, or type what should change.
 
@@ -125,12 +125,12 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 
 ## Compatibility
 
-- **DeepSeek Harness (`dsh`)**: verified against **0.3.0-rc.4** (2026-12-22) via the official `@deepseek-ai/dsh-sdk-client` / `dsh-acp`; locked versions & upgrade policy in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
-- **Runtime**: Node.js `^24.22.3` or `>=26.13.1`, like dsh 0.3; **Platforms**: Linux / macOS / Windows. Default adapter `sdk` (mid-task messages / native resume / streaming / images); switchable to `acp` / `headless`.
+- **DeepSeek Harness (`dsh`)**: verified against **0.3.0-rc.4** (2026-12-22) via the official `@deepseek-ai/dsh-sdk-client`; locked versions & upgrade policy in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
+- **Runtime**: Node.js `^24.22.3` or `>=26.13.1`, like dsh 0.3; **Platforms**: Linux / macOS / Windows.
 
 ## Configuration
 
-- **Recommended**: local dsh Web → **Settings → Plugins → dsh-lark-bot** to view / edit service region, App ID, App Secret, work dir, default model, concurrency, adapter, and reminders; App Secret is write-only.
+- **Recommended**: local dsh Web → **Settings → Plugins → dsh-lark-bot** to view / edit service region, App ID, App Secret, work dir, default model, concurrency, and reminders; App Secret is write-only.
 - Or use `/config`, `/providers`, `/provider`, `/key` in Feishu to inspect / write providers, models, and credentials (admin-only).
 - Env vars use the `DSH_LARK_*` prefix; state root is `~/.dsh-lark`; template in [`.env.example`](.env.example); full env-var matrix in [`docs/MANUAL.md`](docs/MANUAL.md) §9.
 

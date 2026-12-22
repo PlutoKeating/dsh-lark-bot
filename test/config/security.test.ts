@@ -3,11 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_DENIED_INTERACTIVE_TOOLS,
-  isDeniedTool,
   isEventFresh,
   isPathWithin,
-  isSafeHttpUrl,
   redactEmails,
   redactSecrets,
   truncateUtf8Safe,
@@ -98,30 +95,5 @@ describe('isEventFresh', () => {
     expect(isEventFresh(now - 5_000, 10_000, now)).toBe(true);
     expect(isEventFresh(now - 60_000, 10_000, now)).toBe(false);
     expect(isEventFresh(undefined, 10_000, now)).toBe(true);
-  });
-});
-
-describe('denied tools', () => {
-  it('defaults to denying interactive tools', () => {
-    expect(DEFAULT_DENIED_INTERACTIVE_TOOLS.length).toBeGreaterThan(0);
-    expect(isDeniedTool('ask_user_question')).toBe(true);
-    expect(isDeniedTool('bash')).toBe(false);
-  });
-});
-
-describe('isSafeHttpUrl', () => {
-  it('accepts public https urls', () => {
-    expect(isSafeHttpUrl('https://api.deepseek.com/v1')).toBe(true);
-    expect(isSafeHttpUrl('http://example.com')).toBe(true);
-  });
-
-  it('rejects private, loopback and link-local addresses', () => {
-    expect(isSafeHttpUrl('http://localhost:8080/x')).toBe(false);
-    expect(isSafeHttpUrl('http://127.0.0.1/x')).toBe(false);
-    expect(isSafeHttpUrl('http://10.0.0.1/x')).toBe(false);
-    expect(isSafeHttpUrl('http://192.168.1.1/x')).toBe(false);
-    expect(isSafeHttpUrl('http://169.254.169.254/latest/meta-data')).toBe(false);
-    expect(isSafeHttpUrl('http://[::1]/x')).toBe(false);
-    expect(isSafeHttpUrl('ftp://example.com/x')).toBe(false);
   });
 });

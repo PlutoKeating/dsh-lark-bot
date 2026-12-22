@@ -42,6 +42,9 @@ function controls(card: unknown): Control[] {
       const base = { line: record.line, ...(record.quiet === true ? { quiet: true } : {}) };
       found.push(...(options.length > 0 ? options.map((option) => ({ ...base, option })) : [base]));
     }
+    if (record.menu === true) {
+      for (const option of options) if (option.startsWith('/')) found.push({ line: option });
+    }
     const own = record.tag === 'select_static'
       ? (record.options as Array<{ value: string }>).map(({ value }) => value)
       : options;
@@ -73,8 +76,8 @@ describe('console', () => {
 
   it('asks for confirmation before permissions are bypassed', async () => {
     const { context } = makeContext(true);
-    const card = JSON.stringify(await consoleCard(context, 'permission'));
-    const buttons = card.split('"tag":"button"').filter((part) => part.includes('/permission bypass'));
+    const cards = [await consoleCard(context, 'permission'), await consoleCard(context, 'permission-global')];
+    const buttons = JSON.stringify(cards).split('"tag":"button"').filter((part) => part.includes('/permission bypass'));
     expect(buttons).toHaveLength(2);
     for (const part of buttons) expect(part).toContain('"confirm"');
   });
@@ -118,5 +121,15 @@ describe('console', () => {
     await vi.waitFor(() => expect(sendMarkdown).toHaveBeenCalled());
     expect(sendMarkdown.mock.calls[0]![1]).toContain('/nope /permission bypass');
     expect(context.permissions!.get('chat-a')).toBe('ask');
+  });
+});
+
+describe('console "More" dropdown', () => {
+  it('opens a page by name and runs a command by its slash', async () => {
+    const { context, sendMarkdown, updateCard } = makeContext(true);
+    await handleConsoleAction({ menu: true, page: 'home' }, 'settings', context);
+    expect(JSON.stringify(updateCard.mock.calls[0]![1])).toContain('/replies busy');
+    await handleConsoleAction({ menu: true, page: 'home' }, '/help', context);
+    await vi.waitFor(() => expect(sendMarkdown).toHaveBeenCalled());
   });
 });

@@ -10,6 +10,7 @@ export type ModelRow = (typeof MODEL_ROWS)[number];
 export type ModelSettings = Partial<Record<ModelRow, Record<string, unknown>>>;
 
 /** Profiles the bridge generates; they only ever consume these settings. */
+/** `dsh-lark-acp` is no longer created; an existing one still holds generated rows. */
 export const MANAGED_PROFILES: readonly string[] = ['dsh-lark-sdk', 'dsh-lark-safe-sdk', 'dsh-lark-acp'];
 
 /** A `!!js` value, which dsh evaluates when it loads the row; the bridge only carries it. */

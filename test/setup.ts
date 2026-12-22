@@ -5,7 +5,7 @@ import { afterEach, beforeEach } from 'vitest';
 // The dsh runtime resolves its home from the ambient `DSH_HOME` whenever a
 // caller does not pass an explicit `env` (see `src/config/dsh-runtime.ts`,
 // `resolveDshHome`). A live dsh-lark-bot always sets `DSH_HOME`, so without
-// isolation the profile-building tests (`sdk-runtime`, `acp-runtime`,
+// isolation the profile-building tests (`sdk-runtime`,
 // `own-package`, `safe-profile`, and the channel config suite) silently resolve
 // to the LIVE dsh profile instead of the temp `home` they construct.
 //

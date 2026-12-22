@@ -160,11 +160,7 @@ async function addChannelByQr(ctx: CommandContext, store: NonNullable<typeof ctx
   const minutes = Math.max(1, Math.round(session.expireIn / 60));
   const introZh = `${platformName(type)}扫码绑定：请用「${platformName(type)}」App 扫描下方二维码创建 / 绑定通知会话，二维码约 ${minutes} 分钟有效。扫码后等待自动完成，或超时后用 \`/channels accept ${type} ${id} ${parsed.label ?? platformName(type)} <目标> <密钥>\`。`;
   const introEn = `${platformName(type)} QR bind: scan the code below with the ${platformName(type)} app to create / bind the notification session. It stays valid for about ${minutes} minute(s). After scanning it auto-completes, or use \`/channels accept ${type} ${id} ${parsed.label ?? platformName(type)} <target> <token>\` on timeout.`;
-  if (typeof ctx.channel.sendImage === 'function') {
-    await ctx.channel.sendImage(ctx.chatId, png, { replyTo: ctx.messageId });
-  } else {
-    await reply(ctx, `当前运行环境不支持发送图片，请浏览器打开：${session.qrUrl}`, `Image sending is unavailable here; open in a browser: ${session.qrUrl}`);
-  }
+  await ctx.channel.sendImage(ctx.chatId, png, { replyTo: ctx.messageId });
   await reply(ctx, introZh, introEn);
 
   const result = await pollUntilCompleted(provider, session.sessionId, { timeoutMs: 90_000 });

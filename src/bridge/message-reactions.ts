@@ -31,7 +31,7 @@ export class MessageReactions {
 
   private async add(messageId: string, emoji: ReceiptEmoji): Promise<string | undefined> {
     try {
-      return await this.channel()?.addReaction?.(messageId, emoji);
+      return await this.channel()?.addReaction(messageId, emoji);
     } catch (error) {
       log.warn('reactions', 'add-failed', { messageId, emoji, error });
       return undefined;
@@ -42,7 +42,7 @@ export class MessageReactions {
     const reactionId = await reaction;
     if (reactionId === undefined) return;
     try {
-      await this.channel()?.removeReaction?.(messageId, reactionId);
+      await this.channel()?.removeReaction(messageId, reactionId);
     } catch (error) {
       log.warn('reactions', 'remove-failed', { messageId, error });
     }

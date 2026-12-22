@@ -47,10 +47,6 @@ import {
   fetchNpmLatestVersion,
   packageSpecFor,
 } from '../../upgrade/versions.js';
-import {
-  repairRuntimeProfiles,
-  type RuntimeProfileState,
-} from '../../upgrade/runtime.js';
 import { runDoctorChecks } from './doctor.js';
 import { approveBuilds, runDshPlugin } from './setup.js';
 
@@ -87,7 +83,6 @@ export interface UpgradeOptions {
   restartProfileFn?: typeof restartProfileProcess;
   pluginSpawnFn?: typeof runDshPlugin;
   runDoctorFn?: typeof runDoctorChecks;
-  repairRuntimeFn?: typeof repairRuntimeProfiles;
   readInstalledPackageFn?: typeof readInstalledPackage;
   listProcessesFn?: typeof import('../../guardian/process.js').listProcesses;
   stateFile?: string;
@@ -324,32 +319,6 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
       throw new Error(
         `dsh plugin add completed but ${own.name}@${target.version} is not installed in profile ${profile}`,
       );
-    }
-
-    // 1b. Runtime profiles (dsh-lark-sdk / dsh-lark-acp): after a package
-    //     change their own-package link points at the old root; relink to the
-    //     verified profile installation, never this possibly transient npx CLI.
-    const repair = options.repairRuntimeFn ?? repairRuntimeProfiles;
-    const runtimeStates: RuntimeProfileState[] = await repair({
-      dshHome,
-      env: process.env,
-      ownPackage: installedTarget,
-      provider: env.provider,
-      model: env.model,
-    });
-    for (const state of runtimeStates) {
-      if (!state.existed) continue;
-      if (state.ok) {
-        write(
-          out,
-          `runtime profile ${state.profile}: ${state.repaired ? '运行时依赖与链接已修复' : '就绪'}。\n`,
-        );
-      } else {
-        write(
-          out,
-          `runtime profile ${state.profile}: 重新预置失败（下次启动仍会自动重试；请运行 npx dsh-lark-bot@latest doctor 检查）。\n`,
-        );
-      }
     }
   } else {
     write(out, `包本体无需变更（已安装 ${installedVersion}）。\n`);

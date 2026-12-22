@@ -3,6 +3,7 @@ import { buildAskHandler } from '../../src/notify/ask-handler.js';
 import { QuestionRegistry } from '../../src/bot/questions.js';
 import { SessionStore } from '../../src/session/store.js';
 import { ScopeDirectory } from '../../src/bridge/scope-directory.js';
+import { channelStubs } from '../fixtures/channel.js';
 
 describe('buildAskHandler', () => {
   it('routes a session to its chat, sends a question card and returns the answer', async () => {
@@ -13,7 +14,7 @@ describe('buildAskHandler', () => {
     const questions = new QuestionRegistry();
     const sendCard = vi.fn().mockResolvedValue('question-card-message');
 
-    const handler = buildAskHandler({ sessions, scopeDirectory: directory, questions, channel: { sendCard } });
+    const handler = buildAskHandler({ sessions, scopeDirectory: directory, questions, channel: { ...channelStubs(), sendCard } });
     const answerPromise = handler({
       token: 't',
       sessionId: 'session-1',
@@ -46,7 +47,7 @@ describe('buildAskHandler', () => {
       sessions,
       scopeDirectory: directory,
       questions: new QuestionRegistry(),
-      channel: { sendCard: vi.fn() },
+      channel: { ...channelStubs(), sendCard: vi.fn() },
     });
     await expect(
       handler({ token: 't', sessionId: 'nope', question: 'Q' }),
@@ -64,7 +65,7 @@ describe('buildAskHandler', () => {
       sessions,
       scopeDirectory: directory,
       questions,
-      channel: { sendCard },
+      channel: { ...channelStubs(), sendCard },
     });
     await expect(
       handler({ token: 't', sessionId: 'session-1', question: 'Q' }),
@@ -83,7 +84,7 @@ describe('buildAskHandler', () => {
       sessions,
       scopeDirectory: directory,
       questions,
-      channel: { sendCard },
+      channel: { ...channelStubs(), sendCard },
     });
     const controller = new AbortController();
 
@@ -110,7 +111,7 @@ describe('buildAskHandler', () => {
       sessions,
       scopeDirectory: directory,
       questions,
-      channel: { sendCard: vi.fn().mockRejectedValue(new Error('send failed')) },
+      channel: { ...channelStubs(), sendCard: vi.fn().mockRejectedValue(new Error('send failed')) },
     });
 
     await handler({ token: 't', sessionId: 'session-b', question: 'Q2' });

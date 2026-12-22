@@ -36,7 +36,6 @@ interface Harness {
   installGuardian: ReturnType<typeof vi.fn>;
   restartGuardian: ReturnType<typeof vi.fn>;
   restartProfile: ReturnType<typeof vi.fn>;
-  repairRuntime: ReturnType<typeof vi.fn>;
   readInstalledPackage: ReturnType<typeof vi.fn>;
   runDoctor: ReturnType<typeof vi.fn>;
 }
@@ -50,10 +49,6 @@ function makeHarness(): Harness {
   });
   const restartGuardian = vi.fn().mockResolvedValue({ ok: true, message: 'guardian 已重启' });
   const restartProfile = vi.fn().mockResolvedValue({ ok: true, message: 'profile 已重启' });
-  const repairRuntime = vi.fn().mockResolvedValue([
-    { profile: 'dsh-lark-sdk', existed: true, repaired: true, ok: true },
-    { profile: 'dsh-lark-acp', existed: false, repaired: false, ok: true },
-  ]);
   const readInstalledPackage = vi.fn(async (dshHome: string, profile: string, name: string) => {
     const spec = pluginSpawn.mock.calls.at(-1)?.[2] as string | undefined;
     const version = spec?.slice(spec.lastIndexOf('@') + 1) ?? '0.0.0';
@@ -73,7 +68,6 @@ function makeHarness(): Harness {
     installGuardian,
     restartGuardian,
     restartProfile,
-    repairRuntime,
     readInstalledPackage,
     runDoctor,
   };
@@ -94,7 +88,6 @@ async function runWith(
     installGuardianFn: harness.installGuardian,
     restartGuardianFn: harness.restartGuardian,
     restartProfileFn: harness.restartProfile,
-    repairRuntimeFn: harness.repairRuntime,
     readInstalledPackageFn: harness.readInstalledPackage,
     runDoctorFn: harness.runDoctor,
     listProcessesFn: async () => [],
@@ -155,23 +148,12 @@ describe('dsh-lark-bot upgrade', () => {
     expect(harness.installGuardian).toHaveBeenCalledWith(
       expect.objectContaining({ dshProfile: 'dsh-lark' }),
     );
-    expect(harness.repairRuntime).toHaveBeenCalledWith(
-      expect.objectContaining({
-        dshHome: harness.dshHome,
-        ownPackage: {
-          name: 'dsh-lark-bot',
-          version: '0.12.0',
-          root: join(harness.dshHome, 'profiles', 'dsh-lark', 'node_modules', 'dsh-lark-bot'),
-        },
-      }),
-    );
     // Post-upgrade verification also inspects the bridge state profile.
     expect(harness.runDoctor).toHaveBeenCalledWith(
       expect.objectContaining({ profile: 'default' }),
     );
     const joined = harness.out.join('');
     expect(joined).toContain('✅ 包本体已更新到 0.12.0');
-    expect(joined).toContain('runtime profile dsh-lark-sdk: 运行时依赖与链接已修复');
     expect(joined).toContain('回滚命令：npx dsh-lark-bot@latest upgrade --rollback');
 
     const state = await loadUpgradeState(harness.stateFile);
@@ -208,7 +190,6 @@ describe('dsh-lark-bot upgrade', () => {
     })).rejects.toThrow(
       'dsh plugin add completed but dsh-lark-bot@0.12.0 is not installed in profile dsh-lark',
     );
-    expect(harness.repairRuntime).not.toHaveBeenCalled();
     expect(harness.installGuardian).not.toHaveBeenCalled();
   });
 
@@ -229,7 +210,6 @@ describe('dsh-lark-bot upgrade', () => {
     expect(harness.out.join('')).toContain('已是最新');
     expect(harness.pluginSpawn).not.toHaveBeenCalled();
     expect(harness.installGuardian).not.toHaveBeenCalled();
-    expect(harness.repairRuntime).not.toHaveBeenCalled();
   });
 
   it('aborts without --yes when confirmation is declined', async () => {

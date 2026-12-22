@@ -1,3 +1,6 @@
+import { localizedCard, type CardLocale } from './i18n.js';
+import { body, button, clip, form, header, input as textInput, md, note, select } from './kit.js';
+
 export type QuestionKind = 'single' | 'multi' | 'text';
 
 export interface QuestionCardInput {
@@ -9,75 +12,67 @@ export interface QuestionCardInput {
   actionScope?: string;
 }
 
-function formElement(input: QuestionCardInput, locale: CardLocale): object {
-  if (input.kind === 'text') {
-    return {
-      tag: 'input',
-      name: 'answer',
-      placeholder: { tag: 'plain_text', content: input.placeholder ?? (locale === 'zh_cn' ? '请输入答案…' : 'Enter an answer…') },
-    };
-  }
-  const options = (input.options ?? []).map((option, index) => ({
-    text: { tag: 'plain_text', content: option },
-    value: `option-${index}`,
-  }));
-  if (input.kind === 'multi') {
-    return {
-      tag: 'multi_select_static',
-      name: 'answer',
-      placeholder: { tag: 'plain_text', content: locale === 'zh_cn' ? '请选择（可多选）…' : 'Choose one or more…' },
-      options,
-    };
-  }
-  return {
-    tag: 'select_static',
-    name: 'answer',
-    placeholder: { tag: 'plain_text', content: locale === 'zh_cn' ? '请选择…' : 'Choose…' },
-    options,
-  };
+/** More choices than this scroll off a phone screen as buttons. */
+const MAX_CHOICE_BUTTONS = 6;
+/** Half-width characters that fit on one line of a full-width phone button. */
+const CHOICE_WIDTH = 32;
+
+function displayWidth(value: string): number {
+  return [...value].reduce((width, char) => width + (char.codePointAt(0)! > 0x2e7f ? 2 : 1), 0);
 }
 
 /**
- * Structured question card: single choice, multi choice, or free text.
- * The input/select and its submit button are wrapped in a `form` container —
- * schema 2.0 only returns the selected/filled value in the callback when the
- * interactive component lives inside a form with a submit-bound button.
+ * Question card. A short single choice is answered with one tap; everything
+ * else is a form, because schema 2.0 returns entered values only from a form.
  */
 export function renderQuestionCard(input: QuestionCardInput): object {
-  const body = (locale: CardLocale) => ({
-      elements: [
-        { tag: 'markdown', content: `❓ ${input.question}` },
-        {
-          tag: 'markdown',
-          content: locale === 'zh_cn'
-            ? '💬 也可以直接回复本卡片作答；选项不合适时可输入补充说明。'
-            : '💬 You can also reply directly to this card; add a free-form note if the options do not fit.',
-        },
-        {
-          tag: 'form',
-          name: `form-${input.id}`,
-          elements: [
-            formElement(input, locale),
-            {
-              tag: 'button',
-              text: { tag: 'plain_text', content: locale === 'zh_cn' ? '提交' : 'Submit' },
-              type: 'primary',
-              value: {
-                cmd: 'question-submit',
-                id: input.id,
-                ...(input.actionScope ? { scope: input.actionScope } : {}),
-              },
-              form_action_type: 'submit',
-              name: `btn-submit-${input.id}`,
-            },
-          ],
-        },
-      ],
-    });
-  return localizedCard({
-    zhCn: { summary: '问题', body: body('zh_cn') },
-    enUs: { summary: 'Question', body: body('en_us') },
-  });
+  const options = (input.options ?? []).map((option) => option.replaceAll(/\s+/gu, ' ').trim());
+  const scope = input.actionScope ? { scope: input.actionScope } : {};
+  // Labels too long for a button or a dropdown row are spelled out above it.
+  const spellOut = input.kind !== 'text' && options.some((option) => displayWidth(option) > CHOICE_WIDTH);
+  const labels = options.map((option, index) => spellOut ? `${index + 1}. ${clip(option, 24)}` : option);
+  const variant = (locale: CardLocale) => {
+    const zh = locale === 'zh_cn';
+    const question = [
+      input.question,
+      ...(spellOut ? ['', ...options.map((option, index) => `${index + 1}. ${option}`)] : []),
+    ].join('\n');
+    const tapToAnswer = input.kind === 'single' && options.length <= MAX_CHOICE_BUTTONS;
+    const answer = input.kind === 'text'
+      ? textInput('answer', input.placeholder ?? (zh ? '输入回答' : 'Your answer'))
+      : select({
+          name: 'answer',
+          multiple: input.kind === 'multi',
+          placeholder: input.kind === 'multi' ? zh ? '可多选' : 'Choose one or more' : zh ? '请选择' : 'Choose',
+          options: labels.map((label, index) => [`option-${index}`, label] as const),
+        });
+    return {
+      summary: clip(`${zh ? '等你回答' : 'Needs an answer'} · ${input.question.replaceAll(/\s+/gu, ' ')}`, 80),
+      header: header(
+        input.kind === 'text'
+          ? zh ? '请你回答' : 'Your answer?'
+          : zh ? '请你选择' : 'Your choice?',
+        'orange',
+      ),
+      body: body(
+        md(question),
+        ...(tapToAnswer
+          ? labels.map((label, index) =>
+              button(label, { cmd: 'question-submit', answer: `option-${index}`, id: input.id, ...scope }))
+          : [form(
+              `form-${input.id}`,
+              answer,
+              button(zh ? '提交' : 'Submit', { cmd: 'question-submit', id: input.id, ...scope }, {
+                type: 'primary', submitAs: `btn-submit-${input.id}`,
+              }),
+            )]),
+        ...(input.kind === 'text'
+          ? []
+          : [note(zh ? '都不合适？回复这张卡片说明' : 'None of these? Reply to this card')]),
+      ),
+    };
+  };
+  return localizedCard({ zhCn: variant('zh_cn'), enUs: variant('en_us') });
 }
 
 /**
@@ -110,4 +105,3 @@ export function extractQuestionAnswer(
   });
   return kind === 'single' ? resolved[0] : resolved;
 }
-import { localizedCard, type CardLocale } from './i18n.js';

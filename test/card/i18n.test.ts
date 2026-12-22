@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { bilingualMarkdown, localizedCard } from '../../src/card/i18n.js';
 import { renderQuestionCard } from '../../src/card/question-card.js';
 import { renderStatusCard } from '../../src/card/status-card.js';
-import { renderWorkspaceCard } from '../../src/card/workspace-card.js';
 import { renderApprovalCard } from '../../src/card/approval-card.js';
 import { renderPlanApprovalCard } from '../../src/card/plan-approval-card.js';
 import { configEnglish, renderConfigHubCard } from '../../src/card/config-cards.js';
@@ -76,12 +75,10 @@ describe('card i18n', () => {
     expect(configEnglish('Provider：`显示名称`')).toBe('Provider: `显示名称`');
     expect(configEnglish('显示名称')).toBe('Display name');
 
-    const adapterLabel = '团队自定义批准方式';
-    const card = renderApprovalCard({
-      id: 'a-dynamic', toolName: 'custom', reason: undefined,
-      options: [{ optionId: 'custom', name: adapterLabel, kind: 'allow_once' }],
+    const card = renderQuestionCard({
+      id: 'q-dynamic', kind: 'single', question: '选哪个？', options: ['保持原样'],
     }) as Record<string, any>;
-    expect(JSON.stringify(card.body)).toContain(adapterLabel);
+    expect(JSON.stringify(card.body)).toContain('保持原样');
     // Text that is the same in both languages needs no translation entry.
     expect(i18nPairs(card.body).some((pair) => pair.zh_cn === pair.en_us)).toBe(false);
   });
@@ -99,7 +96,6 @@ describe('card i18n', () => {
         version: '1.0.0', isolation: 'group', role: undefined, metrics: undefined,
         pending: { approvals: 0, questions: 0, plans: 0 },
       }),
-      renderWorkspaceCard({ current: '/repo', index: [] }),
       renderQuestionCard({ id: 'q1', kind: 'text', question: 'Keep this?' }),
       renderApprovalCard({
         id: 'a1', toolName: 'bash', reason: 'Keep this reason', options: [

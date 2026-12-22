@@ -152,7 +152,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 agent 写的每段文字是一条普通消息；两段文字之间的工具调用折叠进一张持续更新的过程卡，纯文字的快速回答没有卡片。
 
 任务进行中直接发消息就是插话：在当前任务的下一个模型步骤之前交给 agent。想排队或打断，用 `/replies busy` 或控制台
-设置页切换。插话需要默认的 `sdk` 适配器。
+设置页切换。
 
 ### 模型与凭据
 
@@ -163,32 +163,28 @@ agent 写的每段文字是一条普通消息；两段文字之间的工具调�
 密码表单，bridge 直接写入 0600 凭据文件。普通消息中的密钥值不会被读取或保存，也不会进入 prompt、会话、任务账本、
 归档、日志、诊断包或回复。
 
-SDK / ACP 启动时若未显式设置 provider/model，会读取 dsh 对象形式的
+启动时若未显式设置 provider/model，会读取 dsh 对象形式的
 `agent-default-model: { provider, model }`；两处都没有完整 route 时 doctor/bridge 会直接给出配置错误。
 首次模型目录刷新失败时，对象形式默认 route 仍作为最小离线条目可用；其他未知模型不会因此被接受。
 受管 service 重启会保留旧 env 文件中当前 shell 未覆盖的 `DSH_LARK_*`，因此从新终端执行 restart
 不会再把已有 provider/model 静默清空。
 
-任务强度用 `/mode` 双语卡片或 `/mode quick|balanced|deep` 切换：快速适合简单问答，平衡适合大多数任务，深度适合复杂重构与需要更多验证的工作。模式按 scope 持久化并显示在 `/status`；切换仅影响下一轮，不会中断当前任务或清空上下文。`/effort` 是等价别名。
+任务强度用 `/mode` 双语卡片或 `/mode quick|balanced|deep` 切换：快速适合简单问答，均衡适合大多数任务，深入适合复杂重构与需要更多验证的工作。模式按 scope 持久化并显示在 `/status`；切换仅影响下一轮，不会中断当前任务或清空上下文。`/effort` 是等价别名。
 
 启动后如发现异常，先运行 `npx dsh-lark-bot@latest doctor` 检查 profile、工作目录和本机 dsh 可用性。
 无法使用终端时，管理员可在飞书私聊发送 `/doctor`，取得版本、非敏感配置摘要、当前运行状态和
-有限最近日志组成的脱敏文件；它不代替终端命令的 adapter 实际握手探测。
+有限最近日志组成的脱敏文件；它不代替终端命令对 dsh 的实际握手探测。
 
 ### 不用环境变量：在 dsh Web 中设置
 
 本机 dsh Web 的插件页里有 dsh-lark-bot 的配置卡，可修改 App ID / Secret、默认项目文件夹、模型、每会话并行数、
-adapter、默认提醒和默认权限。Secret 只写不回显；模型、并行数和提醒从下一任务或提醒生效，其余字段保存后自动重连。
+默认提醒和默认权限。Secret 只写不回显；模型、并行数和提醒从下一任务或提醒生效，其余字段保存后自动重连。
 
-### 适配器
+### 运行方式
 
-- `DSH_LARK_ADAPTER=sdk`（默认）：常驻 dsh 进程，支持插话、按轮停止、会话续接和逐操作审批。bridge 自动维护
-  `$DSH_HOME/profiles/dsh-lark-sdk`。
-- `acp`：使用 ACP 协议原生审批，每轮新建会话。profile 为 `$DSH_HOME/profiles/dsh-lark-acp`。
-- `headless`：每条消息启动一次 dsh，没有工具回调。
-
-两个 runtime profile 只引用已安装的 dsh 自带组件，不额外下载包。同一 scope 与工作区共用一个 dsh 进程，任务卡上的
-「停止」只停止该任务，`/stop` 只停止当前 scope。bridge 重启或切换模型后，`sdk` 续接原会话；dsh 拒绝续接时会提示并
+bridge 用官方 SDK 连接常驻的 dsh 进程，自动维护 `$DSH_HOME/profiles/dsh-lark-sdk`，只引用已安装的 dsh 自带组件，不额外
+下载包。同一 scope 与工作区共用一个 dsh 进程，任务卡上的
+「停止」只停止该任务，`/stop` 只停止当前 scope。bridge 重启或切换模型后续接原会话；dsh 拒绝续接时会提示并
 带着聊天记录开新会话。
 
 开发/准入验证还应在 build 后运行 `pnpm check:tui-admission`（唯一 v0.15 manifest、artifact SHA-256、
@@ -198,18 +194,18 @@ bot 会为每个飞书 scope 默认保存最近 40 条对话（`/retention` 可�
 归档到 `~/.dsh-lark/profiles/<profile>/archives/`（Markdown + JSONL + Git commit，`/archive`
 可手动导出）；`/new` 只清空当前 `scope + workspace` 的会话记忆，其他工作区可切回续接。
 
-发送图片时，bot 会先下载到本地 media 目录，按内容识别 PNG/JPEG/WebP/GIF 并补全扩展名；默认
-SDK 作为原生图片内容发送并由 dsh 附件库入库。每轮运行前还会把选中的 `deepseek-official` 视觉模型登记到
+发送图片时，bot 会先下载到本地 media 目录，按内容识别 PNG/JPEG/WebP/GIF 并补全扩展名，
+作为原生图片内容发送并由 dsh 附件库入库。每轮运行前还会把选中的 `deepseek-official` 视觉模型登记到
 `llm-deepseek` 配置并声明 `inputModalities: [text, image]`，dsh 据此接受图片。发送文本类文件时，会把文件内容注入给
 dsh 处理。
 
 **agent 向你提问**：需要你拍板、确认或补充信息时，agent 弹一张问答卡。可以提交卡片，也可以直接打字作答。等待期间
 空闲超时暂停。
 
-**计划门禁**：修改文件、运行脚本等较大或高风险动作前，agent 先发完整计划，再等待你「批准」「批准，本轮不再问」或
-「继续规划」。直接打字也可以：「可以」「批准」等词算批准，其他文字算修改意见。一次批准放行随后一次高风险调用。
+**计划门禁**：修改文件、运行脚本等较大或高风险动作前，agent 先发完整计划，再等待你「开始做」「开始做，这轮不再问」或
+填写修改意见。直接打字也可以：「可以」「批准」等词算批准，其他文字算修改意见。一次批准放行随后一次高风险调用。
 
-**逐操作审批**：计划获批后，每个高风险调用弹「允许执行一次 / 拒绝」卡，显示工具、理由和参数。拒绝后 agent 会改用
+**逐操作审批**：计划获批后，每个高风险调用弹「允许 / 拒绝」卡，显示工具、理由和参数。拒绝后 agent 会改用
 其他做法。可信环境可设 `DSH_LARK_PLAN_GATE=off` 只关闭计划门禁。
 
 **权限策略**：管理员用 `/permission` 或控制台切换，对运行中的任务立即生效。`ask` 逐次询问；`allow` 自动通过审批，
@@ -287,8 +283,7 @@ dsh 正常运行时守护保持静默（不占用飞书通道）；dsh 下线或
 
 dsh runtime profile（由 bot 自动维护于 `$DSH_HOME/profiles/`，不要手改）：
 
-- `dsh-lark-sdk`：默认 SDK runtime（`dsh-base` + `dsh-sdk-app`）
-- `dsh-lark-acp`：ACP runtime（`dsh-base` + `dsh-acp-app`）
+- `dsh-lark-sdk`：SDK runtime（`dsh-base` + `dsh-sdk-app`）
 - `dsh-lark-safe-sdk`：安全模式优先使用的 SDK runtime，无第三方插件、无 bridge 工具
 - `<dsh-profile>-safe`：安全模式的 headless 回退（`dsh-base` + `dsh-headless`）
 

@@ -10,7 +10,6 @@ type SettingKey =
   | 'workspace'
   | 'model'
   | 'scopeConcurrency'
-  | 'adapter'
   | 'notificationDefault'
   | 'permissionDefault';
 
@@ -29,7 +28,6 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
   { key: 'workspace', label: '默认项目文件夹 / Workspace', help: '新会话默认打开的本机项目目录，例如 /Users/me/project。', timing: '新会话生效（保存后自动重连）' },
   { key: 'model', label: '默认模型 / Model', help: '新任务使用的 provider/model 路由。', timing: '保存后热更新，下一任务生效' },
   { key: 'scopeConcurrency', label: '并行任务数 / Parallel tasks', help: '每个飞书会话同时运行的任务数，建议 1–4。', timing: '保存后立即生效于新任务' },
-  { key: 'adapter', label: '运行方式 / Runtime mode', help: '一般选择 sdk。', timing: '保存后自动重连生效' },
   { key: 'notificationDefault', label: '默认提醒 / Notifications', help: '会话未单独设置时，是否主动提醒完成、失败和审批。', timing: '保存后立即生效于新提醒' },
   { key: 'permissionDefault', label: '默认权限 / Permissions', help: '全部放行：所有命令直接执行，不审批，也不受文件沙箱限制。飞书里的 /permission 设置优先于这里。', timing: '保存后自动重连生效' },
 ] as const;
@@ -45,7 +43,6 @@ export interface BrowserSettings {
   workspace?: string;
   model?: string;
   scopeConcurrency?: number;
-  adapter?: 'sdk' | 'acp' | 'headless' | 'web';
   notificationDefault?: 'off' | 'completed' | 'all';
   permissionDefault?: 'ask' | 'allow' | 'deny' | 'bypass';
 }
@@ -79,7 +76,6 @@ export function draftFrom(value: BrowserSettings | undefined): SettingsDraft {
     workspace: value?.workspace ?? '',
     model: value?.model ?? '',
     scopeConcurrency: value?.scopeConcurrency === undefined ? '' : String(value.scopeConcurrency),
-    adapter: value?.adapter ?? 'sdk',
     notificationDefault: value?.notificationDefault ?? 'off',
     permissionDefault: value?.permissionDefault ?? 'ask',
   };
@@ -105,7 +101,7 @@ export function buildWebDiagnostic(snapshot: BrowserDiagnosticSnapshot): string 
     findings.push('当前是远端只读视图；修改设置需打开运行 dsh 的本机 Web。');
   }
   if (findings.length === 0) {
-    return `✅ 页面配置检查通过：${value.tenant ?? 'feishu'} / ${value.adapter ?? 'sdk'}，App ID、工作目录和模型均已配置。App Secret 按安全策略不回显；如 bot 仍无响应，请重新填写密钥后保存，或在飞书运行 /status。`;
+    return `✅ 页面配置检查通过：${value.tenant ?? 'feishu'}，App ID、工作目录和模型均已配置。App Secret 按安全策略不回显；如 bot 仍无响应，请重新填写密钥后保存，或在飞书运行 /status。`;
   }
   return `⚠️ 页面配置发现 ${findings.length} 项：\n${findings.map((item) => `• ${item}`).join('\n')}\nApp Secret 按安全策略不回显；连接失败时可重新填写后保存。`;
 }
@@ -187,9 +183,8 @@ function SettingsCard({ scope, view }: { scope: ConfigForm<BrowserSettings>; vie
         <TextField field={SETTINGS_FIELDS[3]!} value={draft.workspace ?? ''} placeholder="/Users/me/project" onChange={update} />
         <TextField field={SETTINGS_FIELDS[4]!} value={draft.model ?? ''} placeholder="provider/model" onChange={update} />
         <TextField field={SETTINGS_FIELDS[5]!} value={draft.scopeConcurrency ?? ''} placeholder="2" inputMode="numeric" onChange={update} />
-        <SelectField field={SETTINGS_FIELDS[6]!} value={draft.adapter ?? 'sdk'} options={[['sdk', 'SDK（推荐）'], ['acp', 'ACP'], ['headless', '命令行兼容']]} onChange={update} />
-        <SelectField field={SETTINGS_FIELDS[7]!} value={draft.notificationDefault ?? 'off'} options={[['off', '关闭（默认）'], ['completed', '完成与失败'], ['all', '完成、失败和审批']]} onChange={update} />
-        <SelectField field={SETTINGS_FIELDS[8]!} value={draft.permissionDefault ?? 'ask'} options={[['ask', '每次询问（默认）'], ['allow', '自动放行工具'], ['deny', '直接拒绝'], ['bypass', '⚠️ 全部放行']]} onChange={update} />
+        <SelectField field={SETTINGS_FIELDS[6]!} value={draft.notificationDefault ?? 'off'} options={[['off', '关闭（默认）'], ['completed', '完成与失败'], ['all', '完成、失败和审批']]} onChange={update} />
+        <SelectField field={SETTINGS_FIELDS[7]!} value={draft.permissionDefault ?? 'ask'} options={[['ask', '每次询问（默认）'], ['allow', '自动放行工具'], ['deny', '直接拒绝'], ['bypass', '⚠️ 全部放行']]} onChange={update} />
       </div>
 
       <div style={styles.actions}>

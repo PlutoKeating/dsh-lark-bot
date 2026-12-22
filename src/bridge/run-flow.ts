@@ -34,7 +34,6 @@ import type { ChatBubbles } from './chat-bubbles.js';
 import { RunPresenter } from './run-presenter.js';
 import type { ApprovalOutcome, ApprovalRequest } from '../adapters/types.js';
 import type { QuestionCardInput } from '../card/question-card.js';
-import { archiveSessionDir, classifySessionError } from '../session/heal.js';
 import type { SendOptions } from './send-options.js';
 import type { PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import type { ExecutionMode } from '../bot/execution-mode-store.js';
@@ -164,7 +163,6 @@ async function runBatch(input: RunFlowInput): Promise<RunBatchOutcome> {
   if (result.resumeFailed) {
     // The persisted dsh session cannot be continued. Its history is replayed
     // from the bridge's own transcript in a new session.
-    log.warn('run-flow', 'resume-fallback', { scope: input.scope, sessionId });
     await input.channel.sendMarkdown(input.chatId, bilingualMarkdown(
       'ℹ️ 之前的 dsh 会话无法继续，已带着聊天记录开了新会话。',
       'ℹ️ The previous dsh session could not be continued, so a new one was started with the chat history.',
@@ -292,14 +290,13 @@ async function followRun(
   options: { runId: string; workspaceCwd: string; sessionId: string | undefined; replyOptions: SendOptions },
 ): Promise<RunResult> {
   const { runId, workspaceCwd, replyOptions } = options;
-  const resuming = options.sessionId !== undefined;
   const userMessages = [...input.messages];
   let activeSessionId = options.sessionId;
   let activeModel = modelRoute(input.provider, input.model);
   const generation = input.sessions.generation(input.scope, workspaceCwd);
   /** A conversation the user cleared during the run must not come back. */
   const cleared = (): boolean => input.sessions.generation(input.scope, workspaceCwd) !== generation;
-  let sawActivity = false;
+  let resumeRejected = false;
   let outcome: RunOutcome = 'done';
   let failure: string | undefined;
 
@@ -390,9 +387,9 @@ async function followRun(
           ? 'interrupted'
           : event.terminationReason === 'timeout' ? 'idle_timeout' : 'error';
         failure = event.message;
+        resumeRejected = event.resumeRejected === true;
         return;
       }
-      sawActivity = true;
       if (event.type === 'steered') userMessages.push(event.text);
       if (event.type === 'thinking') await checkpoint('thinking');
       if (event.type === 'text' || event.type === 'final_text') await checkpoint('responding');
@@ -403,7 +400,7 @@ async function followRun(
         }
       }
       if (event.type === 'usage' && !cleared()) {
-        const { type: _type, costUsd: _costUsd, ...usage } = event;
+        const { type: _type, ...usage } = event;
         input.sessions.recordUsage(input.scope, workspaceCwd, usage);
       }
       if (event.type === 'context_usage' && activeSessionId !== undefined && activeModel !== undefined && !cleared()) {
@@ -430,23 +427,11 @@ async function followRun(
       outcome = 'idle_timeout';
       void run.stop();
     }
-    const heal = outcome === 'error' && failure !== undefined ? classifySessionError(failure) : undefined;
-    if (heal !== undefined) {
-      const archivePath = heal === 'corrupt' && activeSessionId !== undefined
-        ? await archiveBrokenSession(activeSessionId)
-        : undefined;
+    if (resumeRejected) {
+      log.warn('run-flow', 'resume-rejected', { scope: input.scope, sessionId: activeSessionId, failure });
       if (!cleared()) input.sessions.clearSession(input.scope, workspaceCwd);
-      if (resuming && !sawActivity) {
-        await presenter.discard();
-        return { outcome: 'error', resumeFailed: true };
-      }
-      const [zhArchive, enArchive] = archivePath === undefined
-        ? ['', '']
-        : [`，原记录归档在 \`${archivePath}\``, `; the old record is archived at \`${archivePath}\``];
-      presenter.say(bilingualMarkdown(
-        `ℹ️ dsh 会话记录异常，已重置${zhArchive}。再发一次消息会带着聊天记录开新会话。`,
-        `ℹ️ The dsh session record was invalid and has been reset${enArchive}. Send your message again to continue in a new session with the chat history.`,
-      ));
+      await presenter.discard();
+      return { outcome: 'error', resumeFailed: true };
     }
     if (outcome === 'error') log.fail('run-flow', new Error(failure ?? 'run failed'), { scope: input.scope, runId });
     await checkpoint('finalizing');
@@ -519,17 +504,6 @@ export class IdleWatchdog {
   }
 }
 
-async function archiveBrokenSession(sessionId: string): Promise<string | undefined> {
-  try {
-    const { archivePath } = await archiveSessionDir(sessionId);
-    if (archivePath !== undefined) log.info('session', 'heal-archived', { sessionId, archivePath });
-    return archivePath;
-  } catch (error) {
-    log.fail('session', error, { step: 'heal-archive', sessionId });
-    return undefined;
-  }
-}
-
 function outcomeOf(outcome: RunOutcome): RunBatchOutcome {
   if (outcome === 'done') return 'completed';
   return outcome === 'error' ? 'failed' : 'interrupted';
@@ -554,17 +528,17 @@ async function pruneArchives(input: RunFlowInput, workspaceCwd: string): Promise
   });
 }
 
-/** Build the per-run approval handler wiring ACP requests to approval cards. */
+/** Build the per-run approval handler wiring runtime requests to approval cards. */
 export function approvalHandlerFor(
   input: {
     approvals: ApprovalRegistry | undefined;
     channel: {
-      sendCard?: (
+      sendCard: (
         chatId: string,
         card: object,
         options?: SendOptions,
       ) => Promise<string | undefined>;
-      sendMarkdown?: (
+      sendMarkdown: (
         chatId: string,
         markdown: string,
         options?: SendOptions,
@@ -584,7 +558,7 @@ export function approvalHandlerFor(
     if (policy === 'deny') {
       const denial = permissionPolicyDenial(input.scope, request.toolName);
       try {
-        await input.channel.sendMarkdown?.(
+        await input.channel.sendMarkdown(
           input.chatId,
           bilingualMarkdown(
             `⛔ **权限策略拒绝**\n\n\`\`\`text\n${policyDenialText(denial)}\n\`\`\``,
@@ -597,7 +571,7 @@ export function approvalHandlerFor(
       }
       return 'rejected';
     }
-    if (!input.approvals || !input.channel.sendCard) return 'cancelled';
+    if (!input.approvals) return 'cancelled';
     const cardRequest: ApprovalRequest = {
       ...request,
       id: `approval-${randomUUID().replaceAll('-', '')}`,
@@ -610,7 +584,6 @@ export function approvalHandlerFor(
         input.chatId,
         renderApprovalCard({
           id: cardRequest.id,
-          ...(cardRequest.callId === undefined ? {} : { callId: cardRequest.callId }),
           toolName: cardRequest.toolName,
           reason: cardRequest.reason,
           ...(cardRequest.toolInput === undefined ? {} : { toolInput: cardRequest.toolInput }),
@@ -641,7 +614,7 @@ export function questionHandlerFor(
   input: {
     questions: QuestionRegistry | undefined;
     channel: {
-      sendCard?: (
+      sendCard: (
         chatId: string,
         card: object,
         options?: SendOptions,
@@ -654,7 +627,7 @@ export function questionHandlerFor(
   },
 ): (question: QuestionCardInput, signal?: AbortSignal) => Promise<string | string[] | undefined> {
   return async (question, signal) => {
-    if (!input.questions || !input.channel.sendCard) return undefined;
+    if (!input.questions) return undefined;
     const { id, promise } = input.questions.register(input.scope, {
       kind: question.kind,
       question: question.question,

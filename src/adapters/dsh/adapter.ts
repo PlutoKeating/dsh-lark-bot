@@ -1,8 +1,6 @@
 import { spawn } from 'cross-spawn';
-import { createInterface } from 'node:readline';
 import type { ChildProcess } from 'node:child_process';
 import { checkDshAvailability } from './availability.js';
-import { plainOutputEvent, translateDshLine } from './translate.js';
 import type {
   AgentAdapter,
   AgentAvailability,
@@ -19,6 +17,7 @@ export interface DshAdapterOptions {
 
 type DshChild = ChildProcess;
 
+/** One official `dsh --profile headless` process per message; the guardian's last resort in safe mode. */
 export class DshAdapter implements AgentAdapter {
   readonly id = 'dsh';
   readonly displayName = 'DeepSeek Harness';
@@ -119,57 +118,36 @@ async function* createEventStream(
     return;
   }
 
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-  const plainLines: string[] = [];
-  let emittedProtocol = false;
-  let terminalEmitted = false;
-
-  for await (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const events = translateDshLine(trimmed);
-    if (events.length > 0) {
-      emittedProtocol = true;
-      for (const event of events) {
-        if (event.type === 'done' || event.type === 'error') terminalEmitted = true;
-        yield event;
-      }
-    } else {
-      plainLines.push(trimmed);
-    }
-  }
+  let output = '';
+  child.stdout.setEncoding('utf8');
+  for await (const chunk of child.stdout) output += String(chunk);
 
   const exitCode = await waitForExitResult(child, 0).then((value) => value.code);
   const runtimeError = getError();
 
-  if (!terminalEmitted) {
-    if (exitCode !== null && exitCode !== 0) {
-      const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
-      const detail = stderr ? `: ${stderr.slice(0, 500)}` : '';
-      yield {
-        type: 'error',
-        message: `dsh exited with code ${exitCode}${detail}`,
-        terminationReason: 'failed',
-      };
-      return;
-    }
-
-    if (runtimeError) {
-      yield {
-        type: 'error',
-        message: `dsh runtime error: ${runtimeError.message}`,
-        terminationReason: 'failed',
-      };
-      return;
-    }
-
-    if (emittedProtocol) {
-      yield { type: 'done', sessionId: system.sessionId, terminationReason: 'normal' };
-    } else {
-      yield* plainOutputEvent(plainLines.join('\n'));
-      yield { type: 'done', sessionId: system.sessionId, terminationReason: 'normal' };
-    }
+  if (exitCode !== null && exitCode !== 0) {
+    const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+    const detail = stderr ? `: ${stderr.slice(0, 500)}` : '';
+    yield {
+      type: 'error',
+      message: `dsh exited with code ${exitCode}${detail}`,
+      terminationReason: 'failed',
+    };
+    return;
   }
+
+  if (runtimeError) {
+    yield {
+      type: 'error',
+      message: `dsh runtime error: ${runtimeError.message}`,
+      terminationReason: 'failed',
+    };
+    return;
+  }
+
+  const answer = output.trim();
+  if (answer) yield { type: 'final_text', content: answer };
+  yield { type: 'done', sessionId: system.sessionId, terminationReason: 'normal' };
 }
 
 async function waitForExitResult(

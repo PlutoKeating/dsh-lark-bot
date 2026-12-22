@@ -91,14 +91,3 @@ export async function saveGuardianState(
   await mkdir(dirname(file), { recursive: true });
   await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 }
-
-/** Mutate a copy of the state and persist it; used for small updates. */
-export async function updateGuardianState(
-  file: string,
-  state: GuardianState,
-  patch: Partial<GuardianState>,
-): Promise<GuardianState> {
-  const next: GuardianState = { ...state, ...patch };
-  await saveGuardianState(file, next);
-  return next;
-}

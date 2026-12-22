@@ -20,6 +20,7 @@ import {
   type WizardOption,
 } from '../card/config-cards.js';
 import { bilingualMarkdown } from '../card/i18n.js';
+import { settleCard } from '../card/settled-card.js';
 
 export type ConfigWizardFlowId =
   | 'provider-add'
@@ -47,13 +48,41 @@ export interface ConfigWizardContext {
   resolveDefaultModel?: () => Promise<string | undefined>;
   /** Persist the admin default into the bridge profile preferences. */
   setDefaultModelPreference?: (model: string) => Promise<void>;
-  requestSecret?: (reference: string, purpose: string) => Promise<void>;
+  requestSecret?: (reference: string) => Promise<void>;
+  /** The card that was tapped: it turns into the next one instead of leaving a trail of cards. */
+  cardMessageId?: string;
 }
 
 type StepAnswer = string | string[] | undefined;
 
 async function sendWizardMarkdown(ctx: ConfigWizardContext, markdown: string): Promise<void> {
   await ctx.channel.sendMarkdown(ctx.chatId, bilingualMarkdown(markdown, configEnglish(markdown)));
+}
+
+/** Show a card in place of the tapped one, or below when there is none. False when neither worked. */
+async function presentCard(ctx: ConfigWizardContext, card: object): Promise<boolean> {
+  if (ctx.cardMessageId) {
+    try {
+      await ctx.channel.updateCard(ctx.cardMessageId, card);
+      return true;
+    } catch (error) {
+      // The tapped card may have been recalled meanwhile.
+      log.warn('wizard', 'card-update-failed', { scope: ctx.scope, error });
+    }
+  }
+  try {
+    await ctx.channel.sendCard(ctx.chatId, card);
+    return true;
+  } catch (error) {
+    log.warn('wizard', 'card-send-failed', { scope: ctx.scope, error });
+    return false;
+  }
+}
+
+/** End the conversation with its result on the tapped card, or in a message when there is no card to use. */
+async function conclude(ctx: ConfigWizardContext, markdown: string): Promise<void> {
+  const shown = await settleCard(ctx.channel, ctx.cardMessageId, { zh: markdown, en: configEnglish(markdown) });
+  if (!shown) await sendWizardMarkdown(ctx, markdown);
 }
 
 export interface WizardFlowStep {
@@ -264,7 +293,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
         baseURL: asString(data['base-url'])!,
         models,
       });
-      if (apiKeyEnv) await ctx.requestSecret?.(apiKeyEnv, 'Configure the new provider credential');
+      if (apiKeyEnv) await ctx.requestSecret?.(apiKeyEnv);
       const credentialNote = apiKeyEnv
         ? `凭据引用 \`${apiKeyEnv}\` 已关联，安全表单已请求`
         : '尚未关联凭据';
@@ -599,11 +628,11 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
       },
     ],
     summary: (_ctx, data) =>
-      Promise.resolve(`凭据引用：\`${asString(data.ref)}\`\n值：将通过安全表单采集`),
+      Promise.resolve(`凭据引用：\`${asString(data.ref)}\``),
     execute: async (ctx, data) => {
       const ref = asString(data.ref)!;
-      await ctx.requestSecret?.(ref, 'Configure a dsh provider credential');
-      return `已为凭据 \`${ref}\` 请求安全表单；值不会进入 Agent 上下文。`;
+      await ctx.requestSecret?.(ref);
+      return '👇 在下面的卡片里填写密钥';
     },
   },
 
@@ -655,11 +684,11 @@ async function nextPendingStep(
   return steps.length;
 }
 
-async function renderCurrentStep(ctx: ConfigWizardContext, state: WizardState): Promise<void> {
+async function renderCurrentStep(ctx: ConfigWizardContext, state: WizardState, problem?: string): Promise<void> {
   const flow = FLOWS[state.flow as ConfigWizardFlowId];
   if (!flow) {
     ctx.wizards.clear(ctx.scope);
-    await sendWizardMarkdown(ctx, '⚠️ 未知的向导流程，已取消。');
+    await conclude(ctx, '⚠️ 未知的向导流程，已取消。');
     return;
   }
   const steps = await flow.steps(ctx);
@@ -669,87 +698,47 @@ async function renderCurrentStep(ctx: ConfigWizardContext, state: WizardState): 
     return;
   }
   const options = await stepOptions(step, ctx, state.data);
-  if (step.kind === 'options' && options) {
-    if (ctx.channel.sendCard) {
-      try {
-        await ctx.channel.sendCard(
-          ctx.chatId,
-          renderWizardOptionsCard({
-            flow: flow.id,
-            step: state.step,
-            question: step.question,
-            options,
-            ...(step.hint === undefined ? {} : { hint: step.hint }),
-          }),
-        );
-        return;
-      } catch (error) {
-        log.warn('wizard', 'card-send-failed', {
-          flow: flow.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-    const labels = options.map((option) => `\`${option.label}\``).join('、');
-    await sendWizardMarkdown(
-      ctx,
-      `【${flow.title}】${step.question}\n\n${labels}\n\n（当前环境不支持交互卡片，请用文字命令完成该操作）`,
-    );
-    return;
-  }
-  if (ctx.channel.sendCard) {
-    try {
-      await ctx.channel.sendCard(
-        ctx.chatId,
-        renderWizardTextStepCard({
-          flow: flow.id,
-          step: state.step,
-          question: step.question,
-          ...(step.optional === true ? {} : { required: true }),
-          ...(step.placeholder === undefined ? {} : { placeholder: step.placeholder }),
-          ...(step.hint === undefined ? {} : { hint: step.hint }),
-        }),
-      );
-      return;
-    } catch (error) {
-      log.warn('wizard', 'card-send-failed', {
-        flow: flow.id,
-        error: error instanceof Error ? error.message : String(error),
+  const common = {
+    flow: flow.id,
+    step: state.step,
+    question: step.question,
+    ...(step.hint === undefined ? {} : { hint: step.hint }),
+    ...(problem === undefined ? {} : { problem }),
+  };
+  const card = step.kind === 'options' && options
+    ? renderWizardOptionsCard({ ...common, options })
+    : renderWizardTextStepCard({
+        ...common,
+        ...(step.optional === true ? {} : { required: true }),
+        ...(step.placeholder === undefined ? {} : { placeholder: step.placeholder }),
       });
-    }
-  }
+  if (await presentCard(ctx, card)) return;
   await sendWizardMarkdown(
     ctx,
-    `【${flow.title}】${step.question}\n\n（当前环境不支持交互卡片，请用文字命令完成该操作）`,
+    [
+      `【${flow.title}】${step.question}`,
+      ...(options ? [options.map((option) => `\`${option.label}\``).join('、')] : []),
+      '（当前环境不支持交互卡片，请用文字命令完成该操作）',
+    ].join('\n\n'),
   );
 }
 
+async function renderConfirmation(ctx: ConfigWizardContext, state: WizardState, flow: WizardFlow): Promise<void> {
+  const summary = await flowSummary(ctx, flow, state.data);
+  const card = renderWizardConfirmStepCard({ flow: flow.id, step: state.step, summary });
+  if (!await presentCard(ctx, card)) await sendWizardMarkdown(ctx, `【确认】\n\n${summary}`);
+}
+
 async function finalize(ctx: ConfigWizardContext, state: WizardState, flow: WizardFlow): Promise<void> {
+  ctx.wizards.clear(ctx.scope);
   if (flow.requireAdmin && !ctx.accessManager.isAdmin(ctx.senderId)) {
-    ctx.wizards.clear(ctx.scope);
-    await sendWizardMarkdown(ctx, '仅管理员可执行该操作，向导已取消。');
+    await conclude(ctx, '仅管理员可执行该操作，向导已取消。');
     return;
   }
   try {
-    const text = await flow.execute(ctx, state.data);
-    ctx.wizards.clear(ctx.scope);
-    await sendWizardMarkdown(ctx, text);
-    if (flow.requireAdmin && ctx.channel.sendCard) {
-      try {
-        await showConfigHub(ctx);
-      } catch (error) {
-        // The write already succeeded; a hub refresh failure must not surface
-        // as a failed operation.
-        await sendWizardMarkdown(
-          ctx,
-          `（管理卡片刷新失败：${error instanceof Error ? error.message : String(error)}）`,
-        );
-      }
-    }
+    await conclude(ctx, await flow.execute(ctx, state.data));
   } catch (error) {
-    ctx.wizards.clear(ctx.scope);
-    const message = error instanceof Error ? error.message : String(error);
-    await sendWizardMarkdown(ctx, `⚠️ 操作失败：${message}`);
+    await conclude(ctx, `⚠️ 操作失败：${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -783,14 +772,12 @@ async function storeAnswerAndAdvance(
       answer = step.parse(rawAnswer ?? '', state.data);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      await sendWizardMarkdown(ctx, `⚠️ ${message}，请重新填写：`);
-      await renderCurrentStep(ctx, state);
+      await renderCurrentStep(ctx, state, message);
       return;
     }
   }
   if (answer === undefined && !step.optional) {
-    await sendWizardMarkdown(ctx, '⚠️ 该项不能为空，请重新填写：');
-    await renderCurrentStep(ctx, state);
+    await renderCurrentStep(ctx, state, '该项不能为空');
     return;
   }
   state.data = { ...state.data, [step.key]: answer };
@@ -798,19 +785,7 @@ async function storeAnswerAndAdvance(
   ctx.wizards.set(ctx.scope, state);
   if (state.step >= steps.length) {
     if (flow!.confirm) {
-      const summary = await flowSummary(ctx, flow!, state.data);
-      if (ctx.channel.sendCard) {
-        await ctx.channel.sendCard(
-          ctx.chatId,
-          renderWizardConfirmStepCard({
-            flow: flow!.id,
-            step: state.step,
-            summary,
-          }),
-        );
-      } else {
-        await sendWizardMarkdown(ctx, `【确认】\n\n${summary}`);
-      }
+      await renderConfirmation(ctx, state, flow!);
       return;
     }
     await finalize(ctx, state, flow!);
@@ -828,8 +803,15 @@ export async function handleWizardCardAction(
   const flowId = value.flow as ConfigWizardFlowId;
   const step = typeof value.step === 'number' ? value.step : Number(value.step);
   const state = ctx.wizards.get(ctx.scope);
-  if (!state || state.flow !== flowId || state.step !== step) {
-    await sendWizardMarkdown(
+  if (state?.flow === flowId && state.step !== step) {
+    // A second tap that raced the card's update: show where the wizard is, never answer or execute for it.
+    const flow = FLOWS[flowId];
+    if (state.step < (await flow.steps(ctx)).length) await renderCurrentStep(ctx, state);
+    else await renderConfirmation(ctx, state, flow);
+    return;
+  }
+  if (!state || state.flow !== flowId) {
+    await conclude(
       ctx,
       '⚠️ 该向导已失效或已过期（30 分钟无操作自动取消），请重新发起。',
     );
@@ -837,7 +819,7 @@ export async function handleWizardCardAction(
   }
   if (value.cancel !== undefined) {
     ctx.wizards.clear(ctx.scope);
-    await sendWizardMarkdown(ctx, '已取消。');
+    await conclude(ctx, '已取消。');
     return;
   }
   if (value.confirm !== undefined) {
@@ -848,11 +830,11 @@ export async function handleWizardCardAction(
     const flow = FLOWS[flowId];
     const steps = await flow.steps(ctx);
     const options = await stepOptions(steps[step], ctx, state.data);
-    const index = Number(value.choose);
+    // A dropdown reports the chosen index as its option.
+    const index = Number(value.choose === 'option' ? value.option : value.choose);
     const option = options?.[index];
     if (!option) {
-      await sendWizardMarkdown(ctx, '⚠️ 选项已失效，请重新选择。');
-      await renderCurrentStep(ctx, state);
+      await renderCurrentStep(ctx, state, '选项已失效，请重新选择。');
       return;
     }
     await storeAnswerAndAdvance(ctx, state, option.value);
@@ -875,19 +857,7 @@ export async function showConfigHub(ctx: ConfigWizardContext): Promise<void> {
   const currentSelection = currentRoute
     ? `${currentRoute.provider}/${currentRoute.model}`
     : currentModel;
-  if (ctx.channel.sendCard) {
-    try {
-      await ctx.channel.sendCard(
-        ctx.chatId,
-        renderConfigHubCard({ providers, defaultSelection, currentModel, currentSelection }),
-      );
-      return;
-    } catch (error) {
-      log.warn('wizard', 'hub-card-send-failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
+  if (await presentCard(ctx, renderConfigHubCard({ providers, defaultSelection, currentModel, currentSelection }))) return;
   const lines = providers.map((provider) => {
     const models = provider.models.map((model) => model.id).join(', ') || '(无)';
     return `- **${provider.id}**（${provider.displayName}）· ${provider.credentialReady ? '凭据就绪' : '凭据缺失'}：${models}`;
@@ -898,52 +868,42 @@ export async function showConfigHub(ctx: ConfigWizardContext): Promise<void> {
   );
 }
 
+/** Refresh the hub after a change; the result is a toast on the tapped card, or a message without one. */
+async function changed(ctx: ConfigWizardContext, markdown: string): Promise<string | undefined> {
+  const tapped = ctx.cardMessageId !== undefined;
+  if (!tapped) await sendWizardMarkdown(ctx, markdown);
+  await showConfigHub(ctx);
+  return tapped ? markdown : undefined;
+}
+
 /** Route a hub card action whose `value.cmd === 'cfg'`. */
 export async function handleConfigHubAction(
   action: string,
   ctx: ConfigWizardContext,
   value: Record<string, unknown> = {},
-): Promise<void> {
+): Promise<string | undefined> {
   switch (action) {
     case 'refresh':
       await showConfigHub(ctx);
       return;
-    case 'dismiss':
-      return;
     case 'model-use-direct': {
-      const provider = typeof value.provider === 'string' ? value.provider : '';
-      const model = typeof value.model === 'string' ? value.model : '';
-      const selection = provider ? `${provider}/${model}` : model;
+      const selection = String(value.option);
       let route = await ctx.dshConfig.resolveModelRoute(selection);
       if (!route) {
-        const defaultSelection = await ctx.dshConfig.defaultModelSelection();
-        if (defaultSelection?.provider === provider && defaultSelection.model === model) {
-          route = defaultSelection;
-        }
+        const fallback = await ctx.dshConfig.defaultModelSelection();
+        if (fallback && `${fallback.provider}/${fallback.model}` === selection) route = fallback;
       }
-      if (!route) {
-        await sendWizardMarkdown(ctx, '⚠️ 该模型已不可用，请刷新后重试。');
-        return;
-      }
+      if (!route) return changed(ctx, '⚠️ 该模型已不可用，请刷新后重试。');
       const qualified = `${route.provider}/${route.model}`;
       ctx.models.set(ctx.scope, qualified);
-      await sendWizardMarkdown(
-        ctx,
-        `已热切换当前会话模型：\`${qualified}\`（下一轮消息生效，上下文保留）。`,
-      );
-      await showConfigHub(ctx);
-      return;
+      return changed(ctx, `已切换到 \`${qualified}\`，下一条消息生效，上下文保留。`);
     }
     case 'model-reset':
       ctx.models.clear(ctx.scope);
-      {
-        const restored = (await ctx.resolveDefaultModel?.()) ?? ctx.defaultModel;
-      await sendWizardMarkdown(
-        ctx,
-          `已恢复默认模型：\`${restored}\`（下一轮消息生效，上下文保留）。`,
-      );
-      }
-      await showConfigHub(ctx);
+      return changed(ctx, `已恢复默认模型 \`${(await ctx.resolveDefaultModel?.()) ?? ctx.defaultModel}\`，下一条消息生效。`);
+    case 'manage':
+      if (typeof value.option !== 'string' || !Object.hasOwn(FLOWS, value.option)) return;
+      await beginWizard(ctx, value.option as ConfigWizardFlowId);
       return;
     case 'provider-add':
     case 'provider-update':

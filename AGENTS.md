@@ -26,7 +26,6 @@
 | `scripts/` | 构建、发布、兼容性探测、上游与仿冒仓库巡检脚本 | 长期 |
 | `release-highlights/` | 各版本亮点 Markdown | 长期 |
 | `reference/` | 上游与同类项目的只读克隆（各自带 `.git`，被 `reference/.gitignore` 全部忽略） | 本地参考缓存，可随时重克隆 |
-| `examples/` | 目前只有 `.gitkeep` | 长期 |
 | `dist/` | `pnpm build`（tsup）产物，npm 包 `files` 里发布的就是它 | 构建生成，已忽略，不手改 |
 | `node_modules/` | pnpm 依赖 | 安装生成，已忽略 |
 

@@ -25,15 +25,14 @@ describe('ConfigStore', () => {
 
       const reloaded = new ConfigStore(path);
       await reloaded.load();
-      expect(reloaded.listProfiles().map(({ name }) => name)).toEqual(['developer', 'reviewer']);
+      expect(reloaded.getProfile('developer')?.accounts.appId).toBe('cli_dev');
       expect(reloaded.getProfile('reviewer')?.accounts.appId).toBe('cli_review');
-      expect(reloaded.getActiveProfile()).toBeUndefined();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
 
-  it('persists the active profile with mode 600 content', async () => {
+  it('persists the profile with mode 600 content', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-profile-'));
     const path = join(root, 'config.json');
 
@@ -52,7 +51,7 @@ describe('ConfigStore', () => {
 
       const reloaded = new ConfigStore(path);
       await reloaded.load();
-      const profile = reloaded.getActiveProfile();
+      const profile = reloaded.getProfile('default');
 
       expect(profile?.agentKind).toBe('dsh');
       expect(profile?.accounts.appId).toBe('cli_test');

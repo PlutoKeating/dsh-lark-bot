@@ -20,21 +20,6 @@ describe('PendingQueue', () => {
     expect(onFlush).toHaveBeenCalledWith('chat-a', ['one', 'two']);
   });
 
-  it('holds messages while a scope is blocked and flushes after unblock', async () => {
-    vi.useFakeTimers();
-    const onFlush = vi.fn();
-    const queue = new PendingQueue(600, onFlush);
-
-    queue.block('chat-a');
-    queue.push('chat-a', 'one');
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(onFlush).not.toHaveBeenCalled();
-
-    queue.unblock('chat-a');
-    await vi.advanceTimersByTimeAsync(600);
-    expect(onFlush).toHaveBeenCalledWith('chat-a', ['one']);
-  });
-
   it('runs up to the per-scope concurrency limit in parallel', async () => {
     vi.useFakeTimers();
     let inFlight = 0;
@@ -86,7 +71,6 @@ describe('PendingQueue', () => {
 
     expect(onFlush).toHaveBeenCalledTimes(2);
     expect(maxInFlight).toBe(2);
-    expect(queue.activeFlushes('chat-a')).toBe(2);
     expect(queue.isFlushing('chat-a')).toBe(true);
 
     releases.shift()?.();

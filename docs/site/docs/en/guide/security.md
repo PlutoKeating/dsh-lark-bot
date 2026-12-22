@@ -9,12 +9,12 @@ The bot can read and write files and run commands on your computer, so decide wh
 
 ## Four permission levels
 
-Send “menu” and press Permissions. You can change this conversation or the global default. Only admins can do this. Changes apply immediately, including to a running task.
+Send “menu” and pick Permissions under More. You can change this conversation or the global default. Only admins can do this. Changes apply immediately, including to a running task.
 
 | Permission | Plan approval | Approval for each action | File sandbox |
 | --- | --- | --- | --- |
 | Ask every time (default) | Required | Asks you about risky actions | On |
-| Auto-allow tools | Required | Approved automatically | On |
+| Allow automatically | Required | Approved automatically | On |
 | Always deny | Tools are blocked | Tools are blocked | On |
 | Bypass all permissions | Skipped | Skipped | Off |
 
@@ -38,9 +38,9 @@ If you need it:
 
 With “Ask every time”, the bot shows a plan first and begins only after you approve it. For a risky command it sends another card with the tool, its arguments and the reason.
 
-- “Allow once” covers that one action.
+- “Allow” covers that one action.
 - After a rejection, the bot drops the action and finds another way that fits your request.
-- The option to allow everything from now on switches this conversation to “Bypass all permissions” and needs an admin.
+- “Never ask again here” switches this conversation to “Bypass all permissions” and needs an admin.
 
 Approval cards in a group are visible to its members, and any member who can use the bot can press the buttons. Keep sensitive work in a direct chat.
 
@@ -76,7 +76,7 @@ If you have never scanned a code and only supplied app credentials through envir
 
 On Linux and macOS, only your system account can read these files.
 
-When you add a model key with `/key set` or from Model in the console, a password form opens. What you enter travels through Feishu or Lark to your computer. It is not sent to the model or written to sessions, logs or diagnostics. Never paste a key straight into the chat.
+When you add a model key with `/key set` or from Switch model in the console, a password form opens. What you enter travels through Feishu or Lark to your computer. It is not sent to the model or written to sessions, logs or diagnostics. Never paste a key straight into the chat.
 
 ## Download only from official channels
 

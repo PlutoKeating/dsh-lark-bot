@@ -1,4 +1,4 @@
-import type { DshModelEntry, DshProviderSummary } from '../config/dsh-config.js';
+import type { DshModelEntry } from '../config/dsh-config.js';
 import {
   DEEPSEEK_PROVIDER,
   SUPPORTED_PI_AI_PROTOCOLS,
@@ -56,22 +56,6 @@ function requireAdmin(ctx: CommandContext): boolean {
 
 function formatModel(model: { id: string; name: string | undefined }): string {
   return model.name ? `\`${model.id}\` (${model.name})` : `\`${model.id}\``;
-}
-
-function credentialLabel(provider: DshProviderSummary): string {
-  if (provider.credentialReady) return '凭据就绪';
-  return provider.credentialRef === undefined ? '未配置凭据' : '凭据缺失';
-}
-
-function formatProviders(providers: readonly DshProviderSummary[]): string {
-  const lines = providers.map((provider) => {
-    const state = provider.configured ? '已配置' : '未配置';
-    const models = provider.models.length > 0
-      ? provider.models.map((model) => model.id).join(', ')
-      : '(无)';
-    return `- **${provider.id}** (${provider.displayName}) — ${state} · ${credentialLabel(provider)}\n  models: ${models}`;
-  });
-  return lines.join('\n');
 }
 
 async function resolveModelSelection(
@@ -211,35 +195,6 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
   }
 
   await reply(ctx, '未知 `/model` 子命令，请使用 use / default / reset / add / remove。', 'Unknown `/model` subcommand. Use use / default / reset / add / remove.');
-}
-
-export async function handleProviders(_args: string, ctx: CommandContext): Promise<void> {
-  const providers = await ctx.dshConfig.listProviders();
-  const dshDefault = await ctx.dshConfig.defaultModelSelection();
-  await reply(
-    ctx,
-    [
-      '**dsh 已配置 providers**',
-      '',
-      ...formatProviders(providers).split('\n'),
-      '',
-      `dsh 默认模型：${dshDefault ? `\`${dshDefault.model}\`（provider \`${dshDefault.provider}\`）` : '(未设置)'}`,
-      '',
-      '管理：`/provider add|update|remove`、`/model add|remove`、`/key set|remove`（需管理员）',
-    ].join('\n'),
-    [
-      '**Configured dsh providers**',
-      '',
-      ...providers.flatMap((provider) => [
-        `- **${provider.id}** (${provider.displayName}) — ${provider.configured ? 'configured' : 'not configured'} · ${provider.credentialReady ? 'credential ready' : provider.credentialRef === undefined ? 'credential not configured' : 'credential missing'}`,
-        `  models: ${provider.models.length > 0 ? provider.models.map((model) => model.id).join(', ') : '(none)'}`,
-      ]),
-      '',
-      `dsh default model: ${dshDefault ? `\`${dshDefault.model}\` (provider \`${dshDefault.provider}\`)` : '(not set)'}`,
-      '',
-      'Manage: `/provider add|update|remove`, `/model add|remove`, `/key set|remove` (admin required)',
-    ].join('\n'),
-  );
 }
 
 export async function handleProvider(args: string, ctx: CommandContext): Promise<void> {

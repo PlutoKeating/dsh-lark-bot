@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { discoverDshBin, resolveDshHome } from '../../config/dsh-runtime.js';
 import { DshSettingsStore, stringifyModelRows } from '../../config/dsh-settings-store.js';
 import { writeFileAtomic } from '../../platform/atomic-write.js';
-import { ownExportsSubpath, type OwnPackageInfo } from './own-package.js';
+import type { OwnPackageInfo } from './own-package.js';
 
 /**
  * Profiles the bridge generates inside the user's dsh home. Everything except
@@ -121,22 +121,14 @@ const BRIDGE_TOOLS: ReadonlyArray<{ id: string; subpath: string; config: readonl
   },
 ];
 
-/**
- * Rows for the bridge skill and callback tools. A row appears only when the
- * linked package exports its entry point, so a rolled-back package still boots.
- */
-export function bridgeRows(
-  own: OwnPackageInfo,
-  options: { tools: boolean; exclude?: readonly string[] },
-): string[] {
-  const lines: string[] = [];
-  if (ownExportsSubpath(own, 'skill')) {
-    lines.push('- insert:', '    - id: lark-skill', `      name: '${own.name}/skill'`, '');
-  }
-  if (!options.tools) return lines;
-  for (const tool of BRIDGE_TOOLS) {
-    if (options.exclude?.includes(tool.id) || !ownExportsSubpath(own, tool.subpath)) continue;
-    lines.push(
+/** The bridge skill, and the callback tools where a bridge is there to answer them. */
+export function bridgeRows(own: OwnPackageInfo, options: { tools: boolean }): string[] {
+  return [
+    '- insert:',
+    '    - id: lark-skill',
+    `      name: '${own.name}/skill'`,
+    '',
+    ...(options.tools ? BRIDGE_TOOLS : []).flatMap((tool) => [
       '- insert:',
       `    - id: ${tool.id}`,
       `      name: '${own.name}/${tool.subpath}'`,
@@ -144,9 +136,8 @@ export function bridgeRows(
       ...tool.config.map((line) => `        ${line}`),
       '        token: !!js process.env.DSH_LARK_NOTIFY_TOKEN',
       '',
-    );
-  }
-  return lines;
+    ]),
+  ];
 }
 
 /**

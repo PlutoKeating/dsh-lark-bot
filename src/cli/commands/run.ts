@@ -26,7 +26,7 @@ import {
 } from '../../bot/notification-preference-store.js';
 import { ReplyPolicyStore } from '../../bot/reply-policy-store.js';
 import { ExecutionModeStore } from '../../bot/execution-mode-store.js';
-import { LanguagePolicyStore } from '../../bot/language-policy-store.js';
+import { defaultLanguagePolicy, LanguagePolicyStore } from '../../bot/language-policy-store.js';
 import { startChannel, type QueuedMessage } from '../../bridge/channel.js';
 import { adaptLarkChannel } from '../../bridge/lark-channel.js';
 import { presentFollowUp, runAgentBatch, type RunFlowInput } from '../../bridge/run-flow.js';
@@ -246,7 +246,10 @@ export async function startBridgeEngine(
   const notificationSinks = new OutboundSinkRegistry(notificationChannels);
   const replyPolicies = new ReplyPolicyStore(paths.replyPoliciesFile(profileName));
   const executionModes = new ExecutionModeStore(paths.executionModesFile(profileName));
-  const languagePolicies = new LanguagePolicyStore(paths.languagePoliciesFile(profileName));
+  const languagePolicies = new LanguagePolicyStore(
+    paths.languagePoliciesFile(profileName),
+    defaultLanguagePolicy(activeProfile.tenant),
+  );
   const updateHandoff = new GuardianUpdateHandoff({
     file: paths.profilePath(profileName, 'guardian', 'update.json'),
     packageName: ownPackageInfo().name,
@@ -275,27 +278,7 @@ export async function startBridgeEngine(
   // message accepted after connect then belongs only to the live path and
   // cannot be pushed once more by the startup replay.
   const jobRecovery = await prepareDurableJobRecovery(jobs);
-  // Schema 1 keyed a scope by its execution cwd, which could be a generated
-  // worktree. Prefer the legacy worktree's verified owning repository: old
-  // `/cd B` could update WorkspaceStore while still reusing A's scope-only
-  // worktree. Keep the current pointer on B, but correctly bind that session
-  // to A so each project can recover independently under schema 2.
-  for (const scope of sessions.legacyScopeIds()) {
-    const legacyCwd = sessions.legacyWorkspaceCwd(scope);
-    const legacyBase = await worktreeManager.legacyWorkspaceBase(scope);
-    const canonicalCwd = legacyBase ?? workspaces.cwdFor(scope) ?? defaultWorkspace;
-    // Rebind archives before committing schema 2. If any archive I/O fails,
-    // schema 1 remains durable and the whole idempotent migration retries on
-    // the next boot rather than losing its only retry marker.
-    if (legacyCwd !== undefined) {
-      await archiver.rebindWorkspaceCwd(scope, legacyCwd, canonicalCwd);
-    }
-    sessions.adoptLegacyWorkspace(scope, canonicalCwd);
-  }
 
-  if (process.env.DSH_LARK_ADAPTER?.trim() === 'web') {
-    log.warn('cli', 'web-adapter-removed', { using: 'sdk', reason: 'dsh 0.3 has no Web API for this' });
-  }
   const adapter =
     options.adapter ??
     (await buildAgentAdapter(env, {
@@ -331,6 +314,10 @@ export async function startBridgeEngine(
   let defaultScopeConcurrency = env.scopeConcurrency;
   let defaultNotificationPreference = notificationPreferenceFor(env.notificationDefault);
   let streaming: StreamingChannel | undefined;
+  const liveChannel = (): StreamingChannel => {
+    if (!streaming) throw new Error('bridge channel is not ready');
+    return streaming;
+  };
   let larkChannel: LarkChannel | undefined;
   const notificationDispatcher = new NotificationDispatcher({
     preferences: notificationPreferences,
@@ -339,16 +326,14 @@ export async function startBridgeEngine(
       : {}),
     scopeDirectory,
     send: async (chatId, markdown, options) => {
-      if (!streaming) throw new Error('bridge channel is not ready');
-      await streaming.sendMarkdown(chatId, markdown, options);
+      await liveChannel().sendMarkdown(chatId, markdown, options);
     },
     sinks: notificationSinks,
   });
   const replyDispatcher = new ReplyDispatcher({
     policies: replyPolicies,
     send: async (chatId, markdown, options) => {
-      if (!streaming) throw new Error('bridge channel is not ready');
-      await streaming.sendMarkdown(chatId, markdown, options);
+      await liveChannel().sendMarkdown(chatId, markdown, options);
     },
   });
   const notifyToken = generateNotifyToken();
@@ -357,8 +342,7 @@ export async function startBridgeEngine(
     token: notifyToken,
     resolve: (message) => resolveNotifyDestination(message, scopeDirectory, sessions),
     send: async (destination, payload) => {
-      if (!streaming) throw new Error('bridge channel is not ready');
-      await streaming.sendMarkdown(destination.chatId, payload.text, {
+      await liveChannel().sendMarkdown(destination.chatId, payload.text, {
         ...(destination.threadId ? { threadId: destination.threadId } : {}),
         ...(payload.mentions ? { mentions: payload.mentions } : {}),
       });
@@ -369,11 +353,9 @@ export async function startBridgeEngine(
       questions,
       channel: {
         sendCard: async (chatId, card, options) => {
-          if (!streaming) throw new Error('bridge channel is not ready');
-          if (!streaming.sendCard) throw new Error('bridge channel does not support cards');
-          return streaming.sendCard(chatId, card, options);
+          return liveChannel().sendCard(chatId, card, options);
         },
-        updateCard: async (messageId, card) => { await streaming?.updateCard?.(messageId, card); },
+        updateCard: async (messageId, card) => liveChannel().updateCard(messageId, card),
       },
     }),
     plan: buildPlanHandler({
@@ -383,15 +365,12 @@ export async function startBridgeEngine(
       permissionPolicies,
       channel: {
         sendMarkdown: async (chatId, markdown, options) => {
-          if (!streaming) throw new Error('bridge channel is not ready');
-          await streaming.sendMarkdown(chatId, markdown, options);
+          await liveChannel().sendMarkdown(chatId, markdown, options);
         },
         sendCard: async (chatId, card, options) => {
-          if (!streaming) throw new Error('bridge channel is not ready');
-          if (!streaming.sendCard) throw new Error('bridge channel does not support cards');
-          return streaming.sendCard(chatId, card, options);
+          return liveChannel().sendCard(chatId, card, options);
         },
-        updateCard: async (messageId, card) => { await streaming?.updateCard?.(messageId, card); },
+        updateCard: async (messageId, card) => liveChannel().updateCard(messageId, card),
       },
     }),
     approval: buildApprovalHandler({
@@ -402,15 +381,12 @@ export async function startBridgeEngine(
       onApprovalWaiting: (scope, toolName) => notificationDispatcher.scheduleApprovalReminder(scope, toolName),
       channel: {
         sendCard: async (chatId, card, options) => {
-          if (!streaming) throw new Error('bridge channel is not ready');
-          if (!streaming.sendCard) throw new Error('bridge channel does not support cards');
-          return streaming.sendCard(chatId, card, options);
+          return liveChannel().sendCard(chatId, card, options);
         },
         sendMarkdown: async (chatId, markdown, options) => {
-          if (!streaming) throw new Error('bridge channel is not ready');
-          await streaming.sendMarkdown(chatId, markdown, options);
+          await liveChannel().sendMarkdown(chatId, markdown, options);
         },
-        updateCard: async (messageId, card) => { await streaming?.updateCard?.(messageId, card); },
+        updateCard: async (messageId, card) => liveChannel().updateCard(messageId, card),
       },
     }),
     file: buildFileHandler({
@@ -427,8 +403,7 @@ export async function startBridgeEngine(
       },
       channel: {
         sendFile: async (chatId, fileName, content, options) => {
-          if (!streaming?.sendFile) throw new Error('bridge channel does not support file uploads');
-          await streaming.sendFile(chatId, fileName, content, options);
+          await liveChannel().sendFile(chatId, fileName, content, options);
         },
       },
     }),
@@ -439,8 +414,7 @@ export async function startBridgeEngine(
       actorForSession: (sessionId) => sessionActors.get(sessionId),
       isAdmin: (actor) => accessManager.isAdmin(actor),
       sendCard: async (chatId, card, options) => {
-        if (!streaming?.sendCard) throw new Error('bridge channel does not support cards');
-        return streaming.sendCard(chatId, card, options);
+        return liveChannel().sendCard(chatId, card, options);
       },
     }),
   });
@@ -452,7 +426,6 @@ export async function startBridgeEngine(
       larkChannel,
       message,
       paths.mediaDir(profileName),
-      { maxImageDimension: env.imageMaxDimension },
     );
     return {
       text: [message.content, ...attachments.textFileNotes].filter(Boolean).join('\n\n'),

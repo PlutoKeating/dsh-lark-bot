@@ -74,8 +74,6 @@ export class NotificationChannelStore {
     return true;
   }
 
-  async flush(): Promise<void> { await this.saving; }
-
   private async mutate(fn: () => void): Promise<void> {
     const snapshot = JSON.stringify(this.data, null, 2) + '\n';
     const previous = JSON.stringify(this.data);

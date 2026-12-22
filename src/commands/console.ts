@@ -41,26 +41,34 @@ export async function consoleCard(ctx: CommandContext, page: ConsolePage = 'home
 
 export async function handleMenu(args: string, ctx: CommandContext): Promise<void> {
   const page = CONSOLE_PAGES.find((candidate) => candidate === args.trim()) ?? 'home';
-  await ctx.channel.sendCard?.(ctx.chatId, await consoleCard(ctx, page), { replyTo: ctx.messageId });
+  await ctx.channel.sendCard(ctx.chatId, await consoleCard(ctx, page), { replyTo: ctx.messageId });
 }
 
 /** Feishu reports a card action as failed after three seconds. */
 const ACTION_REPLY_MS = 2_000;
 
 export interface ConsoleActionResult {
-  toast?: { type: 'info' | 'error'; content: string };
+  toast?: { type: 'info' | 'error'; content: string; i18n?: Record<string, string> };
 }
 
 /** Run a console control. The command itself checks who may use it. */
 export async function handleConsoleAction(
-  action: { line?: unknown; page?: unknown; quiet?: unknown },
+  action: { line?: unknown; page?: unknown; quiet?: unknown; menu?: unknown },
   /** Choice from a dropdown or text from the form next to the button. */
   argument: string | undefined,
   ctx: CommandContext,
 ): Promise<ConsoleActionResult> {
+  // The "More" dropdown lists pages by name and commands by their slash.
+  if (action.menu === true) {
+    return handleConsoleAction(
+      argument?.startsWith('/') ? { line: argument, page: action.page } : { page: argument },
+      undefined,
+      ctx,
+    );
+  }
   const page = CONSOLE_PAGES.find((candidate) => candidate === action.page);
   const refresh = async (): Promise<void> => {
-    if (page !== undefined) await ctx.channel.updateCard?.(ctx.messageId, await consoleCard(ctx, page));
+    if (page !== undefined) await ctx.channel.updateCard(ctx.messageId, await consoleCard(ctx, page));
   };
   if (typeof action.line === 'string') {
     const line = [action.line, argument?.replaceAll(/\s+/gu, ' ').trim()].filter(Boolean).join(' ');
@@ -73,7 +81,7 @@ export async function handleConsoleAction(
       const slow = new Promise<'slow'>((resolve) => { setTimeout(resolve, ACTION_REPLY_MS, 'slow').unref(); });
       if (await Promise.race([work, slow]) === 'slow') {
         void work.catch((error: unknown) => log.fail('console', error, { scope: ctx.scope, line }));
-        return { toast: { type: 'info', content: '正在处理，完成后卡片会更新 / Working on it; the card updates when done' } };
+        return { toast: { type: 'info', content: '正在处理，完成后卡片会更新', i18n: { zh_cn: '正在处理，完成后卡片会更新', en_us: 'Working on it; the card updates when done' } } };
       }
       return replies.length > 0 ? { toast: { type: 'info', content: toastText(replies.join(' ')) } } : {};
     }

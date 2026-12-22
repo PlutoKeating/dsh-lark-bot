@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LanguagePolicyStore } from '../../src/bot/language-policy-store.js';
+import { defaultLanguagePolicy, LanguagePolicyStore } from '../../src/bot/language-policy-store.js';
 
 describe('LanguagePolicyStore', () => {
   it('persists CRUD and restores defaults in a 0600 profile file', async () => {
@@ -23,5 +23,14 @@ describe('LanguagePolicyStore', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it('starts in one language per tenant until someone chooses', async () => {
+    const store = new LanguagePolicyStore(':memory:', defaultLanguagePolicy('feishu'));
+    expect(store.get().plain).toBe('zh');
+    await store.set({ plain: 'bilingual' });
+    await store.reset('plain');
+    expect(store.get().plain).toBe('zh');
+    expect(defaultLanguagePolicy('lark').plain).toBe('en');
   });
 });

@@ -27,7 +27,7 @@ async function turn(adapter, prompt, { sessionId, bypass = false, onTool } = {})
       onTool?.(run);
     }
     if (event.type === 'done') result.end = event.terminationReason;
-    if (event.type === 'error') result.error = event.message;
+    if (event.type === 'error') Object.assign(result, { error: event.message, resumeRejected: event.resumeRejected });
   }
   return result;
 }
@@ -49,7 +49,7 @@ try {
   console.log('[probe] sdk session continues in the same and in a new process');
 
   const missing = await turn(adapter, 'Continue the same session.', { sessionId: 'session-missing' });
-  assert.match(missing.error ?? '', /^session resume rejected:/);
+  assert.equal(missing.resumeRejected, true, missing.error);
   console.log('[probe] sdk reports a session it cannot resume');
 
   await expectText(adapter, 'Call lark_ask_user once.', 'ask-ok');
