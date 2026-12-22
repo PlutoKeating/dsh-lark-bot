@@ -12,6 +12,7 @@ export default defineConfig([
       approval: 'src/notify/approval-answerer.ts',
       file: 'src/notify/file-tool.ts',
       secret: 'src/notify/secret-tool.ts',
+      configure: 'src/notify/configure-tool.ts',
       'sdk-server': 'src/adapters/dsh/sdk-server.ts',
       skill: 'src/skill/index.ts',
     },

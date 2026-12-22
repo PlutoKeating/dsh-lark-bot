@@ -8,6 +8,7 @@ import type { AskPayload, AskResult } from './ask-handler.js';
 import type { PlanPayload, PlanResult } from './plan-handler.js';
 import type { ApprovalPayload, ApprovalResult } from './approval-handler.js';
 import type { FilePayload, FileResult } from './file-handler.js';
+import type { ConfigurePayload, ConfigureResult } from './configure-handler.js';
 import type { SecretPayload, SecretResult } from './secret-handler.js';
 
 export interface NotifyMessage {
@@ -78,6 +79,8 @@ export interface NotifyServerDeps {
   /** Optional handler for the `lark_send_file` channel. */
   file?: (payload: FilePayload) => Promise<FileResult>;
   secret?: (payload: SecretPayload, signal?: AbortSignal) => Promise<SecretResult>;
+  /** Optional handler for the `lark_settings` and `lark_configure` tools. */
+  configure?: (payload: ConfigurePayload, signal?: AbortSignal) => Promise<ConfigureResult>;
 }
 
 /**
@@ -97,6 +100,7 @@ export class NotifyServer {
   approvalUrl: string | undefined;
   fileUrl: string | undefined;
   secretUrl: string | undefined;
+  configureUrl: string | undefined;
 
   private parseSession<T extends { sessionId: string }>(body: string): T {
     const payload = JSON.parse(body) as T;
@@ -126,6 +130,7 @@ export class NotifyServer {
         this.approvalUrl = `http://127.0.0.1:${String(address.port)}/approval`;
         this.fileUrl = `http://127.0.0.1:${String(address.port)}/file`;
         this.secretUrl = `http://127.0.0.1:${String(address.port)}/secret`;
+        this.configureUrl = `http://127.0.0.1:${String(address.port)}/configure`;
         resolve();
       });
     });
@@ -333,6 +338,15 @@ export class NotifyServer {
         }
         const result = await waitForHuman((signal) => this.deps.secret!(payload, signal));
         respond(result.ok ? 200 : 400, { ...result });
+        return;
+      }
+      if (req.url === '/configure') {
+        if (!this.deps.configure) { respond(404, { ok: false, error: 'configure channel is not wired' }); return; }
+        const payload = this.parseSession<ConfigurePayload>(body);
+        if (payload.token !== this.token) { respond(401, { ok: false, error: 'invalid token' }); return; }
+        if (!payload.sessionId) { respond(400, { ok: false, error: 'sessionId is required' }); return; }
+        const result = await waitForHuman((signal) => this.deps.configure!(payload, signal));
+        respond(200, { ...result });
         return;
       }
       if (req.url !== '/notify') {

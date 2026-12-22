@@ -5,6 +5,8 @@ export interface ActiveRunHandle {
   workspaceCwd?: string;
   /** Native session once the runtime reported it. */
   sessionId?(): string | undefined;
+  /** Everyone whose messages this run is working on; '' for an unknown sender. */
+  speakers?: Set<string>;
   /** Insert a message between this run's tool calls; undefined when it no longer can. */
   steer?(input: SteerInput): Promise<SteerReceipt | undefined>;
   stop(): Promise<void>;
@@ -18,6 +20,8 @@ export interface ActiveRunHandle {
 export class ActiveRuns {
   private readonly runs = new Map<string, Map<string, ActiveRunHandle>>();
   private readonly waiting = new Set<() => void>();
+  /** Runs somebody stopped instead of letting them finish. */
+  private readonly interrupted = new WeakSet<ActiveRunHandle>();
 
   set(scope: string, handle: ActiveRunHandle): void {
     const scoped = this.runs.get(scope) ?? new Map<string, ActiveRunHandle>();
@@ -62,6 +66,16 @@ export class ActiveRuns {
     }
   }
 
+  /** Waits for the run working in this session. False when somebody stopped it, true when it ended by itself. */
+  async whenEnded(scope: string, sessionId: string): Promise<boolean> {
+    const run = this.list(scope).find((candidate) => candidate.sessionId?.() === sessionId);
+    if (!run) return true;
+    while (this.list(scope).includes(run)) {
+      await new Promise<void>((resolve) => { this.waiting.add(resolve); });
+    }
+    return !this.interrupted.has(run);
+  }
+
   private wake(): void {
     const waiting = [...this.waiting];
     this.waiting.clear();
@@ -74,6 +88,7 @@ export class ActiveRuns {
     if (!scoped || scoped.size === 0) return 0;
     const handles = [...scoped.values()];
     this.runs.delete(scope);
+    for (const handle of handles) this.interrupted.add(handle);
     await Promise.allSettled(handles.map((handle) => handle.stop()));
     this.wake();
     return handles.length;
@@ -84,7 +99,10 @@ export class ActiveRuns {
     const scoped = this.runs.get(scope);
     if (!scoped) return 0;
     const handles = [...scoped.values()].filter((run) => run.workspaceCwd === workspaceCwd);
-    for (const handle of handles) scoped.delete(handle.runId);
+    for (const handle of handles) {
+      scoped.delete(handle.runId);
+      this.interrupted.add(handle);
+    }
     if (scoped.size === 0) this.runs.delete(scope);
     await Promise.allSettled(handles.map((handle) => handle.stop()));
     this.wake();
@@ -97,6 +115,7 @@ export class ActiveRuns {
     const handle = scoped?.get(runId);
     if (!handle) return false;
     scoped?.delete(runId);
+    this.interrupted.add(handle);
     if (scoped?.size === 0) this.runs.delete(scope);
     await handle.stop();
     this.wake();

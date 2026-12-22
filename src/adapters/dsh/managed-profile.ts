@@ -124,6 +124,7 @@ const BRIDGE_TOOLS: ReadonlyArray<{ id: string; subpath: string; config: readonl
   { id: 'lark-notify', subpath: 'notify', config: ['endpoint: !!js process.env.DSH_LARK_NOTIFY_URL'] },
   { id: 'lark-file', subpath: 'file', config: ['endpoint: !!js process.env.DSH_LARK_FILE_URL'] },
   { id: 'lark-secret', subpath: 'secret', config: ['endpoint: !!js process.env.DSH_LARK_SECRET_URL'] },
+  { id: 'lark-configure', subpath: 'configure', config: ['endpoint: !!js process.env.DSH_LARK_CONFIGURE_URL'] },
   { id: 'lark-ask', subpath: 'ask', config: ['endpoint: !!js process.env.DSH_LARK_ASK_URL'] },
   {
     id: 'lark-plan-approval',

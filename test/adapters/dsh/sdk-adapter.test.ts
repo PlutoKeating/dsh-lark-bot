@@ -245,6 +245,24 @@ describe('SdkDshAdapter', () => {
     await adapter.dispose();
   });
 
+  it('moves a running session to another model and back for its next message', async () => {
+    const { adapter, created } = setup();
+    const run = adapter.run(options({ sessionId: 'session-1' }));
+    const client = created[0]!.client;
+    const pro = { provider: 'deepseek-official', model: 'deepseek-v4-pro' };
+    const models = () => client.requests.filter(({ method }) => method === 'lark/model').map(({ params }) => params.model);
+    expect(await adapter.selectModel('unknown', pro)).toBe(false);
+    await running(client);
+    expect(await adapter.selectModel('session-1', pro)).toBe(true);
+    expect(await adapter.selectModel('session-1', pro)).toBe(false);
+    client.endTurn('session-1');
+    expect(await collect(run)).toContainEqual({ type: 'model', ...pro });
+    await finish(adapter.run(options({ runId: 'r2', sessionId: 'session-1' })), client, 2);
+    expect(models()).toEqual(['deepseek-v4-pro', 'deepseek-v4-flash']);
+    expect(created).toHaveLength(1);
+    await adapter.dispose();
+  });
+
   it('maps a subagent session to its conversation', async () => {
     const { adapter, created } = setup();
     const run = adapter.run(options({ sessionId: 'session-1' }));

@@ -47,7 +47,9 @@ export class PermissionControl {
     const { activeRuns, approvals, plans, adapter, store } = this.deps;
     for (const [scope] of activeRuns.entries()) {
       const policy = store.get(scope);
-      if (policy === 'allow' || policy === 'bypass') approvals.settleAll(scope, 'allowed-once');
+      if (policy === 'allow' || policy === 'bypass') {
+        approvals.settleAll(scope, 'allowed-once', { keepGuarded: policy === 'allow' });
+      }
       if (policy === 'bypass') plans.approveAll(scope);
     }
     try {

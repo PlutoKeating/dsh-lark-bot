@@ -1005,7 +1005,7 @@ export class GuardianService {
       sendOptions: { replyTo: msg.messageId },
     });
     // Only silence ends a task: every agent event restarts the window.
-    const watchdog = new IdleWatchdog(timeoutMs);
+    const watchdog = new IdleWatchdog(() => timeoutMs);
     let outcome: 'done' | 'interrupted' | 'error' | 'idle_timeout' = 'done';
     let failure: string | undefined;
     let sawActivity = false;

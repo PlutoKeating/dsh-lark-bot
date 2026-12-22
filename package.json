@@ -41,6 +41,10 @@
       "types": "./dist/secret.d.ts",
       "import": "./dist/secret.js"
     },
+    "./configure": {
+      "types": "./dist/configure.d.ts",
+      "import": "./dist/configure.js"
+    },
     "./sdk-server": {
       "types": "./dist/sdk-server.d.ts",
       "import": "./dist/sdk-server.js"

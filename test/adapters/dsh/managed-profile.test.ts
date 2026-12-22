@@ -150,7 +150,7 @@ describe('bridgeRows', () => {
     const own = await ownPackage('own');
     const { inserted } = parsePatch(bridgeRows(own, { tools: true }).join('\n'));
     expect([...inserted.keys()]).toEqual([
-      'lark-skill', 'lark-notify', 'lark-file', 'lark-secret', 'lark-ask', 'lark-plan-approval',
+      'lark-skill', 'lark-notify', 'lark-file', 'lark-secret', 'lark-configure', 'lark-ask', 'lark-plan-approval',
       'lark-approval-answerer',
     ]);
     for (const [id, row] of inserted) {

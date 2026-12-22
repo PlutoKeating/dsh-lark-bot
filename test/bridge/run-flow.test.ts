@@ -12,6 +12,7 @@ import type { PermissionPolicyStore } from '../../src/bot/permission-policy-stor
 import { PlanApprovalRegistry } from '../../src/bot/plan-approvals.js';
 import { QuestionRegistry } from '../../src/bot/questions.js';
 import {
+  IdleWatchdog,
   approvalHandlerFor,
   questionHandlerFor,
   runAgentBatch,
@@ -1612,4 +1613,21 @@ describe('interim text bubbles (issue #95)', () => {
     expect(fake.messages).toEqual(['The answer.']);
   });
 
+});
+
+describe('IdleWatchdog', () => {
+  it('applies a changed timeout to a task that is already quiet', async () => {
+    vi.useFakeTimers();
+    try {
+      let timeoutMs = 0;
+      const watchdog = new IdleWatchdog(() => timeoutMs);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(watchdog.expired).toBe(false);
+      timeoutMs = 5 * 60_000;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(watchdog.expired).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

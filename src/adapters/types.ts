@@ -1,5 +1,7 @@
 export type AgentEvent =
   | { type: 'system'; sessionId: string | undefined; cwd: string | undefined; model: string | undefined }
+  /** The session continues with another model. */
+  | { type: 'model'; provider: string; model: string }
   | { type: 'text'; delta: string }
   /** The current text segment is complete and can be shown as one message. */
   | { type: 'text_end' }
@@ -48,6 +50,8 @@ export interface ApprovalRequest {
   reason: string | undefined;
   /** Exact arguments already presented for this tool call, when available. */
   toolInput?: unknown;
+  /** Only a person or a full bypass may allow it; approving tools automatically does not. */
+  guarded?: boolean;
   options: readonly ApprovalOption[];
 }
 
@@ -166,6 +170,8 @@ export interface AgentAdapter {
   run(options: AgentRunOptions): AgentRun;
   /** Apply `bypassPermissions` again to every open session, running or idle. */
   refreshPermissions?(): Promise<void>;
+  /** Move an open session to another model from its next step on. False when it stays as it is. */
+  selectModel?(sessionId: string, route: { provider: string; model: string }): Promise<boolean>;
   /** Map a subagent session to the conversation it works for. */
   rootSessionId?(sessionId: string): string;
   /** Observe turns that start without a bridge prompt so their output is not lost. */
