@@ -50,7 +50,7 @@ assert(importer && typeof importer === 'object', 'pnpm lockfile root importer is
 for (const section of ['dependencies', 'peerDependencies', 'devDependencies']) {
   for (const name of Object.keys(packageJson[section] ?? {})) {
     const resolved = importer[section]?.[name]
-      ?? (section === 'peerDependencies' ? importer.dependencies?.[name] : undefined);
+      ?? (section === 'peerDependencies' ? importer.dependencies?.[name] ?? importer.devDependencies?.[name] : undefined);
     assert(resolved !== undefined, `lockfile misses ${section}.${name}`);
   }
 }

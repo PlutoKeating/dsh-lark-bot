@@ -36,7 +36,7 @@ export function buildScheduledTaskScript(
 
   const install = [
     `$inner = '"' + $command + '" ' + $arguments + ' >> "' + $log + '" 2>&1'`,
-    `$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c ' + $inner) -WorkingDirectory $workDir`,
+    `$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/d /s /c "' + $inner + '"') -WorkingDirectory $workDir`,
     `$trigger = New-ScheduledTaskTrigger -AtLogOn`,
     `$settings = New-ScheduledTaskSettingsSet -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`,
     `Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue`,
@@ -152,7 +152,8 @@ export class WindowsTaskServiceController implements ServiceController {
   private async runScript(spec: ServiceSpec, action: WindowsTaskAction) {
     const script = this.scriptPath(spec, action);
     if (this.scriptDir) await mkdir(this.scriptDir, { recursive: true });
-    await writeFile(script, buildScheduledTaskScript(action, spec), { encoding: 'utf8' });
+    // Windows PowerShell 5.1 reads a script without a BOM in the ANSI code page.
+    await writeFile(script, `\ufeff${buildScheduledTaskScript(action, spec)}`, { encoding: 'utf8' });
     const result = await this.run('powershell.exe', [
       '-NoProfile',
       '-NonInteractive',

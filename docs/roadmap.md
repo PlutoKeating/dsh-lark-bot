@@ -5,7 +5,7 @@
 | **P0 脚手架** Scaffolding | 仓库结构、文档、CI 骨架、README | ✅ 已完成 Done |
 | **P1 MVP** | 飞书 bot + dsh 单会话往返（发消息 → 收流式卡片） | ✅ 已完成 Done |
 | **P2 工作区** Workspace | scope + workspace 独立 session、A→B→A 续跑、按项目隔离 git worktree、项目级规则注入、多项目导航（issue #26） | ✅ 已完成 Done（SDK 接入） |
-| **P3 审批/调度** Approval & Scheduling | 访问白名单、SDK/Web/ACP 逐操作卡片审批、问答卡、异步任务队列、沙箱隔离 | 🚧 进行中（审批已接入） |
+| **P3 审批/调度** Approval & Scheduling | 访问白名单、SDK/ACP 逐操作卡片审批、问答卡、异步任务队列、沙箱隔离 | 🚧 进行中（审批已接入） |
 | **P4 发布** Release | npm 一键安装、GitHub Release、自动发布工作流 | ✅ 已完成 Done |
 | **P5 后台托管** Background supervision | 同一 dsh profile 的 systemd user / launchd / Windows / portable 托管，登录自启、异常重启、状态/日志/生命周期，与 guardian/upgrade 闭环（#23） | ✅ 已完成 Done |
 | **P6 模型管理** Model & credentials | `/model` `/providers` `/provider` `/key`：会话热切换、dsh 默认模型、provider / 模型 / 凭据管理 | ✅ 已完成 Done（0.5.0） |
@@ -14,11 +14,11 @@
 | **P9 并行协同** Parallel collaboration | 同一 scope 多 run 并行（`ActiveRuns` / `PendingQueue` 并发上限 / `/concurrency`）、并行 run 独立 dsh session | ✅ 已完成 Done（0.6.0） |
 | **P10 多角色 Agent** Multi-role agents | 持久化角色定义（persona / 模型 / 工具指引 / 规则）+ 按 scope 绑定 + prompt 注入 | ✅ 已完成 Done（0.6.0） |
 | **P11 出站通知** Outbound notify | `SendOptions.mentions`、跨会话 `/notify`、`lark_notify` dsh 工具（127.0.0.1 回环回调 + token 鉴权） | ✅ 已完成 Done（0.6.0） |
-| **P12 dsh bundle** DSH plugin bundle | `dsh.bundle.patch` + `cordis.patch.yml`、`./plugin` / `./invariant` / `./notify` 导出、`dsh plugin add` 实测 | ✅ 已完成 Done（0.6.0） |
+| **P12 dsh bundle** DSH plugin bundle | `dsh.bundle.patch` + `cordis.patch.yml`、`./plugin` / `./notify` 导出、`dsh plugin add` 实测 | ✅ 已完成 Done（0.6.0） |
 | **P13 唯一路径** Single install path | `setup`（唯一安装命令）→ dsh profile bundle 内嵌运行桥接引擎 → 首次扫码；不允许第二套 bridge runtime（P5 可选托管同一 profile） | ✅ 已完成 Done（0.7.0） |
 | **P14 安全网守护** Safety-net guardian | 独立于 dsh 进程的系统级最小守护：dsh 下线后接管飞书通道、`/safemode` 仅核心（dsh-base + headless）重启与受限对话自愈、`/safemode exit` 恢复完整 profile | ✅ 已完成 Done（0.8.0） |
 | **P15 安全模式实时可见性** Safe-mode live visibility | 安全模式优先预置官方 SDK 流式 runtime（`dsh-lark-safe-sdk`）、headless 活动卡回退、单任务空闲超时看门狗、`/safemode stop` 与卡片 ⏹、忙碌回执、正常模式排队回执与卡住提示 | ✅ 已完成 Done（0.10.0） |
-| **P16 Web 单写者适配器** Web single-writer adapter | `DSH_LARK_ADAPTER=web` 驱动本地 dsh web agent（`session.prompt` + `/api/events.mux`），网页端成为**唯一写者**；旧 turn watcher 已由 #53 的用户显式 session 消息投影取代，禁止自动切换 | ✅ 已完成 Done（0.11.0；#53 加固） |
+| **P16 Web 单写者适配器** Web single-writer adapter | 由本地 dsh Web agent 充当唯一写者的可选适配器及飞书会话投影 | 0.11.0 交付；0.20.0 随 dsh 0.3 移除 |
 | **P17 一键彻底升级** One-command upgrade | `dsh-lark-bot upgrade`：包本体 + guardian 幂等重装重启 + runtime profile 链接修复及陈旧 SDK/ACP 依赖即时重装 + doctor 验证；`--check` / `--restart` / `--rollback` / `--force` / `--no-guardian`；运行中实例安全；旧版本经 `npx dsh-lark-bot@latest upgrade` 引导（issue #10） | ✅ 已完成 Done（0.12.0；runtime 版本迁移于 #51 补强） |
 | **P18 更新体验与热管理** Update experience & hot management | 更新链路架构审查；doctor/`/version` 提醒；`/new` 单次短提醒；管理员 `/upgrade` owner-bound 确认卡；Guardian 持久交接、精确版本后台更新、跨重启协调与终态回执；稳定 guardian 路径和版本 pin/runtime 漂移自愈（issue #15） | ✅ 已完成 Done |
 | **P19 群聊会话隔离** Group session isolation | `/isolation group|topic|member` 持久化选择；消息与卡片动作共用 scope 路由；成员轮次在群卡中明确标记，既有各级会话数据保持可恢复（issue #17） | ✅ 已完成 Done |
@@ -34,6 +34,7 @@
 | **P31 主动通知偏好** Proactive notification preferences | 默认关闭；按 scope 持久化完成/失败/审批等待提醒、目标与 @，跨会话仅管理员，`/status` 可见（issue #33） | ✅ 已完成 Done |
 | **P32 回复流量控制** Reply flow control | 按 scope 持久化最终回答合并、批量/频率限制与同发送者近似任务去重；管理员 `/replies`，`/status` 可见（issue #34） | ✅ 已完成 Done |
 | **P33 通知转发到其他 IM** Forward to other IMs | 出站纯通知渠道（`OutboundSink`）：Telegram 官方 Bot API / 企业微信群机器人 webhook；`/channels` 管理（凭据 0600 不回显）、`/notifications … sinks=`、`events=…,urgent`、`notifyUrgent` 突发/故障广播；未配置时行为不变（issue #113） | ✅ 已完成 Done（0.19.13） |
+| **P34 dsh 0.3 与聊天体验** dsh 0.3 & chat experience | dsh 0.3 基线与新配置格式、普通气泡 + 折叠过程卡、任务中插话、控制台与机器人菜单、全局权限与 `bypass`、卡片原地结果、跨重启续接（issue #201） | 0.20.0 |
 
 ## 里程碑 · Milestones
 
@@ -41,7 +42,7 @@
   `dsh` 返回的流式卡片。
 - **P2 done**：`/ws save/use` 管理命名项目，每个会话绑定独立 git worktree，注入项目级 AGENTS.md；
   SDK 原生 session 续跑。
-- **P3 done（审批部分）**：默认 SDK/Web `approval/request` 与 ACP `session/request_permission` 统一审批卡 + 问答卡；异步任务队列 / 沙箱调度待办。
+- **P3 done（审批部分）**：默认 SDK `approval/request` 与 ACP `session/request_permission` 统一审批卡 + 问答卡；异步任务队列已交付，沙箱调度待办。
 - **P4 done**：已发布 `dsh-lark-bot@0.4.1` 与 `dsh-feishu-bot@0.4.1`，第三方可
   `npm i -g dsh-lark-bot` / `dsh-feishu-bot` 一键安装；GitHub Release 自动创建。
 - **P5 done（#23）**：没有恢复 0.6.x 的独立 bridge engine；`service` 只托管唯一标准 dsh
@@ -49,7 +50,7 @@
   异常重启、状态、日志与生命周期；按 profile 加锁、拒绝与现有前台实例并存，且持久化 stop /
   uninstall 意图供 guardian 遵守。guardian / upgrade 优先复用该入口防止双实例。
 - **P6 done**（0.5.0）：`/model use|default|reset|add|remove`、`/providers`、`/provider
-  add|update|remove`、`/key set|remove|list`；按 dsh 官方存储协议读写 `settings.yaml` +
+  add|update|remove`、`/key set|remove|list`；读写 dsh 自己的模型配置（0.20 起为 `cordis.patch.yml`）与
   `.credentials.yaml`，热切换与默认模型改动下一请求生效。**P6 强化（issue #47）**：每轮运行前
   解析 model → provider 路由并传给 dsh runtime（SDK 适配器路由变化自动重建，`/model use`
   下一轮真实生效）；`agent-default-model` 写入 `{ provider, model }`；`/providers` 与裸
@@ -73,9 +74,8 @@
   持久化会话映射；`/notify` 命令；SDK / ACP runtime 自动装配 `lark_notify` 工具，经
   127.0.0.1 回环 + 每启动随机 token 回调 bridge。
 - **P12 done**（0.6.0）：`package.json` 声明 `dsh.bundle.patch` → `cordis.patch.yml`；
-  `./plugin`（`ctx.larkBridge` 服务）、`./invariant`（invariants 伴生）、`./notify`
-  （lark_notify 工具）导出；`dsh plugin --profile demo add` 实测通过（含 dump-config 层验证
-  与真实 SDK runtime 握手）。
+  `./plugin`（`ctx.larkBridge` 服务）、`./notify`（lark_notify 工具）导出；`dsh plugin --profile demo add`
+  实测通过（含 dump-config 层验证与真实 SDK runtime 握手）。
 - **P12 后续强化（issue #18）**：新增 `./plan` 导出与宿主 `lark-plan-approval` 工具行；SDK /
   ACP managed overlay 同步装配计划门禁。
 - **0.6.0 released**：`dsh-lark-bot@0.6.0` / `dsh-feishu-bot@0.6.0`（npm + GitHub Packages +

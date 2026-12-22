@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { log } from '../core/logger.js';
 import type { MentionTarget } from '../bridge/types.js';
+import { isPermissionPolicy } from '../bot/permission-policy-store.js';
 import type { AskPayload, AskResult } from './ask-handler.js';
 import type { PlanPayload, PlanResult } from './plan-handler.js';
 import type { ApprovalPayload, ApprovalResult } from './approval-handler.js';
@@ -15,6 +16,12 @@ export interface NotifyMessage {
   scope?: string;
   /** Direct chat id fallback when scope is unknown. */
   chatId?: string;
+  /**
+   * Active dsh session id. When neither scope nor chatId is given the bridge
+   * resolves the session's own chat, so `lark_notify` can honour its
+   * documented "Omit to send to the current chat" default.
+   */
+  sessionId?: string;
   threadId?: string;
   text: string;
   mentions?: MentionTarget[];
@@ -25,6 +32,29 @@ export interface NotifyDestination {
   threadId: string | undefined;
 }
 
+/**
+ * Resolve a `lark_notify` target the way the bridge engine does: an explicit
+ * `scope` first, then an explicit `chatId`, then the chat the calling session
+ * is bound to. Returns undefined when none of the three is known, so the
+ * documented "Omit to send to the current chat" default works while an
+ * untargeted message from an unknown session still fails closed instead of
+ * leaking into whichever chat was active most recently.
+ */
+export function resolveNotifyDestination(
+  message: Pick<NotifyMessage, 'scope' | 'chatId' | 'sessionId'>,
+  directory: {
+    resolve(scope: string): NotifyDestination | undefined;
+    resolveChat(chatId: string): NotifyDestination | undefined;
+  },
+  sessions: { scopeForSession(sessionId: string): string | undefined },
+): NotifyDestination | undefined {
+  if (message.scope) return directory.resolve(message.scope);
+  if (message.chatId) return directory.resolveChat(message.chatId);
+  if (!message.sessionId) return undefined;
+  const scope = sessions.scopeForSession(message.sessionId);
+  return scope ? directory.resolve(scope) : undefined;
+}
+
 export interface NotifyServerDeps {
   token: string;
   port?: number;
@@ -32,6 +62,8 @@ export interface NotifyServerDeps {
   longPollHeartbeatMs?: number;
   /** Resolve a scope/chat target to a concrete chat destination. */
   resolve: (message: NotifyMessage) => NotifyDestination | undefined;
+  /** Map a subagent session to the conversation that owns its cards and policy. */
+  rootSessionId?: (sessionId: string) => string;
   /** Send the outbound message (mentions supported). */
   send: (
     destination: NotifyDestination,
@@ -41,7 +73,7 @@ export interface NotifyServerDeps {
   ask?: (payload: AskPayload, signal?: AbortSignal) => Promise<AskResult>;
   /** Optional handler for the `lark_request_plan_approval` channel. */
   plan?: (payload: PlanPayload, signal?: AbortSignal) => Promise<PlanResult>;
-  /** Optional handler for dsh rc.8 one-shot tool approval requests. */
+  /** Optional handler for dsh one-shot tool approval requests. */
   approval?: (payload: ApprovalPayload, signal?: AbortSignal) => Promise<ApprovalResult>;
   /** Optional handler for the `lark_send_file` channel. */
   file?: (payload: FilePayload) => Promise<FileResult>;
@@ -65,6 +97,13 @@ export class NotifyServer {
   approvalUrl: string | undefined;
   fileUrl: string | undefined;
   secretUrl: string | undefined;
+
+  private parseSession<T extends { sessionId: string }>(body: string): T {
+    const payload = JSON.parse(body) as T;
+    return typeof payload.sessionId === 'string' && this.deps.rootSessionId
+      ? { ...payload, sessionId: this.deps.rootSessionId(payload.sessionId) }
+      : payload;
+  }
 
   constructor(deps: NotifyServerDeps) {
     this.deps = deps;
@@ -169,7 +208,7 @@ export class NotifyServer {
           respond(404, { ok: false, error: 'ask channel is not wired' });
           return;
         }
-        const payload = JSON.parse(body) as AskPayload;
+        const payload = this.parseSession<AskPayload>(body);
         if (payload.token !== this.token) {
           respond(401, { ok: false, error: 'invalid token' });
           return;
@@ -191,7 +230,7 @@ export class NotifyServer {
           respond(404, { ok: false, error: 'plan channel is not wired' });
           return;
         }
-        const payload = JSON.parse(body) as PlanPayload;
+        const payload = this.parseSession<PlanPayload>(body);
         if (payload.token !== this.token) {
           respond(401, { ok: false, error: 'invalid token' });
           return;
@@ -210,6 +249,7 @@ export class NotifyServer {
         respond(200, {
           ok: true,
           decision: result.decision,
+          ...(result.wholeTurn ? { wholeTurn: true } : {}),
           ...(result.feedback ? { feedback: result.feedback } : {}),
         });
         return;
@@ -219,7 +259,7 @@ export class NotifyServer {
           respond(404, { ok: false, error: 'approval channel is not wired' });
           return;
         }
-        const payload = JSON.parse(body) as ApprovalPayload;
+        const payload = this.parseSession<ApprovalPayload>(body);
         if (payload.token !== this.token) {
           respond(401, { ok: false, error: 'invalid token' });
           return;
@@ -263,7 +303,7 @@ export class NotifyServer {
           respond(404, { ok: false, error: 'file channel is not wired' });
           return;
         }
-        const payload = JSON.parse(body) as FilePayload;
+        const payload = this.parseSession<FilePayload>(body);
         if (payload.token !== this.token) {
           respond(401, { ok: false, error: 'invalid token' });
           return;
@@ -286,7 +326,7 @@ export class NotifyServer {
       }
       if (req.url === '/secret') {
         if (!this.deps.secret) { respond(404, { ok: false, error: 'secret channel is not wired' }); return; }
-        const payload = JSON.parse(body) as SecretPayload;
+        const payload = this.parseSession<SecretPayload>(body);
         if (payload.token !== this.token) { respond(401, { ok: false, error: 'invalid token' }); return; }
         if (!payload.sessionId || !payload.reference?.trim() || (payload.target !== 'dsh-credential' && payload.target !== 'app-secret')) {
           respond(400, { ok: false, error: 'sessionId, supported target, and reference are required' }); return;
@@ -310,7 +350,12 @@ export class NotifyServer {
       }
       const destination = this.deps.resolve(message);
       if (!destination) {
-        respond(404, { ok: false, error: `unknown scope/chat: ${message.scope ?? message.chatId ?? ''}` });
+        respond(404, {
+          ok: false,
+          error:
+            `unknown scope/chat: ${message.scope ?? message.chatId ?? ''}` +
+            ' (pass scope/chat_id, or call lark_notify from an active session)',
+        });
         return;
       }
       await this.deps.send(destination, {
@@ -323,10 +368,6 @@ export class NotifyServer {
       respond(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
     }
   }
-}
-
-function isPermissionPolicy(value: unknown): value is 'ask' | 'allow' | 'deny' {
-  return value === 'ask' || value === 'allow' || value === 'deny';
 }
 
 function readBody(req: IncomingMessage): Promise<string> {

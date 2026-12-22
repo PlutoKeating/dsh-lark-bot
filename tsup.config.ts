@@ -6,7 +6,6 @@ export default defineConfig([
       index: 'src/index.ts',
       cli: 'src/cli.ts',
       plugin: 'src/plugin.ts',
-      invariant: 'src/invariant.ts',
       notify: 'src/notify/tool.ts',
       ask: 'src/notify/ask-tool.ts',
       plan: 'src/notify/plan-tool.ts',
@@ -17,7 +16,7 @@ export default defineConfig([
       skill: 'src/skill/index.ts',
     },
     format: ['esm'],
-    target: 'node22',
+    target: 'node24',
     platform: 'node',
     splitting: false,
     sourcemap: true,
@@ -27,10 +26,12 @@ export default defineConfig([
     // resolve its own service seam copies from the host profile.
     external: [
       '@deepseek-ai/cordis',
+      '@deepseek-ai/dsh-agent',
       '@deepseek-ai/dsh-attachment',
+      '@deepseek-ai/dsh-llm',
       '@deepseek-ai/dsh-sdk-jsonrpc-server',
       '@deepseek-ai/dsh-sdk-protocol',
-      '@deepseek-ai/dsh-settings',
+      'sharp',
     ],
   },
   {

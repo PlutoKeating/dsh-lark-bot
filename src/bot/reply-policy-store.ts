@@ -2,7 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { log } from '../core/logger.js';
 import { writeFileAtomic } from '../platform/atomic-write.js';
 
+/** What a message does while a task is running. */
+export const BUSY_MODES = ['steer', 'queue', 'interrupt'] as const;
+export type BusyMode = (typeof BUSY_MODES)[number];
+
 export interface ReplyPolicy {
+  /** Default: insert it before the running task's next step. */
+  whileBusy: BusyMode;
   mergeWindowMs: number;
   maxBatchSize: number;
   minIntervalMs: number;
@@ -10,6 +16,7 @@ export interface ReplyPolicy {
 }
 
 export const DEFAULT_REPLY_POLICY: Readonly<ReplyPolicy> = Object.freeze({
+  whileBusy: 'steer',
   mergeWindowMs: 0,
   maxBatchSize: 1,
   minIntervalMs: 0,
@@ -82,6 +89,7 @@ function normalizeReplyPolicy(value: unknown): ReplyPolicy | undefined {
   if (!integerBetween(input.minIntervalMs, 0, 3_600_000)) return undefined;
   if (!integerBetween(input.dedupeWindowMs, 0, 3_600_000)) return undefined;
   return {
+    whileBusy: BUSY_MODES.find((mode) => mode === input.whileBusy) ?? 'steer',
     mergeWindowMs: input.mergeWindowMs,
     maxBatchSize: input.maxBatchSize,
     minIntervalMs: input.minIntervalMs,

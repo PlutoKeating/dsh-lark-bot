@@ -1,10 +1,11 @@
 import { homedir } from 'node:os';
 import type { RuntimeEnv } from '../config/env.js';
 import { DshProviderManager, type DshModelSelection } from '../config/dsh-config.js';
+import { resolveDshHome } from '../config/dsh-runtime.js';
+import { DshSettingsStore } from '../config/dsh-settings-store.js';
 import { DshAdapter } from './dsh/adapter.js';
 import { SdkDshAdapter } from './dsh/sdk-adapter.js';
 import { ensureSdkProfile, resolveSdkLaunch } from './dsh/sdk-runtime.js';
-import { WebDshAdapter } from './dsh/web-adapter.js';
 import { resolveModelChoice } from './model-choice.js';
 import type { AgentAdapter } from './types.js';
 
@@ -47,7 +48,6 @@ export async function resolveAdapterRoute(
  * - `sdk` (default): official `@deepseek-ai/dsh-sdk-client` runtime.
  * - `acp`: official ACP server runtime with approval cards.
  * - `headless`: legacy subprocess fallback (kept for compatibility).
- * - `web`: drive the local dsh web agent via its HTTP API (single writer).
  */
 export async function buildAgentAdapter(
   env: RuntimeEnv,
@@ -87,13 +87,6 @@ export async function buildAgentAdapter(
         { ...preferences, model: managedRoute!.model },
       );
     }
-    case 'web': {
-      return new WebDshAdapter({
-        baseUrl: env.webBaseUrl,
-        provider: env.provider,
-        model: resolveModelChoice(preferences.model, env.model),
-      });
-    }
     case 'sdk':
     default: {
       const runtimeOptions = {
@@ -107,12 +100,17 @@ export async function buildAgentAdapter(
       if (!ensure.ok) {
         throw new Error(
           `SDK runtime profile setup failed: ${ensure.error ?? 'unknown error'} ` +
-            '(install pnpm, or set DSH_LARK_ADAPTER=headless for the legacy adapter)',
+            '(set DSH_LARK_ADAPTER=headless for the legacy adapter)',
         );
       }
-      const launch = resolveSdkLaunch(runtimeOptions);
+      const settings = new DshSettingsStore(resolveDshHome(homedir(), process.env));
       return new SdkDshAdapter({
-        launch,
+        launch: resolveSdkLaunch(runtimeOptions),
+        revision: () => settings.revision(),
+        prepare: async () => {
+          const current = await ensureSdkProfile(runtimeOptions);
+          if (!current.ok) throw new Error(`SDK runtime profile setup failed: ${current.error}`);
+        },
         provider: managedRoute!.provider,
         model: managedRoute!.model,
         ...(env.maxTokens === undefined ? {} : { maxTokens: env.maxTokens }),

@@ -272,7 +272,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
         `✅ 已添加 provider：\`${id}\`（协议 \`${asString(data.api)}\`，模型 ${models.length} 个）。`,
         '',
         `${credentialNote}。`,
-        '配置已写入 settings.yaml，下一请求即生效，无需重启 bot。',
+        '配置已写入 dsh，下一请求即生效，无需重启 bot。',
       ].join('\n');
     },
   },
@@ -381,7 +381,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
             : {}),
         });
       }
-      return `已更新 provider \`${providerId}\` 的 \`${field}\`（settings.yaml 已更新，下一请求生效）。`;
+      return `已更新 provider \`${providerId}\` 的 \`${field}\`（dsh 配置已更新，下一请求生效）。`;
     },
   },
 
@@ -399,7 +399,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
       },
     ],
     summary: (_ctx, data) =>
-      Promise.resolve(`将删除 provider：\`${asString(data.provider)}\`\n\n⚠️ 该操作会立即修改 settings.yaml${asString(data.provider) === DEEPSEEK_PROVIDER ? '，并移除对应凭据' : ''}，请确认。`),
+      Promise.resolve(`将删除 provider：\`${asString(data.provider)}\`\n\n⚠️ 该操作会立即修改 dsh 配置${asString(data.provider) === DEEPSEEK_PROVIDER ? '，并移除对应凭据' : ''}，请确认。`),
     execute: async (ctx, data) => {
       const id = asString(data.provider)!;
       if (id === DEEPSEEK_PROVIDER) {
@@ -408,7 +408,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
       }
       const removed = await ctx.dshConfig.removePiAiProvider(id);
       return removed
-        ? `已删除 provider：\`${id}\`（settings.yaml 已更新，下一请求生效）。`
+        ? `已删除 provider：\`${id}\`（dsh 配置已更新，下一请求生效）。`
         : `未找到 provider：\`${id}\`。`;
     },
   },
@@ -482,7 +482,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
         }
         added += 1;
       }
-      return `已添加 ${added} 个模型到 \`${providerId}\`（settings.yaml 已更新，下一请求生效）。`;
+      return `已添加 ${added} 个模型到 \`${providerId}\`（dsh 配置已更新，下一请求生效）。`;
     },
   },
 

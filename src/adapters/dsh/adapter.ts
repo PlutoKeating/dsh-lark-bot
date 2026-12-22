@@ -53,6 +53,9 @@ export class DshAdapter implements AgentAdapter {
       {
         cwd: options.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
+        env: options.bypassPermissions?.()
+          ? { ...process.env, DSH_PERMISSION_MODE: 'danger-full-access' }
+          : process.env,
       },
     ) as DshChild;
 

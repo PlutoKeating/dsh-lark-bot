@@ -3,7 +3,7 @@
   "manifestVersion": "0.15",
   "id": "io.github.plutokeating.dsh-lark-bot",
   "name": "dsh-lark-bot",
-  "version": "0.19.15",
+  "version": "0.20.0",
   "facets": {
     "host": {
       "entry": "dist/plugin.js",
@@ -16,7 +16,7 @@
         "apiVersion": "presentation.dsh/v1alpha1",
         "kind": "UserInteraction",
         "optional": true,
-        "fallback": "Continue to use Feishu/Lark commands and interactive cards; session projection remains available without a TUI Presentation."
+        "fallback": "Continue to use Feishu/Lark commands and interactive cards."
       }
     ]
   },
@@ -30,7 +30,7 @@
     "repository": "https://github.com/PlutoKeating/dsh-lark-bot"
   },
   "artifact": {
-    "digest": "sha256:db59413d32c69a3767ca9f4d4684d51a1d4f8bbbc1c8d2732cfb41c0b7a7d744",
+    "digest": "sha256:789582bc8c930331e9b99d2aed6a6e43692d1faf5cdba905bacb94928f79cc85",
     "algorithm": "sha256",
     "path": "dist/plugin.js"
   },

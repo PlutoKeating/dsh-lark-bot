@@ -1,21 +1,42 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Document, isMap, isSeq, parseDocument } from 'yaml';
-import { writeFileAtomic } from '../platform/atomic-write.js';
+import { Document, parseDocument } from 'yaml';
+import { withFileLock, writeFileAtomic } from '../platform/atomic-write.js';
 import { log } from '../core/logger.js';
 import { resolveDshHome } from './dsh-runtime.js';
+import { DshSettingsStore, type ModelRow } from './dsh-settings-store.js';
 import {
   ModelsDevCatalog,
   type CatalogProvider,
   type ModelCatalog,
 } from './model-catalog.js';
 
-export const DEEPSEEK_NAMESPACE = 'llm-deepseek';
+export const DEEPSEEK_NAMESPACE = 'llm-deepseek' satisfies ModelRow;
 export const DEEPSEEK_PROVIDER = 'deepseek-official';
+/** Route that uses the DeepSeek account signed in through dsh instead of an API key. */
+export const DEEPSEEK_ACCOUNT_PROVIDER = 'deepseek-account';
+const DEEPSEEK_ACCOUNT_RECORD = 'deepseek-account-platform/default';
+/**
+ * The catalog dsh ships. A configured `models` list replaces it, so the bridge
+ * starts from these entries whenever it adds the first custom one.
+ */
+const DEEPSEEK_CATALOG: ReadonlyArray<Record<string, unknown>> = [
+  {
+    id: 'deepseek-flash',
+    name: 'DeepSeek-V4.1-Flash',
+    contextWindow: 1_048_576,
+    inputModalities: ['text', 'image'],
+    systemPromptUpdate: 'in-history',
+    toolUpdate: 'addition-only',
+  },
+  { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', contextWindow: 1_048_576 },
+];
+/** What dsh selects when nobody chose a default model. */
+const DSH_DEFAULT_MODEL: DshModelSelection = { provider: DEEPSEEK_PROVIDER, model: 'deepseek-flash' };
 export const DEEPSEEK_DEFAULT_API_KEY_ENV = 'DEEPSEEK_API_KEY';
-export const PIAI_NAMESPACE = 'llm-pi-ai';
-export const AGENT_DEFAULT_MODEL_NAMESPACE = 'agent-default-model';
+export const PIAI_NAMESPACE = 'llm-pi-ai' satisfies ModelRow;
+export const AGENT_DEFAULT_MODEL_NAMESPACE = 'agent-default-model' satisfies ModelRow;
 
 /**
  * Wire protocols a dsh-llm-pi-ai profile may name. Mirrors
@@ -100,7 +121,6 @@ export interface DshProviderSummary {
 export interface DshProviderManagerOptions {
   home?: string;
   env?: NodeJS.ProcessEnv;
-  settingsFile?: string;
   credentialsFile?: string;
   catalog?: ModelCatalog;
 }
@@ -119,7 +139,6 @@ export interface DshPiAiProviderInput {
   models?: DshModelEntry[];
 }
 
-const LOCK_TIMEOUT_MS = 10_000;
 const PUBLIC_MODEL_CATALOG = new ModelsDevCatalog();
 
 function isMapLike(value: unknown): value is Record<string, unknown> {
@@ -182,6 +201,10 @@ function parseModels(value: unknown): DshModelEntry[] | undefined {
 function rawModels(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) return [];
   return value.filter((entry): entry is Record<string, unknown> => isMapLike(entry));
+}
+
+function deepseekModels(section: Record<string, unknown>): Record<string, unknown>[] {
+  return Array.isArray(section.models) ? rawModels(section.models) : [...DEEPSEEK_CATALOG];
 }
 
 function modelRecord(input: DshModelEntry): Record<string, unknown> {
@@ -357,48 +380,6 @@ function assertProtocol(api: string): asserts api is PiAiProtocol {
   }
 }
 
-/** Comment-preserving leaf patch used by dsh-settings-file. */
-function patchNode(
-  document: Document,
-  path: readonly (string | number)[],
-  current: unknown,
-  next: unknown,
-): void {
-  if (isMapLike(current) && isMapLike(next)) {
-    for (const key of Object.keys(current)) {
-      if (!(key in next)) document.deleteIn([...path, key]);
-    }
-    for (const [key, value] of Object.entries(next)) {
-      patchNode(document, [...path, key], current[key], value);
-    }
-    return;
-  }
-  if (!deepEqualJson(current, next)) document.setIn([...path], next);
-}
-
-/** Add or update one runtime model without replacing the surrounding YAML sequence. */
-function patchRuntimeModelModalities(
-  document: Document,
-  modelId: string,
-  modalities: Array<'text' | 'image'>,
-): void {
-  const modelsPath = [DEEPSEEK_NAMESPACE, 'models'];
-  const modelsNode = document.getIn(modelsPath, true);
-  if (!isSeq(modelsNode)) {
-    document.setIn(modelsPath, [{ id: modelId, inputModalities: modalities }]);
-    return;
-  }
-
-  const modelIndex = modelsNode.items.findIndex((item) =>
-    isMap(item) && item.get('id') === modelId,
-  );
-  if (modelIndex === -1) {
-    modelsNode.add({ id: modelId, inputModalities: modalities });
-    return;
-  }
-  document.setIn([...modelsPath, modelIndex, 'inputModalities'], modalities);
-}
-
 function parseYamlMap(text: string | undefined, filename: string): Record<string, unknown> {
   if (text === undefined || text.trim().length === 0) return {};
   const document = parseDocument(text, { prettyErrors: true });
@@ -412,6 +393,27 @@ function parseYamlMap(text: string | undefined, filename: string): Record<string
   return root;
 }
 
+/** Version 1 nests references under `refs`; dsh before 0.3 kept them at the top level. */
+function credentialRefs(root: Record<string, unknown>): Record<string, unknown> {
+  if (!('version' in root)) return root;
+  return isMapLike(root.refs) ? root.refs : {};
+}
+
+/**
+ * Open the credential document in the layout dsh 0.3 accepts. A flat document
+ * is nested under `refs`, the same upgrade dsh performs when it starts.
+ */
+function credentialDocument(text: string | undefined, filename: string): Document {
+  if (text === undefined || Object.keys(parseYamlMap(text, filename)).length === 0) {
+    return new Document({ version: 1, refs: {} });
+  }
+  const document = parseDocument(text);
+  if (document.has('version')) return document;
+  const upgraded = new Document({ version: 1 });
+  upgraded.set('refs', document.contents);
+  return upgraded;
+}
+
 async function readOptional(file: string): Promise<string | undefined> {
   try {
     return await readFile(file, 'utf8');
@@ -421,40 +423,10 @@ async function readOptional(file: string): Promise<string | undefined> {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Cross-process writer lock compatible with dsh's own protocol: an exclusive
- * `<file>.lock` sibling created with the `wx` flag, released by removal.
- */
-async function withFileLock<T>(filename: string, operation: () => Promise<T>): Promise<T> {
-  const lockPath = `${filename}.lock`;
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  for (;;) {
-    try {
-      await writeFile(lockPath, `${process.pid}\n`, { flag: 'wx' });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (Date.now() >= deadline) {
-        throw new Error(`dsh config lock timed out at ${lockPath}`);
-      }
-      await sleep(80 + Math.random() * 120);
-    }
-  }
-  try {
-    return await operation();
-  } finally {
-    await rm(lockPath, { force: true }).catch(() => undefined);
-  }
-}
-
 export class DshProviderManager {
   private readonly home: string;
   private readonly env: NodeJS.ProcessEnv;
-  private readonly settingsFile: string;
+  private readonly settings: DshSettingsStore;
   private readonly credentialsFile: string;
   private readonly catalog: ModelCatalog;
 
@@ -462,7 +434,7 @@ export class DshProviderManager {
     this.home = options.home ?? homedir();
     this.env = options.env ?? process.env;
     const dshHome = resolveDshHome(this.home, this.env);
-    this.settingsFile = options.settingsFile ?? join(dshHome, 'settings.yaml');
+    this.settings = new DshSettingsStore(dshHome);
     this.credentialsFile = options.credentialsFile ?? join(dshHome, '.credentials.yaml');
     const catalogUrl = this.env.DSH_LARK_MODEL_CATALOG_URL;
     this.catalog = options.catalog ?? (
@@ -471,13 +443,17 @@ export class DshProviderManager {
   }
 
   async readSettings(): Promise<Record<string, unknown>> {
-    return parseYamlMap(await readOptional(this.settingsFile), this.settingsFile);
+    return this.settings.effective();
+  }
+
+  private deepseekSection(): Record<string, unknown> {
+    return this.settings.effective()[DEEPSEEK_NAMESPACE] ?? {};
   }
 
   async readCredentials(): Promise<Record<string, string>> {
     const root = parseYamlMap(await readOptional(this.credentialsFile), this.credentialsFile);
     const entries: Record<string, string> = {};
-    for (const [key, value] of Object.entries(root)) {
+    for (const [key, value] of Object.entries(credentialRefs(root))) {
       if (typeof value === 'string' && value.length > 0) entries[key] = value;
     }
     return entries;
@@ -510,6 +486,7 @@ export class DshProviderManager {
     }
     const providers = [
       await this.describeDeepseek(settings, catalogProviders),
+      ...(await this.describeAccount(settings)),
       ...(await this.describePiAi(settings, catalogProviders)),
     ];
     const configuredDefault = defaultModelSelectionFromSettings(settings);
@@ -554,9 +531,28 @@ export class DshProviderManager {
       configured: Object.keys(deepseek).length > 0,
       credentialRef,
       credentialReady: await this.hasCredential(credentialRef),
-      models: mergeCatalogModels(catalog, parseModels(deepseek.models)),
+      models: mergeCatalogModels(catalog, parseModels(deepseekModels(deepseek))),
       managed: true,
     };
+  }
+
+  /** Present only while a DeepSeek account is signed in, or is the chosen default. */
+  private async describeAccount(settings: Record<string, unknown>): Promise<DshProviderSummary[]> {
+    const root = parseYamlMap(await readOptional(this.credentialsFile), this.credentialsFile);
+    const signedIn = isMapLike(root.records) && DEEPSEEK_ACCOUNT_RECORD in root.records;
+    if (!signedIn && defaultModelSelectionFromSettings(settings)?.provider !== DEEPSEEK_ACCOUNT_PROVIDER) {
+      return [];
+    }
+    return [{
+      id: DEEPSEEK_ACCOUNT_PROVIDER,
+      displayName: 'DeepSeek 账号',
+      namespace: 'llm-deepseek-account',
+      configured: true,
+      credentialRef: undefined,
+      credentialReady: signedIn,
+      models: parseModels([...DEEPSEEK_CATALOG]) ?? [],
+      managed: false,
+    }];
   }
 
   private async describePiAi(
@@ -599,7 +595,7 @@ export class DshProviderManager {
 
   /** Read the full `agent-default-model` selection (provider + model). */
   async defaultModelSelection(): Promise<DshModelSelection | undefined> {
-    return defaultModelSelectionFromSettings(await this.readSettings());
+    return defaultModelSelectionFromSettings(await this.readSettings()) ?? DSH_DEFAULT_MODEL;
   }
 
   /**
@@ -651,7 +647,7 @@ export class DshProviderManager {
     }
     // dsh's official `agent-default-model` schema requires BOTH provider and
     // model; writing only `model` makes the section unreadable for the runtime.
-    await this.writeNamespace(AGENT_DEFAULT_MODEL_NAMESPACE, {
+    await this.settings.write(AGENT_DEFAULT_MODEL_NAMESPACE, {
       provider: route.provider,
       model: route.model,
     });
@@ -662,10 +658,7 @@ export class DshProviderManager {
     apiKeyEnv?: string;
     apiKey?: string;
   }): Promise<void> {
-    const settings = await this.readSettings();
-    const current = isMapLike(settings[DEEPSEEK_NAMESPACE])
-      ? settings[DEEPSEEK_NAMESPACE]
-      : {};
+    const current = this.deepseekSection();
     const section = { ...current };
     if (input.baseURL !== undefined) {
       section.baseURL = normalizeDeepseekBaseUrl(input.baseURL);
@@ -678,15 +671,12 @@ export class DshProviderManager {
           : DEEPSEEK_DEFAULT_API_KEY_ENV;
       await this.setCredential(ref, input.apiKey);
     }
-    await this.writeNamespace(DEEPSEEK_NAMESPACE, section);
+    await this.settings.write(DEEPSEEK_NAMESPACE, section);
   }
 
   async removeDeepseekProvider(): Promise<void> {
-    const settings = await this.readSettings();
-    const section = isMapLike(settings[DEEPSEEK_NAMESPACE])
-      ? settings[DEEPSEEK_NAMESPACE]
-      : {};
-    await this.deleteNamespace(DEEPSEEK_NAMESPACE);
+    const section = this.deepseekSection();
+    await this.settings.clear(DEEPSEEK_NAMESPACE);
     await this.removeCredential(
       typeof section.apiKeyEnv === 'string' && section.apiKeyEnv.length > 0
         ? section.apiKeyEnv
@@ -695,15 +685,12 @@ export class DshProviderManager {
   }
 
   async addDeepseekModel(input: DshModelEntry): Promise<void> {
-    const settings = await this.readSettings();
-    const current = isMapLike(settings[DEEPSEEK_NAMESPACE])
-      ? settings[DEEPSEEK_NAMESPACE]
-      : {};
-    const models = rawModels(current.models);
+    const current = this.deepseekSection();
+    const models = deepseekModels(current);
     if (models.some((model) => model.id === input.id)) {
       throw new Error(`模型 ${input.id} 已存在于 ${DEEPSEEK_PROVIDER}`);
     }
-    await this.writeNamespace(DEEPSEEK_NAMESPACE, {
+    await this.settings.write(DEEPSEEK_NAMESPACE, {
       ...current,
       models: [...models, modelRecord(input)],
     });
@@ -718,67 +705,31 @@ export class DshProviderManager {
    */
   async ensureRuntimeModelModalities(route: DshModelSelection): Promise<boolean> {
     if (route.provider !== DEEPSEEK_PROVIDER || !isVisionModelId(route.model)) return false;
-    await mkdir(dirname(this.settingsFile), { recursive: true });
-    let changed = false;
-    await withFileLock(this.settingsFile, async () => {
-      const text = await readOptional(this.settingsFile);
-      const root = parseYamlMap(text, this.settingsFile);
-      const current = isMapLike(root[DEEPSEEK_NAMESPACE])
-        ? root[DEEPSEEK_NAMESPACE]
-        : {};
-      const models = rawModels(current.models);
-      const index = models.findIndex((model) => model.id === route.model);
-      const existing = index === -1 ? undefined : models[index];
-      const configured = Array.isArray(existing?.inputModalities)
-        ? existing.inputModalities.filter(
-          (modality): modality is 'text' | 'image' =>
-            modality === 'text' || modality === 'image',
-        )
-        : undefined;
-      const modalities = normalizeVisionModelInputModalities(
-        route.model,
-        configured,
-        false,
-      )!;
-      if (existing !== undefined && deepEqualJson(existing.inputModalities, modalities)) return;
-
-      const nextModel = { ...(existing ?? { id: route.model }), inputModalities: modalities };
-      const section = {
-        ...current,
-        models: index === -1
-          ? [...models, nextModel]
-          : models.map((model, modelIndex) => modelIndex === index ? nextModel : model),
-      };
-      if (text === undefined || text.trim().length === 0) {
-        await writeFileAtomic(
-          this.settingsFile,
-          new Document({ [DEEPSEEK_NAMESPACE]: section }).toString(),
-          {},
-        );
-        changed = true;
-        return;
-      }
-      const document = parseDocument(text);
-      if (document.errors.length > 0) {
-        throw new Error(`invalid dsh settings at ${this.settingsFile}`);
-      }
-      patchRuntimeModelModalities(document, route.model, modalities);
-      await writeFileAtomic(this.settingsFile, document.toString(), {});
-      changed = true;
+    const current = this.deepseekSection();
+    const models = deepseekModels(current);
+    const existing = models.find((model) => model.id === route.model);
+    const configured = Array.isArray(existing?.inputModalities)
+      ? existing.inputModalities.filter(
+        (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
+      )
+      : undefined;
+    const inputModalities = normalizeVisionModelInputModalities(route.model, configured, false)!;
+    if (existing && deepEqualJson(existing.inputModalities, inputModalities)) return false;
+    await this.settings.write(DEEPSEEK_NAMESPACE, {
+      ...current,
+      models: existing
+        ? models.map((model) => model === existing ? { ...model, inputModalities } : model)
+        : [...models, { id: route.model, inputModalities }],
     });
-    return changed;
+    return true;
   }
 
   async removeDeepseekModel(id: string): Promise<boolean> {
-    const settings = await this.readSettings();
-    const current = isMapLike(settings[DEEPSEEK_NAMESPACE])
-      ? settings[DEEPSEEK_NAMESPACE]
-      : {};
-    const models = rawModels(current.models);
-    if (models.length === 0) return false;
+    const current = this.deepseekSection();
+    const models = deepseekModels(current);
     const next = models.filter((model) => model.id !== id);
     if (next.length === models.length) return false;
-    await this.writeNamespace(DEEPSEEK_NAMESPACE, { ...current, models: next });
+    await this.settings.write(DEEPSEEK_NAMESPACE, { ...current, models: next });
     return true;
   }
 
@@ -821,7 +772,7 @@ export class DshProviderManager {
       }
     }
 
-    await this.writeNamespace(PIAI_NAMESPACE, {
+    await this.settings.write(PIAI_NAMESPACE, {
       ...piAi,
       providers: { ...providers, [input.id]: section },
     });
@@ -837,9 +788,9 @@ export class DshProviderManager {
       if (key !== id) next[key] = value;
     }
     if (Object.keys(next).length === 0) {
-      await this.deleteNamespace(PIAI_NAMESPACE);
+      await this.settings.clear(PIAI_NAMESPACE);
     } else {
-      await this.writeNamespace(PIAI_NAMESPACE, { ...piAi, providers: next });
+      await this.settings.write(PIAI_NAMESPACE, { ...piAi, providers: next });
     }
     return true;
   }
@@ -877,7 +828,7 @@ export class DshProviderManager {
     if (models.some((model) => model.id === input.id)) {
       throw new Error(`模型 ${input.id} 已存在于 ${providerId}`);
     }
-    await this.writeNamespace(PIAI_NAMESPACE, {
+    await this.settings.write(PIAI_NAMESPACE, {
       ...piAi,
       providers: {
         ...providers,
@@ -897,7 +848,7 @@ export class DshProviderManager {
     const models = rawModels(section.models);
     const next = models.filter((model) => model.id !== modelId);
     if (next.length === models.length) return false;
-    await this.writeNamespace(PIAI_NAMESPACE, {
+    await this.settings.write(PIAI_NAMESPACE, {
       ...piAi,
       providers: {
         ...providers,
@@ -915,14 +866,8 @@ export class DshProviderManager {
     await mkdir(dirname(this.credentialsFile), { recursive: true, mode: 0o700 });
     await withFileLock(this.credentialsFile, async () => {
       const text = await readOptional(this.credentialsFile);
-      const root = parseYamlMap(text, this.credentialsFile);
-      const document = text === undefined || text.trim().length === 0
-        ? new Document()
-        : parseDocument(text);
-      if (document.errors.length > 0) {
-        throw new Error(`invalid dsh credentials at ${this.credentialsFile}`);
-      }
-      patchNode(document, [ref], root[ref], value);
+      const document = credentialDocument(text, this.credentialsFile);
+      document.setIn(['refs', ref], value);
       await writeFileAtomic(this.credentialsFile, document.toString(), { mode: 0o600 });
     });
   }
@@ -931,50 +876,12 @@ export class DshProviderManager {
     let removed = false;
     await withFileLock(this.credentialsFile, async () => {
       const text = await readOptional(this.credentialsFile);
-      if (text === undefined || text.trim().length === 0) return;
-      const document = parseDocument(text);
-      if (document.errors.length > 0) {
-        throw new Error(`invalid dsh credentials at ${this.credentialsFile}`);
-      }
-      if (document.has(ref)) {
-        document.deleteIn([ref]);
-        removed = true;
-        await writeFileAtomic(this.credentialsFile, document.toString(), { mode: 0o600 });
-      }
+      const document = credentialDocument(text, this.credentialsFile);
+      if (!document.hasIn(['refs', ref])) return;
+      document.deleteIn(['refs', ref]);
+      removed = true;
+      await writeFileAtomic(this.credentialsFile, document.toString(), { mode: 0o600 });
     });
     return removed;
-  }
-
-  private async writeNamespace(ns: string, section: Record<string, unknown>): Promise<void> {
-    await mkdir(dirname(this.settingsFile), { recursive: true });
-    await withFileLock(this.settingsFile, async () => {
-      const text = await readOptional(this.settingsFile);
-      const root = parseYamlMap(text, this.settingsFile);
-      if (text === undefined || text.trim().length === 0) {
-        await writeFileAtomic(this.settingsFile, new Document({ [ns]: section }).toString(), {});
-        return;
-      }
-      const document = parseDocument(text);
-      if (document.errors.length > 0) {
-        throw new Error(`invalid dsh settings at ${this.settingsFile}`);
-      }
-      patchNode(document, [ns], root[ns], section);
-      await writeFileAtomic(this.settingsFile, document.toString(), {});
-    });
-  }
-
-  private async deleteNamespace(ns: string): Promise<void> {
-    await withFileLock(this.settingsFile, async () => {
-      const text = await readOptional(this.settingsFile);
-      if (text === undefined || text.trim().length === 0) return;
-      const document = parseDocument(text);
-      if (document.errors.length > 0) {
-        throw new Error(`invalid dsh settings at ${this.settingsFile}`);
-      }
-      if (document.has(ns)) {
-        document.deleteIn([ns]);
-        await writeFileAtomic(this.settingsFile, document.toString(), {});
-      }
-    });
   }
 }

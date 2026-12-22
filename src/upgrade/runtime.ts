@@ -6,10 +6,9 @@
  * (`dsh-lark-bot/plugin`, `lark-notify`, `lark-ask`, `lark-plan-approval`) resolve. After a package
  * upgrade the link still points at the OLD package root; the readiness checks
  * (`isSdkManagedProfileCurrent` / `isAcpManagedProfileCurrent`) treat that as
- * not-ready and the
- * next boot re-provisions the profile. This module performs the targeted
- * fix — re-link the own package and idempotently re-provision stale upstream
- * runtime packages — so upgraded profiles stay ready immediately.
+ * not-ready, and the next
+ * boot rewrites the profile. This module does it during the upgrade, so upgraded
+ * profiles are ready immediately.
  */
 
 import { existsSync, readFileSync } from 'node:fs';

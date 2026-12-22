@@ -1,14 +1,14 @@
 {
   "claimVersion": "0.15",
-  "subject": "io.github.plutokeating.dsh-lark-bot@0.19.13",
+  "subject": "io.github.plutokeating.dsh-lark-bot@0.20.0",
   "specVersion": "community-v0.15",
   "hostDescriptorDigest": "sha256:993dd0fccfcd38c2d7bad2186ed725fa524a58f5572fe9df248d37d4319dbd47",
-  "artifactDigest": "sha256:db59413d32c69a3767ca9f4d4684d51a1d4f8bbbc1c8d2732cfb41c0b7a7d744",
+  "artifactDigest": "sha256:789582bc8c930331e9b99d2aed6a6e43692d1faf5cdba905bacb94928f79cc85",
   "suiteVersion": "0.15.0-experimental+e1b902b0",
   "evidenceLevel": "Tested",
   "result": "pass",
-  "testedAt": "2026-08-25T02:59:40Z",
-  "runtime": "node-22/linux-x64/remote-attach",
+  "testedAt": "2026-12-22T04:04:18Z",
+  "runtime": "node-24/linux-x64/remote-attach",
   "revoked": false,
   "failedRequirements": []
 }

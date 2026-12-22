@@ -66,7 +66,7 @@ describe('buildPlanHandler', () => {
     expect(sendCard).not.toHaveBeenCalled();
   });
 
-  it('cancels only its gate and recalls the stale card when the request aborts', async () => {
+  it('cancels only its gate and marks the stale card when the request aborts', async () => {
     const sessions = new SessionStore(':memory:');
     sessions.set('chat-a', 'session-1', '/tmp/project');
     const directory = new ScopeDirectory(':memory:');
@@ -74,12 +74,12 @@ describe('buildPlanHandler', () => {
     const plans = new PlanApprovalRegistry();
     const sendMarkdown = vi.fn(async () => undefined);
     const sendCard = vi.fn(async () => 'card-1');
-    const recallMessage = vi.fn(async () => undefined);
+    const updateCard = vi.fn(async (_messageId: string, _card: object) => undefined);
     const handler = buildPlanHandler({
       sessions,
       scopeDirectory: directory,
       plans,
-      channel: { sendMarkdown, sendCard, recallMessage },
+      channel: { sendMarkdown, sendCard, updateCard },
     });
     const controller = new AbortController();
 
@@ -92,12 +92,8 @@ describe('buildPlanHandler', () => {
 
     await expect(result).resolves.toEqual({ ok: false, error: 'plan approval cancelled' });
     expect(plans.pendingCount('chat-a', 'session-1')).toBe(0);
-    expect(sendMarkdown).toHaveBeenLastCalledWith(
-      'oc_group',
-      expect.stringContaining('计划确认已取消'),
-      undefined,
-    );
-    expect(recallMessage).toHaveBeenCalledWith('card-1');
+    expect(updateCard.mock.calls[0]?.[0]).toBe('card-1');
+    expect(JSON.stringify(updateCard.mock.calls[0]?.[1])).toContain('计划确认已取消');
   });
 
   it('does not register or send a card when abort happens while the plan message is sending', async () => {
@@ -133,11 +129,6 @@ describe('buildPlanHandler', () => {
     await expect(result).resolves.toEqual({ ok: false, error: 'plan approval cancelled' });
     expect(sendCard).not.toHaveBeenCalled();
     expect(plans.pendingCount('chat-a', 'session-1')).toBe(0);
-    expect(sendMarkdown).toHaveBeenCalledTimes(2);
-    expect(sendMarkdown).toHaveBeenLastCalledWith(
-      'oc_group',
-      expect.stringContaining('计划确认已取消'),
-      undefined,
-    );
+    expect(sendMarkdown).toHaveBeenCalledOnce();
   });
 });

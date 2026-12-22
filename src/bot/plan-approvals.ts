@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
 export type PlanDecision =
-  | { decision: 'approved'; feedback?: string }
+  | { decision: 'approved'; feedback?: string; /** Covers every tool call until the turn ends. */ wholeTurn?: boolean }
   | { decision: 'revise'; feedback?: string };
+
+const APPROVAL_WORDS = /^(?:可以|批准|同意|好|好的|行|开始|执行|ok|okay|yes|y|approve|approved|go|lgtm)[。.!！]?$/iu;
 
 interface PendingPlan {
   sessionId: string;
@@ -72,6 +74,21 @@ export class PlanApprovalRegistry {
     pending.resolve(undefined);
     this.notifySettled(scope, pending.sessionId);
     return true;
+  }
+
+  /** Treat a typed message as the answer to the newest waiting plan. */
+  answerLatest(scope: string, text: string): boolean {
+    const id = [...(this.pending.get(scope)?.keys() ?? [])].at(-1);
+    return id !== undefined && this.resolve(scope, id, APPROVAL_WORDS.test(text)
+      ? { decision: 'approved' }
+      : { decision: 'revise', feedback: text });
+  }
+
+  /** The user released this scope from plan approval. */
+  approveAll(scope: string): void {
+    for (const id of [...(this.pending.get(scope)?.keys() ?? [])]) {
+      this.resolve(scope, id, { decision: 'approved' });
+    }
   }
 
   settleSession(scope: string, sessionId: string): number {

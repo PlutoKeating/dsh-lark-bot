@@ -1,23 +1,63 @@
-# 更新链路架构 · Upgrade Flow Architecture（issue #15）
+# 升级 · Upgrade
 
-> 本文是 issue #15 的第一阶段交付：对 dsh-lark-bot 的版本更新链路做架构审查，记录组件、
-> 路径、执行顺序与已知边界。后续的「更新提醒 / 任何情况无痛一键更新 / 版本热管理与热重载」
-> 均以此文档为基线。
-> This is the first-stage deliverable of issue #15: an architecture review of the update
-> chain, covering components, paths, execution order and known boundaries.
+> 前半部分是面向用户的版本迁移说明，后半部分是更新链路的架构（组件、路径、执行顺序与已知边界）。
 
-## 1. 目标与范围 · Goals
+## 从 0.19 升级到 0.20
+
+0.20 跟随 dsh 0.3。先升级 Node 与 dsh，再升级 bridge。
+
+1. **Node.js**：升到 `^24.22.3 || >=26.13.1`。后台服务会记录 Node 所在路径，换 Node 后要重装服务
+   （第 4 步的 `service install`）。
+2. **dsh**：按你原来的安装方式升到 `0.3.0-rc.4`（接受 `>=0.3.0-rc.1 <0.4.0`）。dsh 仍是预发布版本。
+   dsh 0.3 不再使用 `settings.yaml`，配置在 `$DSH_HOME/profiles/<name>/cordis.patch.yml` 与
+   `$DSH_HOME/cordis.patch.yml`。在 dsh 导入旧文件之前，bridge 会只读地沿用其中的模型配置；新的改动只写新位置。
+   旧的扁平 `.credentials.yaml` 在下一次写入时转成 version 1 格式。
+3. **bridge**：`npx dsh-lark-bot@latest upgrade --profile <name> --yes --restart`。两个 runtime profile 会自动按新格式
+   重写，会话、归档、角色、权限和白名单保留。
+4. 装过后台服务的，执行 `dsh-lark-bot service install --profile <name>`；最后运行 `dsh-lark-bot doctor`。
+
+**已删除**
+
+- `web` 适配器、Web 会话投影与 `/session` 命令：dsh 0.3 不再提供它们依赖的 Web 事件流。`DSH_LARK_ADAPTER=web`
+  等同 `sdk`，并记一条日志。
+- 环境变量 `DSH_LARK_WEB_URL`、`DSH_LARK_WEB_PUSH`、`DSH_LARK_SESSION_*`：不再读取，可以删掉。
+- 包导出 `dsh-lark-bot/invariant`。
+
+**行为变化**
+
+| 方面 | 0.19 | 0.20 |
+| :--- | :--- | :--- |
+| 任务进行中的消息 | 并行或排队 | 默认插入当前任务；`/replies busy queue` 恢复排队 |
+| 过程展示 | 一张贯穿全程的过程卡 | 文字是普通气泡，两段文字之间的工具折叠成一张卡 |
+| 权限 | 按会话 `ask / allow / deny` | 增加 `bypass` 与全局设置，对运行中的任务立即生效 |
+| 提问与计划 | 提交卡片或引用卡片回复 | 直接打字也算作答，「可以」「批准」算批准 |
+| 处理后的卡片 | 撤回并另发确认 | 原地变为结果 |
+| 停止任务 | 关闭该任务的 dsh 进程 | 只取消这一轮，会话可继续 |
+| 重启后的会话 | 新会话加聊天记录 | 续接原 dsh 会话 |
+
+**需要补的飞书权限**（都可选，已有应用在开发者后台添加后重新发布）
+
+| 权限 / 事件 | 用途 |
+| :--- | :--- |
+| `im:message.reactions:write_only` | 消息上的表情回执 |
+| `application:app_slash_command:read`、`application:app_slash_command:write` | 自动注册 `/` 面板 |
+| `application.bot.menu_v6` 事件 | 机器人菜单，配置步骤见 [`MANUAL.md`](MANUAL.md)「控制台与机器人菜单」 |
+
+**回滚**：`dsh-lark-bot upgrade --rollback` 只回滚 bridge。0.19 不支持 dsh 0.3，需要同时把 dsh 换回 0.19 对应的
+版本。
+
+## 1. 更新链路的目标 · Goals
 
 - 任何安装形态（含 v0.7.0 前的遗留形态、旧版本、`npx` 引导）都能可靠、可回滚地升级到最新；
 - 升级不丢配置 / 会话 / 凭据；运行中实例不被无提示打断（或提供明确、可接受的生效路径）；
-- 版本信息处处一致：profile 包 / runtime profile 链接及 SDK/ACP 依赖 / guardian 服务单元 / npm / 兼容矩阵。
+- 版本信息处处一致：profile 包 / runtime profile 链接 / guardian 服务单元 / npm / 兼容矩阵。
 
 ## 2. 组件与路径总览 · Components
 
 | 组件 Component | 路径 Path | 说明 Notes |
 | :--- | :--- | :--- |
 | 包本体 Package | `~/.dsh/profiles/<profile>/node_modules/dsh-lark-bot` | pnpm 安装（vendor tgz 或 npm），`dsh plugin add <name>@<version>` 更新 |
-| runtime profile（sdk/acp） | `~/.dsh/profiles/dsh-lark-sdk` / `dsh-lark-acp` | 通过 own-package 链接引用包本体；`upgrade` 负责链接、上游依赖及 managed overlay 精确一致性，重写 ACP overlay 时保留当前 provider/model route |
+| runtime profile（sdk/acp） | `$DSH_HOME/profiles/dsh-lark-sdk` / `dsh-lark-acp` | 由 `src/adapters/dsh/managed-profile.ts` 生成，只链接本包，其余组件来自已安装的 dsh；`upgrade` 核对链接与文件内容，重写 ACP profile 时保留当前 provider/model route |
 | guardian 服务单元 | `~/.config/systemd/user/dsh-lark-guardian.service`（Linux）等 | ExecStart 指向稳定 CLI 入口，PATH 不含 update worker / package-bin 临时目录（见 §5） |
 | 正常引擎服务 | `~/.dsh-lark/service/<profile>.json|env|intent.json` + OS 用户服务 | 可选；稳定 CLI runner 启动同一 dsh profile；env 在 POSIX 为 0600、Windows 为 owner-only ACL；intent 记录显式 stop/uninstall |
 | dsh profile 进程 | `dsh --profile <name>` | 桥接引擎在进程内运行；换包后需重启才加载新代码 |
@@ -28,9 +68,6 @@
 | 兼容矩阵 | `docs/COMPATIBILITY.md` | 版本 pin 与上游一致性的单一事实来源 |
 | 会话/worktree/archive schema | `<bridge-profile>/sessions.json` + `worktrees/` + `archives/` | 首次启动从旧 worktree 的 Git registry 核验 owning repo，把 schema 1 会话与旧 retention archive header 归回真实项目；owner 匹配时原位迁移，不匹配时保留旧树并另建 hashed worktree |
 
-> dsh rc.8 的“不兼容 SQLite schema 17”只涉及上游 opt-in
-> `@deepseek-ai/dsh-session-persistence-sqlite`，托管 SDK/ACP profile 使用 JSONL。upgrade 不打开或改写
-> 用户自定义 SQLite 数据库；自定义 SQLite profile 必须保留 rc.7 runtime 或自行导出后新建 schema 17。
 
 ## 3. 版本探测 · Version probing（#14 修复后的语义）
 
@@ -64,13 +101,10 @@
 4. guardian 重装：`resolveGuardianCliEntry` **优先 profile 内已装包**；Linux unit 通过
    `stableGuardianServicePath` 保留 Node 与稳定用户/系统工具目录，同时过滤 `_npx`、update-worker
    npm cache 和 `node_modules/.bin`（见 §5）；
-5. runtime profile 一致性修复：sdk/acp own-package 链接、陈旧 SDK server / ACP 依赖，以及与当前
-   包不一致的 managed `cordis.patch.yml`；ACP 重写前解析并保留既有 provider/model route；SDK
-   依赖校验在 pnpm isolated tree 中先解引用 own-package 到 `.pnpm` 物理目录，再执行 Node 模块解析，
-   同时兼容 npm/npx 扁平树。managed overlay 的 bridge 工具行（`notify`/`file`/`secret`/`ask`/
-   `plan`/`approval`/`skill`/`sdk-server`）按**已安装（回滚目标）包实际导出的 subpath** 生成：
-   只在目标包导出时才写入该行，`./sdk-server` 缺失时回退为官方 `@deepseek-ai/dsh-sdk-jsonrpc-server`，
-   因此回滚到导出 subpath 更少的旧版本不会再产生 `ERR_PACKAGE_PATH_NOT_EXPORTED`；
+5. runtime profile 一致性修复：核对 sdk/acp profile 指向本包的链接，以及 `package.json`、`cordis.patch.yml` 与当前包
+   应生成的内容是否一致，不一致就重写；ACP 重写前解析并保留既有 provider/model route。bridge 工具行
+   （`notify`/`file`/`secret`/`ask`/`plan`/`approval`/`skill`/`sdk-server`）只在目标包导出对应 subpath 时写入，因此
+   回滚到导出更少的旧版本不会产生 `ERR_PACKAGE_PATH_NOT_EXPORTED`；
 6. 新版 bridge 首次启动时迁移 workspace session schema；若存在旧版 scope-only Git worktree，先从
    Git registry 解析 owning repo；先以逐文件原子、半完成可重试的幂等流程把旧 execution-cwd
    retention archive header 归回该项目并生成 migration commit，全部成功后才提交 session schema 2。
@@ -129,7 +163,7 @@ package 遮蔽或异常宿主 umask 破坏 npm 子目录。失败输出只映射
 | 回滚 | `upgrade-state.json` + `--rollback` | 已支持 |
 | 运行中实例待生效 | `pendingRestart` 记录 + doctor 提示 | 已实现 |
 | runtime 链接漂移 | doctor 检测 sdk/acp 链接版本与已装版本不一致 | 已实现 |
-| runtime managed overlay 漂移 | upgrade 按当前包精确比较 SDK overlay；ACP 按既有 provider/model route 生成期望内容，陈旧时原地重写；回滚时按已安装包实际导出的 subpath 生成兼容 overlay | 已实现 + 单测覆盖（含回滚兼容） |
+| runtime profile 内容漂移 | upgrade 按当前包精确比较；ACP 按既有 provider/model route 生成期望内容，陈旧时重写；回滚时按已安装包实际导出的 subpath 生成 | 已实现 + 单测覆盖（含回滚兼容） |
 | schema 1 workspace/worktree/archive | 从旧树核验 owning repo并归属 session/retention archive；owner 匹配时原位移动，不匹配时保留旧树并为当前项目另建 | 已实现 + 单测覆盖 owner match/mismatch/archive rebind |
 | 多机器人版本漂移 | 每个实例是独立 dsh profile，单次 upgrade 不做 fleet-wide mutation | `bot list` 后逐 profile 升级并 doctor |
 
@@ -144,7 +178,7 @@ package 遮蔽或异常宿主 umask 破坏 npm 子目录。失败输出只映射
 | 离线（registry 不可达） | 单测：`--force` 按当前版本继续 |
 | 指定版本 | 单测：`--package name@version` |
 | 回滚 | 单测：`--rollback` 按 state 重装上一版本 |
-| Windows pnpm 解析 | 单测：sdk/acp runtime cross-spawn（#7） |
+| Windows 命令解析 | cross-spawn（#7） |
 
 ## 7. 热重载 / 最小重启窗口 · Hot reload & minimal restart window
 
@@ -181,6 +215,6 @@ cordis hmr 与 SDK runtime 的连接保持），属于架构演进方向，不�
 - [x] `/new` / `/reset` 每次 best-effort 检查，只有新版本时发送一条短文本
 - [x] `npx` 引导回归矩阵（镜像 / 离线 / 指定版本 / 回滚 / 406 / Windows 单测覆盖）
 - [x] 运行中实例：`pendingRestart` 记录 + doctor 提示 + `--restart` / `--rollback`
-- [x] 版本 pin / runtime 一致性：guardian 单元路径、runtime 链接与上游依赖、managed overlay
-  精确内容（ACP 保留 provider/model route）均由 upgrade 检测并修复
+- [x] 版本 pin / runtime 一致性：guardian 单元路径、runtime 链接与 profile 内容（ACP 保留 provider/model route）
+  均由 upgrade 检测并修复
 - [x] 最小重启窗口 + 安全网兜底 + 回滚；热重载分析落盘（架构演进方向，边界明确）

@@ -47,7 +47,7 @@ type ApprovalContext = Context & {
   ): unknown;
 };
 
-/** Terminal rc.8 approval answerer for the nested SDK and host runtimes. */
+/** Terminal approval answerer for the nested SDK and host runtimes. */
 export function apply(ctx: Context, config: Config = {}): void {
   const approvalCtx = ctx as ApprovalContext & ToolPluginContext;
   const inFlightGrant = new WeakMap<object, string>();
@@ -61,7 +61,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   });
 
   approvalCtx.on('tools/pre-execute', async (execution, next) => {
-    const highRisk = isHighRiskTool(approvalCtx, execution);
+    const highRisk = isHighRiskTool(execution);
     if (!highRisk && !approvalEndpoint(config)) return next();
     const request: RawApprovalRequest = {
       ...(execution.agent === undefined

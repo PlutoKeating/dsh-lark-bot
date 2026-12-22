@@ -127,7 +127,7 @@ async function addChannelByQr(ctx: CommandContext, store: NonNullable<typeof ctx
   const parsed = parseQrArgs(raw);
   const type = parsed.type as SinkType | undefined;
   if (!type) {
-    await reply(ctx, '用法：`/channels add --qr <wechat|qq|telegram> [--id <id>] [--label <label>]`', 'Usage: `/channels add --qr <wechat|qq|telegram> [--id <id>] [--label <label>]`');
+    await reply(ctx, '用法：`/channels add --qr <wechat|qq> [--id <id>] [--label <label>]`', 'Usage: `/channels add --qr <wechat|qq> [--id <id>] [--label <label>]`');
     return;
   }
   if (!(SINK_TYPES as readonly string[]).includes(type)) {
@@ -226,8 +226,8 @@ async function notFound(ctx: CommandContext, id: string): Promise<void> {
 
 async function usage(ctx: CommandContext): Promise<void> {
   await reply(ctx,
-    '用法：`/channels list|show <id>|add --qr <wechat|qq|telegram> [--id <id>] [--label <label>]|add <type> <label> [--id <id>] --destination <目标> --secret <密钥>|accept <type> <id> <label> <destination> <secret>|remove <id>|enable <id>|disable <id>`',
-    'Usage: `/channels list|show <id>|add --qr <wechat|qq|telegram> [--id <id>] [--label <label>]|add <type> <label> [--id <id>] --destination <target> --secret <token>|accept <type> <id> <label> <destination> <secret>|remove <id>|enable <id>|disable <id>`',
+    '用法：`/channels list|show <id>|add --qr <wechat|qq> [--id <id>] [--label <label>]|add <type> <label> [--id <id>] --destination <目标> --secret <密钥>|accept <type> <id> <label> <destination> <secret>|remove <id>|enable <id>|disable <id>`',
+    'Usage: `/channels list|show <id>|add --qr <wechat|qq> [--id <id>] [--label <label>]|add <type> <label> [--id <id>] --destination <target> --secret <token>|accept <type> <id> <label> <destination> <secret>|remove <id>|enable <id>|disable <id>`',
   );
 }
 

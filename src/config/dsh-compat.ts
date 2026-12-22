@@ -11,10 +11,6 @@ export interface DshCompatibility {
   harness: string;
   /** `@deepseek-ai/dsh-sdk-client` version the bridge is pinned to. */
   sdkClient: string;
-  /** `@deepseek-ai/dsh-sdk-jsonrpc-server` version installed into SDK runtime profiles. */
-  sdkServer: string;
-  /** `@deepseek-ai/dsh-acp` version installed into ACP runtime profiles. */
-  acp: string;
   /** Node.js engine requirement. */
   node: string;
   /** ISO date of the last end-to-end verification. */
@@ -22,10 +18,8 @@ export interface DshCompatibility {
 }
 
 export const DSH_COMPATIBILITY: DshCompatibility = {
-  harness: '0.1.0-rc.8',
-  sdkClient: '0.1.0-rc.8',
-  sdkServer: '0.1.0-rc.8',
-  acp: '0.1.0-rc.8',
-  node: '>=22.19.0',
-  verifiedAt: '2026-08-22',
+  harness: '0.3.0-rc.4',
+  sdkClient: '0.3.0-rc.4',
+  node: '^24.22.3 || >=26.13.1',
+  verifiedAt: '2026-12-22',
 };

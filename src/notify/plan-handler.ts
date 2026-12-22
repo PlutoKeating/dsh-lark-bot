@@ -1,10 +1,11 @@
 import type { PlanApprovalRegistry, PlanDecision } from '../bot/plan-approvals.js';
+import type { PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
+import { planSettledText, settleCard } from '../card/settled-card.js';
 import { renderPlanApprovalCard } from '../card/plan-approval-card.js';
 import { log } from '../core/logger.js';
 import type { SessionStore } from '../session/store.js';
-import { bilingualMarkdown } from '../card/i18n.js';
 import { redactEmails, redactSecrets } from '../config/security.js';
 
 export interface PlanPayload {
@@ -17,6 +18,7 @@ export interface PlanResult {
   ok: boolean;
   decision?: PlanDecision['decision'];
   feedback?: string;
+  wholeTurn?: boolean;
   error?: string;
 }
 
@@ -24,10 +26,11 @@ export interface PlanHandlerDeps {
   sessions: SessionStore;
   scopeDirectory: ScopeDirectory;
   plans: PlanApprovalRegistry;
+  permissionPolicies?: PermissionPolicyStore;
   channel: {
     sendMarkdown(chatId: string, markdown: string, options?: SendOptions): Promise<void>;
     sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
-    recallMessage?(messageId: string): Promise<void>;
+    updateCard?(messageId: string, card: object): Promise<void>;
   };
 }
 
@@ -38,6 +41,13 @@ export function buildPlanHandler(
   return async (payload, signal) => {
     const scope = deps.sessions.scopeForSession(payload.sessionId);
     if (!scope) return { ok: false, error: `unknown session: ${payload.sessionId}` };
+    if (deps.permissionPolicies?.get(scope) === 'bypass') {
+      return {
+        ok: true,
+        decision: 'approved',
+        feedback: 'The user turned off all permission checks. Continue directly and do not request plan approval again.',
+      };
+    }
     const destination = deps.scopeDirectory.resolve(scope);
     if (!destination) return { ok: false, error: `unknown scope: ${scope}` };
     const options = destination.threadId ? { threadId: destination.threadId } : undefined;
@@ -54,7 +64,6 @@ export function buildPlanHandler(
         options,
       );
       if (signal?.aborted) {
-        await settleCancelledCard(deps, destination.chatId, undefined, options);
         return { ok: false, error: 'plan approval cancelled' };
       }
       const registered = deps.plans.register(scope, payload.sessionId);
@@ -64,7 +73,6 @@ export function buildPlanHandler(
       // registration. EventTarget does not replay an already-fired abort.
       if (signal?.aborted) {
         cancel();
-        await settleCancelledCard(deps, destination.chatId, undefined, options);
         return { ok: false, error: 'plan approval cancelled' };
       }
       cardMessageId = await deps.channel.sendCard(
@@ -73,8 +81,8 @@ export function buildPlanHandler(
         options,
       );
       const result = await registered.promise;
+      await settleCard(deps.channel, cardMessageId, planSettledText(result));
       if (!result) {
-        await settleCancelledCard(deps, destination.chatId, cardMessageId, options);
         return { ok: false, error: 'plan approval cancelled' };
       }
       return { ok: true, ...result };
@@ -86,30 +94,4 @@ export function buildPlanHandler(
       signal?.removeEventListener('abort', cancel);
     }
   };
-}
-
-async function settleCancelledCard(
-  deps: PlanHandlerDeps,
-  chatId: string,
-  cardMessageId: string | undefined,
-  options: SendOptions | undefined,
-): Promise<void> {
-  try {
-    await deps.channel.sendMarkdown(
-      chatId,
-      bilingualMarkdown(
-        '⏹ **计划确认已取消** — 原任务已结束或被停止',
-        '⏹ **Plan approval cancelled** — the original task finished or was stopped',
-      ),
-      options,
-    );
-  } catch (error) {
-    log.warn('plan-card', 'cancel-confirm-failed', { error });
-  }
-  if (!cardMessageId || !deps.channel.recallMessage) return;
-  try {
-    await deps.channel.recallMessage(cardMessageId);
-  } catch (error) {
-    log.warn('plan-card', 'cancel-recall-failed', { error });
-  }
 }
