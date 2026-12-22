@@ -42,17 +42,6 @@ describe('SessionStore', () => {
         { role: 'user', content: 'hello' },
         { role: 'assistant', content: 'hi there' },
       ]);
-
-      expect(reloaded.fork('chat-a', 'chat-b', '/tmp/project-a')).toBe(true);
-      expect(reloaded.historyFor('chat-b', '/tmp/project-a')).toEqual([
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: 'hi there' },
-      ]);
-      expect(reloaded.resumeFor('chat-b', '/tmp/project-a')).toBeUndefined();
-      // fork schedules an asynchronous persist; flush it before the temp dir
-      // is removed so writeFileAtomic's temp file cannot race with rmdir
-      // (ENOTEMPTY flake under load).
-      await reloaded.flush();
     } finally {
       await rm(root, { recursive: true, force: true });
     }

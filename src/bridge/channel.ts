@@ -517,14 +517,11 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       return true;
     });
     if (!handled) {
-      // While a run is flushing or the scope is blocked, a new message is
+      // While a run is flushing, a new message is
       // not processed immediately. Acknowledge the queue position so the
       // user always knows the message was received and will be worked on.
       const queued = deps.pending.size(scope);
-      const busy =
-        queued > 0 ||
-        deps.pending.isFlushing(scope) ||
-        deps.pending.isBlocked(scope);
+      const busy = queued > 0 || deps.pending.isFlushing(scope);
       const workspaceCwd = deps.workspaces.cwdFor(scope) ?? deps.defaultWorkspace;
       const queuedMessage = botSender
         ? {

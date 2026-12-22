@@ -106,23 +106,6 @@ export class QuestionRegistry {
     return count;
   }
 
-  settleAll(scope: string): number {
-    let count = 0;
-    const settledSessions = new Set<string | undefined>();
-    for (const [key, pending] of this.pending) {
-      if (!key.startsWith(`${scope}:`)) continue;
-      if (pending.settled) continue;
-      pending.settled = true;
-      this.pending.delete(key);
-      if (pending.cardMessageId) this.messageIndex.delete(pending.cardMessageId);
-      pending.resolve(undefined);
-      settledSessions.add(pending.sessionId);
-      count += 1;
-    }
-    for (const sessionId of settledSessions) this.notifySettled(scope, sessionId);
-    return count;
-  }
-
   /** The question the user most likely answers by simply typing. */
   latestPending(scope: string): PendingQuestionByMessage | undefined {
     const latest = [...this.pending].filter(([key]) => key.startsWith(`${scope}:question-`)).at(-1);

@@ -15,8 +15,7 @@ describe('ActiveRuns', () => {
     await expect(runs.interrupt('chat-a')).resolves.toBe(2);
     expect(stop1).toHaveBeenCalledOnce();
     expect(stop2).toHaveBeenCalledOnce();
-    expect(runs.get('chat-a')).toBeUndefined();
-    expect(runs.has('chat-a')).toBe(false);
+    expect(runs.count('chat-a')).toBe(0);
   });
 
   it('interrupts a single run by id without touching the others', async () => {
@@ -31,10 +30,10 @@ describe('ActiveRuns', () => {
     expect(stop1).toHaveBeenCalledOnce();
     expect(stop2).not.toHaveBeenCalled();
     expect(runs.count('chat-a')).toBe(1);
-    expect(runs.get('chat-a')?.runId).toBe('run-2');
+    expect(runs.list('chat-a')[0]?.runId).toBe('run-2');
 
     expect(runs.delete('chat-a', 'run-2')).toBe(true);
-    expect(runs.has('chat-a')).toBe(false);
+    expect(runs.count('chat-a')).toBe(0);
   });
 
   it('interrupts only runs owned by the selected workspace', async () => {

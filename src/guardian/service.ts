@@ -276,10 +276,6 @@ export class GuardianService {
     this.eventFreshnessMs = parseFreshness(this.options.env?.DSH_LARK_EVENT_FRESHNESS_MS);
   }
 
-  get mode(): GuardianState['mode'] {
-    return this.state.mode;
-  }
-
   async start(): Promise<void> {
     const loaded = await loadGuardianState(this.options.stateFile, this.state);
     if (loaded.dshProfile !== this.options.dshProfile) {

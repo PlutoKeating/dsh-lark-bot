@@ -422,8 +422,3 @@ async function safeRemove(path: string): Promise<void> {
     // Best effort; the archive file may already be gone.
   }
 }
-
-export function archiveDisplay(record: ArchiveRecord): string {
-  const commit = record.gitCommit ? ` (git ${record.gitCommit})` : '';
-  return `\`${record.archiveId}\` · ${record.messageCount} msgs · ${record.source}${commit}`;
-}

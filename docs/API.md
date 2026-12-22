@@ -117,7 +117,6 @@ export interface AppPaths {
   fleetFile: string;
   handoffFile: string;
   botDshHome: (name: string) => string;
-  activeProfileFile: string;
   serviceDir: string;
   serviceEnvFile: (profile: string) => string;
   serviceMetadataFile: (profile: string) => string;
@@ -134,7 +133,6 @@ export interface AppPaths {
   replyPoliciesFile: (profile: string) => string;
   executionModesFile: (profile: string) => string;
   languagePoliciesFile: (profile: string) => string;
-  sessionCatalogFile: (profile: string) => string;
   archivesDir: (profile: string) => string;
   workspacesFile: (profile: string) => string;
   mediaDir: (profile: string) => string;
@@ -747,8 +745,6 @@ headers/body inactivity timeout 把仍有效的人机决策误判为 `fetch fail
   的平台路径别名和未创建后代，同时拒绝已存在或未存在目标下的符号链接逃逸。
 - `truncateUtf8Safe(text, maxBytes)`：UTF-8 安全字节截断。
 - `isEventFresh(timestampMs, windowMs, now?)`：过期事件拒绝。
-- `isSafeHttpUrl(url)`：SSRF 防护（拒绝环回 / 私网 / 链路本地 / CGNAT / IPv6 ULA）。
-- `DEFAULT_DENIED_INTERACTIVE_TOOLS` / `isDeniedTool(name)`：IM 不可回达工具默认拒绝。
 
 已接入：`src/core/logger.ts`（字段名 + 字符串正则双重脱敏）、`src/media/attachments.ts`
 （containment + UTF-8 安全读取；图片下载后由 `image-file.ts` 按 magic bytes 限定为

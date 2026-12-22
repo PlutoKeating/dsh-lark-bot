@@ -66,6 +66,4 @@ export class LanguagePolicyStore {
     this.saving = pending.catch(() => undefined);
     await pending;
   }
-
-  async flush(): Promise<void> { await this.saving; }
 }

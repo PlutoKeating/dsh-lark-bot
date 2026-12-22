@@ -171,7 +171,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-upgrade-home') }),
       defaultModel: 'deepseek-v4-flash', channelUpdates: { check: vi.fn(), decide } as never,
       accessManager: { isAdmin: (id: string) => id === 'ou_admin', subscribe: vi.fn(), snapshot: () => ({ allowedUsers: [], allowedChats: [], admins: ['ou_admin'] }) } as never,
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
 
@@ -209,7 +209,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
       defaultModel: 'deepseek-v4-flash', executionModes,
       accessManager: await openAccess(),
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
 
@@ -244,7 +244,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
       defaultModel: 'deepseek-v4-flash', executionModes,
       accessManager: { isAdmin: () => false, subscribe: vi.fn(), snapshot: () => ({ allowedUsers: ['ou_owner'], allowedChats: ['chat-other'], admins: [] }) } as never,
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
 
@@ -273,7 +273,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
       defaultModel: 'deepseek-v4-flash', executionModes,
       accessManager,
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
 
@@ -308,7 +308,7 @@ describe('startChannel', () => {
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-group-admin-home') }),
       defaultModel: 'deepseek-v4-flash',
       accessManager: { isAdmin: () => false, subscribe: vi.fn(), snapshot: () => ({ allowedUsers: [], allowedChats: [], admins: [] }) } as never,
-      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) } as never,
       replyPolicies: replyPolicies as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
@@ -334,7 +334,7 @@ describe('startChannel', () => {
     const fake = makeChannel();
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
     const handoffGuard = {
       recordHuman: vi.fn().mockResolvedValue(undefined),
@@ -440,7 +440,6 @@ describe('startChannel', () => {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
         isFlushing: vi.fn().mockReturnValue(false),
-        isBlocked: vi.fn().mockReturnValue(false),
       } as never,
       defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
@@ -505,7 +504,6 @@ describe('startChannel', () => {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
         isFlushing: vi.fn().mockReturnValue(false),
-        isBlocked: vi.fn().mockReturnValue(false),
       } as never,
       approvals,
       defaultWorkspace: '/tmp/project',
@@ -576,7 +574,6 @@ describe('startChannel', () => {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
         isFlushing: vi.fn().mockReturnValue(false),
-        isBlocked: vi.fn().mockReturnValue(false),
       } as never,
       questions,
       plans,
@@ -656,7 +653,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -706,7 +702,7 @@ describe('startChannel', () => {
     const questions = new QuestionRegistry();
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -757,7 +753,7 @@ describe('startChannel', () => {
     questions.bindMessage('chat-1:member:user-1', pendingQuestion.id, 'member-question-card');
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -808,7 +804,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
     let isolationMode: 'group' | 'topic' | 'member' = 'topic';
     const isolationStore = {
@@ -939,7 +934,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -1055,7 +1049,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(2),
       isFlushing: vi.fn().mockReturnValue(true),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
 
     await startChannel({
@@ -1112,7 +1105,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
     const historyItem = (messageId: string) => ({
       messageId,
@@ -1254,7 +1246,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
     const configStore = new ConfigStore(':memory:');
     await configStore.load();
@@ -1344,7 +1335,6 @@ describe('startChannel', () => {
       push: vi.fn(),
       size: vi.fn().mockReturnValue(0),
       isFlushing: vi.fn().mockReturnValue(false),
-      isBlocked: vi.fn().mockReturnValue(false),
     };
     const home = join(tmpdir(), 'dsh-lark-bot-bad-settings');
     await mkdir(join(home, '.dsh'), { recursive: true });
@@ -1394,7 +1384,7 @@ describe('startChannel', () => {
     const fake = makeChannel();
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
     const jobs = new JobLedger(':memory:');
     await jobs.load();
@@ -1432,7 +1422,7 @@ describe('startChannel', () => {
     const fake = makeChannel();
     const pending = {
       push: vi.fn(), size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false),
+      isFlushing: vi.fn().mockReturnValue(false),
     };
     await startChannel({
       appId: 'cli_test', appSecret: 'secret', tenant: 'feishu', adapter: fakeAdapter(),

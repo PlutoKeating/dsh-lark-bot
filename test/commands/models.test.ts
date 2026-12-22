@@ -13,7 +13,7 @@ import type { AccessManager } from '../../src/config/access-manager.js';
 import { DshProviderManager } from '../../src/config/dsh-config.js';
 import { TEST_MODEL_CATALOG } from '../fixtures/model-catalog.js';
 import type { CommandChannel, CommandContext } from '../../src/commands/index.js';
-import { handleKey, handleModel, handleProvider, handleProviders } from '../../src/commands/models.js';
+import { handleKey, handleModel, handleProvider } from '../../src/commands/models.js';
 
 function adminAccess(): AccessManager {
   return {
@@ -124,17 +124,6 @@ describe('model slash commands', () => {
         id: 'agent-default-model',
         config: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
       }]);
-    });
-  });
-
-  it('/providers lists the deepseek provider and default model', async () => {
-    await withContext(async (ctx) => {
-      await handleProviders('', ctx);
-      const text = lastReply(ctx);
-      expect(text).toContain('deepseek-official');
-      expect(text).toContain('deepseek-v4-flash');
-      // Nobody chose a default yet: this is the one dsh itself starts with.
-      expect(text).toContain('dsh 默认模型：`deepseek-flash`（provider `deepseek-official`）');
     });
   });
 

@@ -371,7 +371,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
 | `src/bridge/` | 飞书通道接入：消息与事件路由、插话、聊天呈现、表情回执、媒体 |
 | `src/onboard/` | 首次扫码创建 / 绑定 PersonalAgent 应用、`/` 面板命令注册、通知渠道扫码 |
 | `src/session/` | 会话路由、上下文记忆、持久化 |
-| `src/tui/` | dsh-TUI Host Descriptor 五态 admission 与可选 lifecycle seam |
+| `src/tui/` | dsh-TUI 可选 lifecycle seam |
 | `src/workspace/` | 项目工作区管理 |
 | `src/adapters/` | agent 后端适配器（sdk 默认 / acp / headless）与受管 dsh profile |
 | `src/card/` | 过程卡、控制台、状态、配置、审批 / 问答 / 计划卡及其处理后的结果态 |

@@ -276,16 +276,6 @@ export class SessionStore {
     return true;
   }
 
-  fork(scopeId: string, newScopeId: string, cwd: string): boolean {
-    const source = this.data.workspaces[scopeId]?.[cwd];
-    if (!source) return false;
-    const target = this.ensureState(newScopeId, cwd);
-    target.record = { sessionId: undefined, cwd, messages: [...source.record.messages] };
-    target.metrics = {};
-    this.schedulePersist();
-    return true;
-  }
-
   resumeFor(scopeId: string, cwd: string): string | undefined {
     return this.getRaw(scopeId, cwd)?.sessionId;
   }
@@ -297,23 +287,6 @@ export class SessionStore {
     if (state.record.sessionId) this.sessionScopes.delete(state.record.sessionId);
     state.record = { ...state.record, sessionId: undefined };
     this.schedulePersist();
-  }
-
-  /** Remove stale compatibility bindings while retaining transcript/metrics. */
-  clearSessionElsewhere(sessionId: string, keepScope: string, keepCwd: string): void {
-    let changed = false;
-    for (const [scopeId, workspaces] of Object.entries(this.data.workspaces)) {
-      for (const [cwd, state] of Object.entries(workspaces)) {
-        if (scopeId === keepScope && cwd === keepCwd) continue;
-        if (state.record.sessionId !== sessionId) continue;
-        state.record = { ...state.record, sessionId: undefined };
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.rebuildSessionIndex();
-      this.schedulePersist();
-    }
   }
 
   async flush(): Promise<void> {

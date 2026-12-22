@@ -168,7 +168,3 @@ export interface AgentAdapter {
   /** Optional teardown hook called on bridge shutdown. */
   dispose?(): Promise<void>;
 }
-
-export function isTerminalEvent(event: AgentEvent): boolean {
-  return event.type === 'done' || event.type === 'error';
-}

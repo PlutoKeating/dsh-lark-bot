@@ -396,7 +396,7 @@ describe('runAgentBatch', () => {
     });
 
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBe('session-1');
-    expect(activeRuns.get('chat-a')).toBeUndefined();
+    expect(activeRuns.count('chat-a')).toBe(0);
     expect(fake.updates).toEqual([]);
     expect(fake.messages).toEqual(['hello']);
   });
@@ -574,7 +574,7 @@ describe('runAgentBatch', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     const lastText = fake.messages.at(-1) ?? '';
     expect(lastText).toContain('没有任何进展');
-    expect(activeRuns.get('chat-timeout')).toBeUndefined();
+    expect(activeRuns.count('chat-timeout')).toBe(0);
   });
 
   it('pauses the idle watchdog while a plan decision is pending', async () => {
@@ -727,7 +727,7 @@ describe('runAgentBatch', () => {
     expect(durationMs).toBeGreaterThanOrEqual(60);
     const lastText = fake.messages.at(-1) ?? '';
     expect(lastText).toContain('没有任何进展');
-    expect(activeRuns.get('chat-busy')).toBeUndefined();
+    expect(activeRuns.count('chat-busy')).toBe(0);
   });
 
   it('does not replay history when resuming a native session', async () => {

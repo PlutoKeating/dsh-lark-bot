@@ -55,14 +55,6 @@ export class SinkQrRegistry {
   forType(type: SinkType): SinkQrProvider | undefined {
     return this.providers.find((provider) => provider.type === type);
   }
-
-  has(type: SinkType): boolean {
-    return this.forType(type) !== undefined;
-  }
-
-  supportedTypes(): SinkType[] {
-    return this.providers.map((provider) => provider.type);
-  }
 }
 
 export interface PollUntilOptions {

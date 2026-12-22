@@ -25,11 +25,6 @@ export class ActiveRuns {
     this.runs.set(scope, scoped);
   }
 
-  /** First active run for the scope, if any (backward-compatible accessor). */
-  get(scope: string): ActiveRunHandle | undefined {
-    return this.runs.get(scope)?.values().next().value;
-  }
-
   entries(): Array<[scope: string, run: ActiveRunHandle]> {
     return [...this.runs].flatMap(([scope, runs]) =>
       [...runs.values()].map((run): [string, ActiveRunHandle] => [scope, run]));
@@ -49,10 +44,6 @@ export class ActiveRuns {
 
   countWorkspace(scope: string, workspaceCwd: string): number {
     return this.listWorkspace(scope, workspaceCwd).length;
-  }
-
-  has(scope: string): boolean {
-    return (this.runs.get(scope)?.size ?? 0) > 0;
   }
 
   delete(scope: string, runId: string): boolean {
