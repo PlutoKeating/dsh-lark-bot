@@ -80,7 +80,7 @@ export async function runBotCommand(
     }));
     output(rows.length > 0
       ? `name\tbot\tdsh profile\tdsh home\tservice\tmodel\n${rows.join('\n')}\n`
-      : '尚未添加多机器人实例。使用 `dsh-lark-bot bot add <name>` 添加。\n');
+      : '尚未添加多机器人实例。使用 `npx dsh-lark-bot@latest bot add <name>` 添加。\n');
     return;
   }
 

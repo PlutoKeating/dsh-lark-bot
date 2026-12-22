@@ -7,6 +7,7 @@ import { discoverDshBin, resolveDshHome } from '../../config/dsh-runtime.js';
 import { ownPackageInfo } from '../../adapters/dsh/own-package.js';
 import { loadRuntimeEnv } from '../../config/env.js';
 import { installGuardian } from '../../guardian/install.js';
+import { ensurePnpm } from '../../platform/pnpm.js';
 
 export interface SetupOptions {
   /** dsh profile to install the bundle into (default `dsh-lark`). */
@@ -76,7 +77,7 @@ export async function runSetup(options: SetupOptions = {}): Promise<void> {
     }
     if (!guardianResult.ok) {
       process.stdout.write(
-        '\n注意：guardian 服务未完全启用，请按上方提示手动执行；也可稍后重跑 `dsh-lark-bot guardian install`。\n',
+        '\n注意：guardian 服务未完全启用，请按上方提示手动执行；也可稍后重跑 `npx dsh-lark-bot@latest guardian install`。\n',
       );
     }
   }
@@ -94,34 +95,42 @@ export async function runSetup(options: SetupOptions = {}): Promise<void> {
         ? [
             '',
             '安全网守护已默认安装：dsh 全部下线后仍可通过飞书发送 /safemode 进入仅核心安全模式自救。',
-            '查看状态：dsh-lark-bot guardian status',
+            '查看状态：npx dsh-lark-bot@latest guardian status',
             '不需要时可跳过安装：npx dsh-lark-bot@latest setup --no-guardian',
           ]
         : [
             '',
-            '提示：本次未安装安全网守护（--no-guardian）。需要时随时执行 dsh-lark-bot guardian install。',
+            '提示：本次未安装安全网守护（--no-guardian）。需要时随时执行 npx dsh-lark-bot@latest guardian install。',
           ]),
       '',
     ].join('\n'),
   );
 }
 
-export function runDshPlugin(
+export async function runDshPlugin(
   bin: string,
   profile: string,
   packageSpec: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
+  const pluginEnv = await ensurePnpm(env);
   return new Promise((resolve, reject) => {
     const child = spawn(
       'node',
       [bin, 'plugin', '--profile', profile, 'add', packageSpec],
-      { stdio: 'inherit', env },
+      { stdio: 'inherit', env: pluginEnv },
     );
     child.once('error', reject);
     child.once('exit', (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`dsh plugin add exited with code ${String(code)}`));
+      else {
+        reject(
+          new Error(
+            `插件安装失败（dsh 退出码 ${String(code)}），原因见上方输出；修正后重新运行同一条命令即可。\n` +
+              `Plugin installation failed (dsh exit code ${String(code)}). See the output above, then run the same command again.`,
+          ),
+        );
+      }
     });
   });
 }

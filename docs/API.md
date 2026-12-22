@@ -800,7 +800,7 @@ export interface Logger {
 
 当前命令（唯一用户路径 = `setup`）：
 
-- `dsh-lark-bot setup --profile <name>`：唯一安装-部署命令——定位 dsh、预批准 pnpm 构建策略、
+- `dsh-lark-bot setup --profile <name>`：唯一安装-部署命令——定位 dsh、缺少 pnpm 时在 `~/.dsh-lark/tools` 准备一份、预批准 pnpm 构建策略、
   执行标准 `dsh plugin --profile <name> add dsh-lark-bot`，并打印下一步
   （`dsh --profile <name>`）。默认 profile 名 `dsh-lark`。
 - `dsh-lark-bot upgrade [--profile <name>] [--check] [--yes] [--no-guardian] [--restart]

@@ -13,7 +13,7 @@ npx dsh-lark-bot@latest setup --profile dsh-lark
 
 要求 Node.js `^24.22.3 || >=26.13.1`，dsh `0.3.0-rc.1` 及以上、`0.4.0` 以下（验证基线 `0.3.0-rc.4`）。
 
-`setup` 自动完成：定位本机 dsh → 预批准 pnpm 构建策略 → 执行标准
+`setup` 自动完成：定位本机 dsh → 缺少 `pnpm` 时自动准备一份 → 预批准 pnpm 构建策略 → 执行标准
 `dsh plugin --profile dsh-lark add dsh-lark-bot`。安装后包名 `dsh-lark-bot` /
 `dsh-feishu-bot` 内容一致，`dsh-lark-bot --version` 可查看版本。
 
@@ -58,9 +58,9 @@ dsh --profile dsh-lark
 通知回调）。桥接仍只在 dsh 宿主内运行；如需后台常驻，使用可选 OS 托管：
 
 ```bash
-dsh-lark-bot service install --profile dsh-lark
-dsh-lark-bot service status --profile dsh-lark
-dsh-lark-bot service logs --profile dsh-lark -f
+npx dsh-lark-bot@latest service install --profile dsh-lark
+npx dsh-lark-bot@latest service status --profile dsh-lark
+npx dsh-lark-bot@latest service logs --profile dsh-lark -f
 ```
 
 另有 `start|stop|restart|uninstall`。stop 保留登录自启入口，uninstall 删除入口与私有 env 快照，
@@ -254,10 +254,10 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
 ### 多机器人实例与 @ 交接
 
 ```bash
-dsh-lark-bot bot add reviewer --model gateway/review-model
-dsh-lark-bot bot list
-dsh-lark-bot bot status reviewer
-dsh-lark-bot bot remove reviewer
+npx dsh-lark-bot@latest bot add reviewer --model gateway/review-model
+npx dsh-lark-bot@latest bot list
+npx dsh-lark-bot@latest bot status reviewer
+npx dsh-lark-bot@latest bot remove reviewer
 ```
 
 - `bot add` 为实例创建独立 bridge/dsh profile、`~/.dsh-lark/bots/<name>/dsh` DSH_HOME、
@@ -275,7 +275,7 @@ dsh-lark-bot bot remove reviewer
   `default` 主机器人不能由 `bot remove` 删除，需使用标准 service/plugin 生命周期命令。
   默认 guardian 只救援其配置的主实例；额外实例由各自 service 保活。
 - 升级按 dsh profile 执行；有多个实例时逐个运行
-  `dsh-lark-bot upgrade --profile <实例的-dsh-profile> --yes [--restart]`。
+  `npx dsh-lark-bot@latest upgrade --profile <实例的-dsh-profile> --yes [--restart]`。
 
 ### 出站 @ 提及与跨会话通知
 
@@ -335,11 +335,11 @@ dsh-lark-bot bot remove reviewer
 
 ```bash
 # 随 setup 默认安装（无需额外参数）；已安装后也可单独安装 / 重装：
-dsh-lark-bot guardian install --dsh-profile dsh-lark
+npx dsh-lark-bot@latest guardian install --dsh-profile dsh-lark
 
 # 状态 / 卸载
-dsh-lark-bot guardian status
-dsh-lark-bot guardian uninstall
+npx dsh-lark-bot@latest guardian status
+npx dsh-lark-bot@latest guardian uninstall
 ```
 
 `guardian status` 只在能够唯一证明常驻 `guardian run` 进程身份时显示其 PID：Linux / macOS
@@ -367,7 +367,7 @@ dsh-lark-bot guardian uninstall
 - dsh 重新在线（手动启动或退出安全模式）时，守护自动回归静默。
 
 停止守护：在服务单元环境或启动命令中设 `DSH_LARK_GUARDIAN_DISABLED=1`，或
-`dsh-lark-bot guardian uninstall`。
+`npx dsh-lark-bot@latest guardian uninstall`。
 
 ## 5. 会话与工作区 · Sessions & workspaces
 
@@ -499,7 +499,7 @@ dsh-lark-bot guardian uninstall
 ## 7. 诊断与排障 · Diagnostics
 
 ```bash
-dsh-lark-bot doctor
+npx dsh-lark-bot@latest doctor
 ```
 
 会检查：
@@ -512,12 +512,12 @@ dsh-lark-bot doctor
 桥接引擎日志：前台以 JSON Lines 输出到 stderr；后台服务写入
 `profiles/<profile>/logs/service.log`，用 `service logs -f` 查看（`logs/bot.log` 是
 0.6.0 独立服务时代的遗留路径，0.7.0 起不再写入）。
-守护状态可用 `dsh-lark-bot guardian status` 查看；服务未运行时先检查该日志再运行 `doctor`。
+守护状态可用 `npx dsh-lark-bot@latest guardian status` 查看；服务未运行时先检查该日志再运行 `doctor`。
 
 ## 8. 卸载 · Uninstall
 
 ```bash
-dsh-lark-bot guardian uninstall        # 仅安装过安全网守护时需要
+npx dsh-lark-bot@latest guardian uninstall        # 仅安装过安全网守护时需要
 dsh plugin --profile dsh-lark remove dsh-lark-bot
 ```
 

@@ -19,7 +19,8 @@ npx dsh-lark-bot@latest setup --profile dsh-lark
 > `npx` 无需全局安装任何东西。若你已 `npm i -g dsh-lark-bot` 全局装过，`setup` 等价于
 > `dsh-lark-bot setup`。装好 dsh 并配好 `DEEPSEEK_API_KEY` 后，**安装 → 启动 → 扫码绑定 = 30 秒**。
 
-`setup` 会：定位本机 dsh → 预批准 pnpm 构建策略（protobufjs 等；既有 profile 同时固定到其
+`setup` 会：定位本机 dsh → 本机没有 `pnpm` 时在 `~/.dsh-lark/tools` 准备一份（dsh 安装插件要用，
+不改全局环境）→ 预批准 pnpm 构建策略（protobufjs 等；既有 profile 同时固定到其
 安装元数据记录的精确 pnpm 版本，避免 Corepack/store 主版本冲突）→ 执行标准
 `dsh plugin --profile dsh-lark add dsh-lark-bot`，把本插件作为标准 bundle 装进 profile，
 并**默认同时安装「安全网守护」**（见第 6 节；不需要时加 `--no-guardian` 跳过）。
@@ -67,7 +68,7 @@ DSH_LARK_GROUP_NO_AT=true DSH_LARK_GROUP_POLL_MS=3000 dsh --profile dsh-lark
 
 这是显式 opt-in：bridge 会处理白名单成员的实时无 @ 消息，并只轮询已登记群聊；历史路径仅处理
 启动后的白名单真人消息，不回放历史积压；实时与轮询都再次校验当前用户/群白名单，
-请在开启前确认群成员知情并符合组织的数据与隐私政策。开启后可运行 `dsh-lark-bot doctor`
+请在开启前确认群成员知情并符合组织的数据与隐私政策。开启后可运行 `npx dsh-lark-bot@latest doctor`
 验证历史消息权限。
 
 在 Git 仓库中工作时，bot 会为每个会话自动创建独立 git worktree；非 Git 目录则直接使用你指定的目录。
@@ -75,9 +76,9 @@ DSH_LARK_GROUP_NO_AT=true DSH_LARK_GROUP_POLL_MS=3000 dsh --profile dsh-lark
 桥接始终由 dsh profile 内插件运行。需要退出终端后常驻 / 登录自启时，可选执行：
 
 ```bash
-dsh-lark-bot service install --profile dsh-lark
-dsh-lark-bot service status --profile dsh-lark
-dsh-lark-bot service logs --profile dsh-lark -f
+npx dsh-lark-bot@latest service install --profile dsh-lark
+npx dsh-lark-bot@latest service status --profile dsh-lark
+npx dsh-lark-bot@latest service logs --profile dsh-lark -f
 ```
 
 `start|stop|restart|uninstall` 管理完整生命周期；这只是 OS 托管同一 profile，不是第二套引擎。
@@ -86,9 +87,9 @@ dsh-lark-bot service logs --profile dsh-lark -f
 要在同一群加入多个独立机器人，可为每个 PersonalAgent 创建一个实例：
 
 ```bash
-dsh-lark-bot bot add reviewer --model gateway/review-model
-dsh-lark-bot bot list
-dsh-lark-bot bot status reviewer
+npx dsh-lark-bot@latest bot add reviewer --model gateway/review-model
+npx dsh-lark-bot@latest bot list
+npx dsh-lark-bot@latest bot status reviewer
 ```
 
 `bot add` 会自动使用 `dsh-lark-<name>` 与 `~/.dsh-lark/bots/<name>/dsh` 创建独立 profile、
@@ -170,7 +171,7 @@ SDK / ACP 启动时若未显式设置 provider/model，会读取 dsh 对象形�
 
 任务强度用 `/mode` 双语卡片或 `/mode quick|balanced|deep` 切换：快速适合简单问答，平衡适合大多数任务，深度适合复杂重构与需要更多验证的工作。模式按 scope 持久化并显示在 `/status`；切换仅影响下一轮，不会中断当前任务或清空上下文。`/effort` 是等价别名。
 
-启动后如发现异常，先运行 `dsh-lark-bot doctor` 检查 profile、工作目录和本机 dsh 可用性。
+启动后如发现异常，先运行 `npx dsh-lark-bot@latest doctor` 检查 profile、工作目录和本机 dsh 可用性。
 无法使用终端时，管理员可在飞书私聊发送 `/doctor`，取得版本、非敏感配置摘要、当前运行状态和
 有限最近日志组成的脱敏文件；它不代替终端命令的 adapter 实际握手探测。
 
@@ -226,11 +227,11 @@ dsh 一起下线，飞书入口不可用。因此 `setup` **默认安装**一个
 
 ```bash
 # 随 setup 默认安装（无需额外参数）；已安装后也可单独安装 / 重装：
-dsh-lark-bot guardian install --dsh-profile dsh-lark
+npx dsh-lark-bot@latest guardian install --dsh-profile dsh-lark
 
 # 状态查看 / 卸载
-dsh-lark-bot guardian status
-dsh-lark-bot guardian uninstall
+npx dsh-lark-bot@latest guardian status
+npx dsh-lark-bot@latest guardian uninstall
 ```
 
 `guardian status` 的“守护进程 pid”只报告精确 `guardian run` 命令行唯一且存活的常驻进程，
@@ -297,8 +298,8 @@ dsh runtime profile（由 bot 自动维护于 `$DSH_HOME/profiles/`，不要手�
 ## 8. 卸载
 
 ```bash
-dsh-lark-bot guardian uninstall   # 仅安装过守护时需要
-dsh-lark-bot service uninstall --profile dsh-lark  # 仅安装过正常后台服务时需要
+npx dsh-lark-bot@latest guardian uninstall   # 仅安装过守护时需要
+npx dsh-lark-bot@latest service uninstall --profile dsh-lark  # 仅安装过正常后台服务时需要
 dsh plugin --profile dsh-lark remove dsh-lark-bot
 ```
 

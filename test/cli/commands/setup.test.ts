@@ -13,6 +13,9 @@ vi.mock('node:child_process', () => ({
   spawn: vi.fn(),
 }));
 
+vi.mock('../../../src/platform/pnpm.js', () => ({
+  ensurePnpm: async (env: NodeJS.ProcessEnv) => env,
+}));
 
 const tempDirs: string[] = [];
 
