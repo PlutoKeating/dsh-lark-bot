@@ -124,19 +124,13 @@
 
 ### 6.1 落地页双活部署（已完成）
 
-- **Cloudflare Pages（主站，正式域名）**：`https://dsh-lark-bot.arr2018.dpdns.org/`
-  - Pages 项目 `dsh-lark-bot`（subdomain `dsh-lark-bot.pages.dev`），部署目录为 `docs/` 中
-    `index.html`、`llms.txt`、`robots.txt`、`sitemap.xml` 四个资产；
-  - 自定义域名已绑定：zone `arr2018.dpdns.org` 下 CNAME `dsh-lark-bot → dsh-lark-bot.pages.dev`
-    （proxied）；
-  - **自动部署（已启用）**：GitHub Actions 工作流 [`.github/workflows/cf-pages.yml`](../../.github/workflows/cf-pages.yml)
-    在 push 到 main 时自动把 `docs/` 中四个 web 资产部署到 Pages（需仓库 Secret
-    `CLOUDFLARE_API_TOKEN`，作用域仅限 Pages Write）。push 后无需手动操作；
-  - 手动兜底：`wrangler pages deploy <目录> --project-name=dsh-lark-bot`。
-- **GitHub Pages（备用/回源）**：`https://plutokeating.github.io/dsh-lark-bot/`
-  - 已启用，Source = main 分支 `/docs` 目录，push 后自动重建。
-- **去重策略**：两份内容共用同一份源文件，canonical 统一指向正式域名
-  `https://dsh-lark-bot.arr2018.dpdns.org/`，搜索引擎只收录正式域名。
+- **Cloudflare Pages（官网，正式域名）**：`https://dsh-lark-bot.arr2018.dpdns.org/`
+  - Pages 项目 `dsh-lark-bot`，内容由 `docs/site/`（VitePress）构建，`sitemap.xml` 随构建生成；
+  - 自定义域名：zone `arr2018.dpdns.org` 下 CNAME `dsh-lark-bot → dsh-lark-bot.pages.dev`（proxied）；
+  - 工作流 [`.github/workflows/cf-pages.yml`](../.github/workflows/cf-pages.yml) 在 `docs/**` 变更进入 main 时
+    自动构建并部署（需仓库 Secret `CLOUDFLARE_API_TOKEN`，作用域仅限 Pages Write）。
+- **GitHub Pages**：`https://plutokeating.github.io/dsh-lark-bot/`，Source = main 分支 `/docs`，
+  `docs/index.html` 只负责跳转到正式域名，canonical 也指向正式域名。
 - **sitemap 提交清单**：见 §6.1.1。
 
 ### 6.1.1 搜索引擎 sitemap 提交清单

@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/PlutoKeating/dsh-lark-bot/main/docs/site/docs/public/logo.svg" width="96" alt="dsh-lark-bot"></p>
+
 <h1 align="center">dsh-lark-bot</h1>
 
 <p align="center">🌏 <a href="README_EN.md">English</a> · 🌐 官网wiki <a href="https://dsh-lark-bot.arr2018.dpdns.org">dsh-lark-bot.arr2018.dpdns.org</a></p>
@@ -9,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Feishu%20%2F%20Lark-3370FF" alt="Platform">
   <img src="https://img.shields.io/badge/agent-DeepSeek%20Harness-4D6BFE" alt="Agent">
-  <img src="https://img.shields.io/badge/runtime-Node.js%20%E2%89%A5%2022-339933" alt="Node">
+  <img src="https://img.shields.io/badge/runtime-Node.js%20%5E24.22.3-339933" alt="Node">
   <img src="https://img.shields.io/badge/License-AGPLv3-blue" alt="License">
   <img src="https://img.shields.io/badge/status-released-blue" alt="Status">
   <a href="https://dshfind.com/zh/plugins/PlutoKeating/dsh-lark-bot?ref=badge"><img src="https://dshfind.com/api/badge/PlutoKeating/dsh-lark-bot?lang=zh" alt="dshfind"></a>
@@ -21,13 +23,13 @@
 ## 产品简介
 
 让 DeepSeek Harness 成为你飞书里的一员，在手机、群聊、话题里直接指挥本机 coding agent。
-走飞书 WebSocket 长连接，**不需要公网 IP、域名、服务器或内网穿透**；Linux / macOS / Windows 通用，Node.js ≥ 22。
+走飞书 WebSocket 长连接，**不需要公网 IP、域名、服务器或内网穿透**；Linux / macOS / Windows 通用。
 
 ---
 
 ## 快速开始
 
-**前置**：本机已安装 DeepSeek Harness（`dsh`）并配置好 `DEEPSEEK_API_KEY`；Node.js ≥ 22.19；一个飞书 / Lark 账号。
+**前置**：本机已安装 DeepSeek Harness（`dsh`）并配置好 `DEEPSEEK_API_KEY`；Node.js 24.22.3 以上（或 26.13.1 以上）；一个飞书 / Lark 账号。
 
 ```bash
 npx dsh-lark-bot@latest setup --profile dsh-lark   # ① 一键安装（装进 dsh profile + 默认装「安全网守护」）
@@ -43,13 +45,23 @@ dsh --profile dsh-lark                              # ② 启动
 
 ---
 
+## 在飞书里怎么用
+
+- **直接说话**：agent 写的每段文字都是一条普通消息，写完就发。两段文字之间的工具调用折叠在一张持续更新的过程卡里，点开能看每一步，卡上可以直接停止。
+- **随时插话**：任务进行中发消息，agent 在下一步之前就会读到。消息上的表情表示进度：等待、处理中、已读入。想排队或打断，在控制台里改。
+- **不用记命令**：发「菜单」打开控制台卡片，停止、新会话、工作区、模型、权限、角色、设置都是按钮和下拉框。
+- **权限自己定**：每次询问、自动放行工具、直接拒绝，或者**全部放行**（bypass all permissions）。全部放行后不再确认计划、不再审批工具，也不受 dsh 文件沙箱限制。可以只对一个会话生效，也可以全局生效，由管理员设置。
+- **卡片等你时，打字就行**：提问卡直接回文字就是答案；计划卡回「可以」就是批准，回别的就是修改意见。
+
+---
+
 ## 核心能力
 
 **全网独家**
 
 - **安全网守护**：dsh 崩溃后飞书仍会回复你，`/safemode` 进入仅核心安全模式直接自愈；重启后自动恢复排队任务，`/jobs` 可显式重试。多数桥接方案是「串行单聊 + 崩溃就失联」。
 - **多机器人可信交接**：`bot add` 增加独立实例，可信机器人在同群真实 @ 交接，连续协作有上限。
-- **完善的工作区与会话管理**：每会话自动创建隔离 git worktree 项目工作区；`/session` 浏览 / 绑定会话，`/archive` + `/retention` 自动归档与清理，会话列表不会烂掉。
+- **完善的工作区与会话管理**：每会话自动创建隔离 git worktree 项目工作区；`/archive` + `/retention` 自动归档与清理，会话列表不会烂掉。
 - **完善的版本管理机制**：管理员直接在飞书发 `/upgrade` 后台更新、验证并重载；有新版本才提醒，不打断当前工作。
 - **dsh Web 可视化设置**：官方 Settings → Plugins 页面点选工作目录、模型、并行数、提醒，不用背环境变量。
 
@@ -61,9 +73,7 @@ dsh --profile dsh-lark                              # ② 启动
 - **快速 / 平衡 / 深度模式**：`/mode` 一键选任务强度，下一轮生效且不打断当前任务。
 - **关键任务先拍板**：`lark_request_plan_approval` 先出完整计划，再批准或附意见继续规划。
 - **跨会话通知 + @人**：A 群跑完任务主动推送到 B 群 / 私聊并 @ 你。
-- **通知转发到常用 IM（纯通知）**：把完成 / 失败 / 审批与突发 / 故障通知，经 `/channels` 配置后单向推送到 Telegram / 企业微信群机器人等；只推送、无入站交互，飞书仍是唯一完整交互平台，未配置时行为不变。**`/channels add --qr <wechat|qq|telegram>` 让用户在飞书会话里收到二维码图片，用对应 IM 扫码即创建并绑定通知渠道。**
-
-> 流式过程卡以飞书原生折叠面板实时展示阶段、耗时与工具状态。
+- **通知转发到常用 IM（纯通知）**：把完成 / 失败 / 审批与突发 / 故障通知，经 `/channels` 配置后单向推送到 Telegram / 企业微信群机器人等；只推送、无入站交互，飞书仍是唯一完整交互平台，未配置时行为不变。**`/channels add --qr <wechat|qq>` 让用户在飞书会话里收到二维码图片，用对应 IM 扫码即创建并绑定通知渠道。**
 
 ## 命令速览
 
@@ -71,6 +81,8 @@ dsh --profile dsh-lark                              # ② 启动
 
 | 命令 | 作用 |
 | --- | --- |
+| `/menu`（或发「菜单」） | 打开控制台卡片 |
+| `/permission [ask\|allow\|deny\|bypass\|default] [global]` | 查看 / 设置权限（设置需管理员） |
 | `/config` | 模型 / Provider / 凭据管理卡片（`/model`、`/provider(s)`、`/key` 为同一张卡的别名） |
 | `/new` `/reset` | 开始新会话 |
 | `/status` | 查看状态卡（工作区 / 模型 / session / run / token / 任务账本） |
@@ -78,11 +90,10 @@ dsh --profile dsh-lark                              # ② 启动
 | `/cd <path>` | 切到该目录的独立会话 |
 | `/ws list\|save\|use\|remove` | 管理命名工作空间 |
 | `/jobs [list\|show\|retry]` | 对账并重试排队/运行/失败/中断任务 |
-| `/session`、`/session bind` | 浏览 / 显式绑定 DSH session |
 | `/role list\|show\|set\|clear` | 查看 / 绑定角色 |
 | `/notify <scope\|chatId> <text>` | 跨会话发送通知（管理员） |
 | `/notifications [show\|off\|on …]` | 配置完成 / 失败 / 审批提醒（`sinks=` 转发到其他 IM 渠道） |
-| `/channels [list\|show\|add\|accept\|remove\|enable\|disable …]` | 管理出站通知渠道（管理员）；`add --qr <wechat\|qq\|telegram>` 扫码即建 |
+| `/channels [list\|show\|add\|accept\|remove\|enable\|disable …]` | 管理出站通知渠道（管理员）；`add --qr <wechat\|qq>` 扫码即建 |
 | `/stop` | 终止当前任务 |
 | `/upgrade` | 自更新（管理员） |
 | `/doctor` | 生成脱敏诊断包（管理员） |
@@ -98,7 +109,7 @@ dsh --profile dsh-lark                              # ② 启动
 ## 常见问题
 
 **Q: DeepSeek Harness 怎么接入飞书？**
-**A:** 装好 Node ≥ 22 与 dsh（已配 `DEEPSEEK_API_KEY`）后，执行 `npx dsh-lark-bot@latest setup --profile dsh-lark`，再 `dsh --profile dsh-lark` 扫码绑定即可；私聊直接发消息，群聊 / 话题默认 `@bot`。
+**A:** 装好 Node 24 与 dsh（已配 `DEEPSEEK_API_KEY`）后，执行 `npx dsh-lark-bot@latest setup --profile dsh-lark`，再 `dsh --profile dsh-lark` 扫码绑定即可；私聊直接发消息，群聊 / 话题默认 `@bot`。
 
 **Q: 需要公网 IP、域名或服务器吗？**
 **A:** 不需要。飞书走 WebSocket 长连接（出站），本机在 NAT 后面也能用，免公网服务器、免域名、免内网穿透。
@@ -113,8 +124,8 @@ dsh --profile dsh-lark                              # ② 启动
 
 ## 兼容性
 
-- **DeepSeek Harness（`dsh`）**：已验证 **0.1.0-rc.8**（2026-08-25），经官方 `@deepseek-ai/dsh-sdk-client` / `dsh-acp` 接入；锁定版本与升级政策见 [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)。
-- **运行时**：Node.js ≥ 22.19；**平台**：Linux / macOS / Windows。adapter 默认 `sdk`（原生续跑 / 流式 / 图片块），可切 `acp` / `headless` / `web`。
+- **DeepSeek Harness（`dsh`）**：已验证 **0.3.0-rc.4**（2026-12-22），经官方 `@deepseek-ai/dsh-sdk-client` / `dsh-acp` 接入；锁定版本与升级政策见 [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)。
+- **运行时**：Node.js `^24.22.3` 或 `>=26.13.1`（与 dsh 0.3 一致）；**平台**：Linux / macOS / Windows。adapter 默认 `sdk`（插话 / 原生续跑 / 流式 / 图片），可切 `acp` / `headless`。
 
 ## 配置说明
 

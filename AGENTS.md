@@ -10,7 +10,7 @@
 
 ## 命令
 
-- 安装：`pnpm install --frozen-lockfile`（CI 同款，pnpm 10.33.0，Node ≥ 22.19）；用户侧安装是 `npx dsh-lark-bot@latest setup --profile dsh-lark`
+- 安装：`pnpm install --frozen-lockfile`（CI 同款，pnpm 10.33.0，Node `^24.22.3 || >=26.13.1`）；用户侧安装是 `npx dsh-lark-bot@latest setup --profile dsh-lark`
 - 验证：`pnpm typecheck && pnpm test && pnpm build`（CI 三步）；全量本地校验 `pnpm ci:local`；发布前 `pnpm release:check`
 - 本地运行：`pnpm dev`（tsup watch）；或用 `node bin/dsh-lark-bot.mjs start`、`node dist/cli.js setup --profile dsh-lark` 走本地构建产物
 
@@ -43,7 +43,7 @@
 ## 本地硬约束
 
 - `dist/` 由 tsup 生成，不手改；改 `src/` 后跑 `pnpm typecheck && pnpm test && pnpm build`。
-- dsh 兼容基线钉在 `0.1.0-rc.8`（`package.json` 的 `pnpm.overrides` 与 `dshWorkshop.compatibility`）；动基线要跑 `pnpm release:check`。
+- dsh 兼容基线钉在 `0.3.0-rc.4`（`src/config/dsh-compat.ts`、`package.json` 的依赖版本与 `dshWorkshop.compatibility`）；动基线要跑 `pnpm release:check`。
 - 卡片与命令文案中英成对；`/help` 是命令权威清单，加命令要同步 `docs/MANUAL.md`。
 - 不提交 `.env`、`dist/`、`node_modules/`、`reference/` 下的克隆、仓库根目录的 `.*.tmp`。
 - 原有规范 §4 的分支流（`feature/*` → `staging` → `main`）继续有效，见本文件下半部分。
