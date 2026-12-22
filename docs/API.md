@@ -550,7 +550,7 @@ export interface AgentRunOptions {
     workspaceCwd: string;
   };
   /** Run without a sandbox and without any approval prompt. */
-  bypassPermissions?: boolean;
+  bypassPermissions?: () => boolean;
   /** Runtime approval channel: invoked when the agent requests a one-shot permission. */
   onApprovalRequest?: (request: ApprovalRequest) => Promise<ApprovalOutcome>;
   /** Runtime question channel (dsh `user-question/ask`); undefined means dismissed. */
@@ -605,7 +605,7 @@ export interface AgentAdapter {
   checkAvailability(): Promise<AgentAvailability>;
   run(options: AgentRunOptions): AgentRun;
   /** Change a session that may be running right now. */
-  refreshPermissions?(sessionId: string, bypass: boolean): Promise<void>;
+  refreshPermissions?(): Promise<void>;
   /** Map a subagent session to the conversation it works for. */
   rootSessionId?(sessionId: string): string;
   /** Observe turns that start without a bridge prompt so their output is not lost. */
