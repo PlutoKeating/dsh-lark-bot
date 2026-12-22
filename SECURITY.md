@@ -63,7 +63,7 @@
    （`/model`、`/providers`、`/key list`）开放。`/doctor` 因包含本机运行状态与最近日志，仅管理员可执行。
    `/replies set|default` 另允许当前群的群主/群管理员修改当前 scope；角色通过
    `im.v1.chat.get` 的 `owner_id/user_manager_id_list` 以 `open_id` 实时校验，查询失败时拒绝写入。
-10. **本地回调隔离**：`lark_notify`、`lark_send_file`、`lark_ask_user`、`lark_request_plan_approval` 与
+10. **本地回调隔离**：`lark_notify`、`lark_send_file`、`lark_configure`、`lark_ask_user`、`lark_request_plan_approval` 与
     `approval/request` answerer 的回调
     服务只绑定 `127.0.0.1`，每次启动生成随机
     token 鉴权（不落盘、不进日志），请求体限 1MB；`/notify` 与角色 / 配置写命令同为管理员操作。
@@ -71,6 +71,8 @@
     workspace、该 scope 实际 worktree/归档与实例日志内的 realpath 普通文件；以 no-follow 打开后
     在同一文件句柄复核文件身份并有界读取，拒绝竞态 / symlink 越界、非法文件名和默认超过
     20 MiB 的文件；agent 工具目标固定为该 session 的原 chat/thread。归档跨会话转发仅管理员可用。
+    `lark_configure` 执行的命令保留各自的管理员校验：经卡片批准的以批准人身份执行，自动执行的以本轮权限最低的发言者身份执行；
+    `allow` 策略下修改权限、白名单、服务商、凭据和通知渠道仍需人工同意，密钥值只能由人在安全表单里填写。
     主动通知偏好默认关闭；普通用户只能为当前 scope 设置当前目标，跨会话目标要求管理员且必须已在
     `ScopeDirectory` 登记。偏好文件为 0600，提醒发送失败不回写或改变 durable job 终态。
     回复合并与近似去重默认关闭；`reply-policies.json` 为 0600 且写失败回滚。近似去重只在同发送者、

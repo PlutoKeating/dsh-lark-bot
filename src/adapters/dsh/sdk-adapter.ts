@@ -142,6 +142,10 @@ export class SdkDshAdapter implements AgentAdapter {
     await Promise.all(this.liveRuntimes().map((runtime) => runtime.refreshPermissions()));
   }
 
+  async selectModel(sessionId: string, route: ModelRoute): Promise<boolean> {
+    return await this.liveRuntimes().find((runtime) => runtime.owns(sessionId))?.selectModel(sessionId, route) ?? false;
+  }
+
   /** Any persisted session can be reopened unless a turn is using it right now. */
   canResume(options: { sessionId: string }): boolean {
     return !this.isSessionActive(options.sessionId);

@@ -29,6 +29,7 @@ describe('buildApprovalHandler', () => {
       outcome: 'rejected',
       denial: { layer: 'permission-policy' },
     });
+    await expect(deny({ ...payload, toolName: 'lark_settings' })).resolves.toEqual({ ok: true, outcome: 'allowed-once' });
     expect(sendCard).not.toHaveBeenCalled();
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',

@@ -13,10 +13,12 @@ import { JsonRpcLineTransport, type SdkPromptContentBlock } from '@deepseek-ai/d
 import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
+  LARK_MODEL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
   type LarkInterruptResult,
+  type LarkModelResult,
   type LarkSteerResult,
 } from './sdk-extension.js';
 
@@ -28,10 +30,10 @@ const FULL_ACCESS = 'danger-full-access';
 export const Config = OfficialConfig;
 
 /**
- * Official SDK stdio server plus the four things an IM surface needs and the
+ * Official SDK stdio server plus the five things an IM surface needs and the
  * official wire protocol does not carry yet: steering a running turn at its
  * next step boundary, cancelling one turn without killing the runtime,
- * switching one session's permissions, and live assistant-stream frames.
+ * switching one session's permissions or model, and live assistant-stream frames.
  *
  * The `@deepseek-ai/dsh-*` imports are peer dependencies: dsh resolves them to
  * the copies it ships, so this server always matches the user's dsh version.
@@ -73,6 +75,7 @@ export class LarkSdkJsonRpcServer extends HarnessSdkJsonRpcServer {
     if (method === LARK_WITHDRAW) return this.withdraw(params);
     if (method === LARK_INTERRUPT) return this.interrupt(params);
     if (method === LARK_PERMISSION) return this.setPermission(params);
+    if (method === LARK_MODEL) return this.selectModel(params);
     return super.handleRequest(method, params);
   }
 
@@ -125,6 +128,15 @@ export class LarkSdkJsonRpcServer extends HarnessSdkJsonRpcServer {
       if (this.rootOf(String(candidate.session.id)) === sessionId) this.applyPermission(candidate);
     }
     return {};
+  }
+
+  private selectModel(params: Record<string, unknown> | undefined): LarkModelResult {
+    const agent = this.agentFor(params);
+    const provider = String(params?.provider);
+    const served = this.larkContext.get('llm')?.listProviders().some(({ id }) => id === provider) ?? false;
+    if (!agent || !served) return { selected: false };
+    agent.model.select({ provider, model: String(params?.model) });
+    return { selected: true };
   }
 
   private isSubagent(agent: Agent): boolean {

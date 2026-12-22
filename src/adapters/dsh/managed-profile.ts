@@ -3,6 +3,7 @@ import { mkdir, rm, symlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { discoverDshBin, resolveDshHome } from '../../config/dsh-runtime.js';
 import { DshSettingsStore, stringifyModelRows } from '../../config/dsh-settings-store.js';
+import type { UserPlugin } from '../../config/dsh-user-plugins.js';
 import { writeFileAtomic } from '../../platform/atomic-write.js';
 import type { OwnPackageInfo } from './own-package.js';
 
@@ -17,6 +18,10 @@ export interface ManagedProfile {
   bundles: readonly string[];
   patch: string;
   own: OwnPackageInfo;
+  /** Plugins of the user's own profiles; they load after `bundles`. */
+  plugins?: readonly UserPlugin[];
+  /** dsh version exemptions the user granted those plugins. */
+  exemptions?: Record<string, unknown>;
 }
 
 export interface ManagedProfileResult {
@@ -35,13 +40,24 @@ export function managedProfileRoot(home: string, profile: string, env?: NodeJS.P
   return join(resolveDshHome(home, env), 'profiles', profile);
 }
 
-function manifestFor({ profile, bundles, own }: ManagedProfile): string {
+/** Package name → directory of everything the profile does not take from the dsh installation. */
+function linkedPackages({ own, plugins = [] }: ManagedProfile): Array<[name: string, directory: string]> {
+  return [[own.name, own.root], ...plugins.map(({ name, directory }) => [name, directory] as [string, string])];
+}
+
+function manifestFor(profile: ManagedProfile): string {
   return `${JSON.stringify({
-    name: `dsh-profile-${profile}`,
+    name: `dsh-profile-${profile.profile}`,
     private: true,
-    dependencies: { [own.name]: `link:${own.root}` },
-    dsh: { profile: { bundles } },
+    dependencies: Object.fromEntries(
+      linkedPackages(profile).map(([name, directory]) => [name, `link:${directory}`]),
+    ),
+    dsh: { profile: { bundles: [...profile.bundles, ...(profile.plugins ?? []).map(({ name }) => name)] } },
   }, null, 2)}\n`;
+}
+
+function exemptionsFor({ exemptions = {} }: ManagedProfile): string {
+  return `${JSON.stringify(exemptions, null, 2)}\n`;
 }
 
 function readText(path: string): string | undefined {
@@ -65,24 +81,28 @@ export function isManagedProfileCurrent(profile: ManagedProfile): boolean {
   return readText(join(profile.root, 'package.json')) === manifestFor(profile) &&
     readText(join(profile.root, 'cordis.yml')) !== undefined &&
     readText(join(profile.root, 'cordis.patch.yml')) === profile.patch &&
+    readText(join(profile.root, 'compatibility.json')) === exemptionsFor(profile) &&
     ownPackageLinked(profile);
 }
 
 /** Write the profile when it differs from what this bridge version expects. Idempotent. */
 export async function ensureManagedProfile(profile: ManagedProfile): Promise<ManagedProfileResult> {
   if (isManagedProfileCurrent(profile)) return { ok: true, created: false };
-  const { root, own } = profile;
+  const { root } = profile;
   try {
     if (!ownPackageLinked(profile) || readText(join(root, 'package.json')) !== manifestFor(profile)) {
       // Packages pinned by an earlier bridge version would shadow the installed dsh.
       await rm(join(root, 'node_modules'), { recursive: true, force: true });
       await rm(join(root, 'pnpm-lock.yaml'), { force: true });
-      const link = join(root, 'node_modules', own.name);
-      await mkdir(dirname(link), { recursive: true });
-      await symlink(own.root, link, process.platform === 'win32' ? 'junction' : 'dir');
+      for (const [name, directory] of linkedPackages(profile)) {
+        const link = join(root, 'node_modules', name);
+        await mkdir(dirname(link), { recursive: true });
+        await symlink(directory, link, process.platform === 'win32' ? 'junction' : 'dir');
+      }
       await writeFileAtomic(join(root, 'package.json'), manifestFor(profile));
     }
     await writeFileAtomic(join(root, 'cordis.yml'), '[]\n');
+    await writeFileAtomic(join(root, 'compatibility.json'), exemptionsFor(profile), { mode: 0o600 });
     // Provider rows may carry private endpoints or headers.
     await writeFileAtomic(join(root, 'cordis.patch.yml'), profile.patch, { mode: 0o600 });
     return { ok: true, created: true };
@@ -104,6 +124,7 @@ const BRIDGE_TOOLS: ReadonlyArray<{ id: string; subpath: string; config: readonl
   { id: 'lark-notify', subpath: 'notify', config: ['endpoint: !!js process.env.DSH_LARK_NOTIFY_URL'] },
   { id: 'lark-file', subpath: 'file', config: ['endpoint: !!js process.env.DSH_LARK_FILE_URL'] },
   { id: 'lark-secret', subpath: 'secret', config: ['endpoint: !!js process.env.DSH_LARK_SECRET_URL'] },
+  { id: 'lark-configure', subpath: 'configure', config: ['endpoint: !!js process.env.DSH_LARK_CONFIGURE_URL'] },
   { id: 'lark-ask', subpath: 'ask', config: ['endpoint: !!js process.env.DSH_LARK_ASK_URL'] },
   {
     id: 'lark-plan-approval',

@@ -66,6 +66,8 @@ export interface RunFlowInput {
   questions?: QuestionRegistry;
   plans?: PlanApprovalRegistry;
   densityStore?: DensityStore;
+  /** Everyone whose messages the run works on; people who join in later are added. */
+  speakers?: Set<string>;
   channel: StreamingChannel;
   /** Announces messages posted by other parts of the bridge in this chat. */
   chatBubbles?: ChatBubbles;
@@ -305,6 +307,7 @@ async function followRun(
     workspaceCwd,
     sessionId: () => activeSessionId,
     stop: run.stop,
+    ...(input.speakers ? { speakers: input.speakers } : {}),
     ...(run.steer ? { steer: run.steer } : {}),
   });
   input.onStarted?.();
@@ -354,7 +357,7 @@ async function followRun(
       input.questions?.pendingCount(input.scope, owner) ||
       input.plans?.pendingCount(input.scope, owner),
     ));
-  const timeoutMs = input.runPolicies?.get(input.scope) ?? input.runTimeoutMs ?? 0;
+  const timeoutMs = (): number => input.runPolicies?.get(input.scope) ?? input.runTimeoutMs ?? 0;
   const watchdog = new IdleWatchdog(timeoutMs, waitingForHuman);
   const rearm = (owner: string | undefined): void => {
     if (owner === runId || owner === activeSessionId) watchdog.touch();
@@ -403,6 +406,7 @@ async function followRun(
         const { type: _type, ...usage } = event;
         input.sessions.recordUsage(input.scope, workspaceCwd, usage);
       }
+      if (event.type === 'model') activeModel = modelRoute(event.provider, event.model);
       if (event.type === 'context_usage' && activeSessionId !== undefined && activeModel !== undefined && !cleared()) {
         input.sessions.recordContextUsage(input.scope, workspaceCwd, {
           usedTokens: event.usedTokens,
@@ -436,7 +440,7 @@ async function followRun(
     if (outcome === 'error') log.fail('run-flow', new Error(failure ?? 'run failed'), { scope: input.scope, runId });
     await checkpoint('finalizing');
     await presenter.finish(outcome, outcome === 'idle_timeout'
-      ? formatDuration(timeoutMs)
+      ? formatDuration(timeoutMs())
       : failure === undefined ? undefined : truncateUtf8Safe(redactSecrets(failure), 1_500));
     if (!cleared()) input.sessions.recordExchange(
       input.scope,
@@ -480,27 +484,37 @@ export class IdleWatchdog {
   readonly expiry: Promise<void>;
   private resolve!: () => void;
   private timer: NodeJS.Timeout | undefined;
+  private lastActivityMs = Date.now();
 
   constructor(
-    private readonly timeoutMs: number,
+    private readonly timeoutMs: () => number,
     private readonly waitingForHuman: () => boolean = () => false,
   ) {
     this.expiry = new Promise((resolve) => { this.resolve = resolve; });
-    this.touch();
+    this.check();
   }
 
   touch(): void {
-    if (this.timeoutMs <= 0 || this.expired) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      if (this.waitingForHuman()) return this.touch();
-      this.expired = true;
-      this.resolve();
-    }, this.timeoutMs);
+    this.lastActivityMs = Date.now();
+    if (!this.expired) this.check();
   }
 
   stop(): void {
     clearTimeout(this.timer);
+  }
+
+  /** Looks again at least once a minute, so a changed timeout also reaches a task that has gone quiet. */
+  private check(): void {
+    clearTimeout(this.timer);
+    if (this.waitingForHuman()) this.lastActivityMs = Date.now();
+    const timeoutMs = this.timeoutMs();
+    const remainingMs = timeoutMs > 0 ? this.lastActivityMs + timeoutMs - Date.now() : Infinity;
+    if (remainingMs <= 0) {
+      this.expired = true;
+      this.resolve();
+      return;
+    }
+    this.timer = setTimeout(() => { this.check(); }, Math.min(remainingMs, 60_000));
   }
 }
 
@@ -683,7 +697,7 @@ function buildPrompt(
   return parts.join('\n');
 }
 
-function renderExecutionModePreamble(mode: ExecutionMode): string {
+export function renderExecutionModePreamble(mode: ExecutionMode): string {
   const guidance = mode === 'quick'
     ? 'Answer directly with only the necessary investigation and verification. Prefer the shortest reliable path.'
     : mode === 'deep'
@@ -709,7 +723,7 @@ function renderCollaborationPreamble(
   ].join('\n');
 }
 
-function renderRolePreamble(role: RoleDefinition): string {
+export function renderRolePreamble(role: RoleDefinition): string {
   const lines = [
     `[Role instructions]`,
     `Role: ${role.name} (${role.id})`,

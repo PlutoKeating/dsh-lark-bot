@@ -3,6 +3,7 @@ import type { RuntimeEnv } from '../config/env.js';
 import { DshProviderManager, type DshModelSelection } from '../config/dsh-config.js';
 import { resolveDshHome } from '../config/dsh-runtime.js';
 import { DshSettingsStore } from '../config/dsh-settings-store.js';
+import { readUserPlugins } from '../config/dsh-user-plugins.js';
 import { SdkDshAdapter } from './dsh/sdk-adapter.js';
 import { ensureSdkProfile, resolveSdkLaunch } from './dsh/sdk-runtime.js';
 import { resolveModelChoice } from './model-choice.js';
@@ -71,10 +72,11 @@ export async function buildAgentAdapter(
     if (!ensured.ok) throw new Error(`SDK runtime profile setup failed: ${ensured.error}`);
   };
   await prepare();
-  const settings = new DshSettingsStore(resolveDshHome(homedir(), process.env));
+  const dshHome = resolveDshHome(homedir(), process.env);
+  const settings = new DshSettingsStore(dshHome);
   return new SdkDshAdapter({
     launch: resolveSdkLaunch(runtimeOptions),
-    revision: () => settings.revision(),
+    revision: () => `${settings.revision()}${JSON.stringify(readUserPlugins(dshHome))}`,
     prepare,
     provider: route.provider,
     model: route.model,

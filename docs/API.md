@@ -825,6 +825,7 @@ export interface Logger {
 - `./client`（`src/client/`）：dsh Web 配置卡（见 §2.2）。
 - `./sdk-server`（`src/adapters/dsh/sdk-server.ts`）：受管 SDK profile 使用的 SDK server（见 §3）。
 - `./skill`（`src/skill/index.ts`）与 `./secret`（`src/notify/secret-tool.ts`）：见 §11。
+- `./configure`（`src/notify/configure-tool.ts`）：`lark-configure` 设置工具插件（见 §9），只由受管 SDK profile 装配。
 - `./notify`（`src/notify/tool.ts`）：`lark-notify` 工具插件（见 §9）。
 - `./file`（`src/notify/file-tool.ts`）：`lark-file` 结果文件工具插件（见 §9）。
 - `./ask`（`src/notify/ask-tool.ts`）：`lark-ask` 问答卡工具插件（见 §9）。
@@ -969,8 +970,16 @@ idle watchdog；plan 按 session 计数/结算，callback 断开或 run 结束�
 agent 可把它作为工具结果继续。可取得的 `tool_use` input 按 session+callId 关联进卡片；官方 request
 未重复参数时仍显示 call id。HTTP 断连返回 cancelled，不遗留 pending；允许不写入规则或 grant store。
 
+同一服务器的 `POST /configure`（`server.configureUrl` / `DSH_LARK_CONFIGURE_URL`）接受 `sessionId`、可选 `commands`（斜杠命令行
+数组）与 `description`，返回 `{ok, result?, error?}`。不带 `commands` 时返回当前设置、可选项与命令用法。
+`buildConfigureHandler` 用 `agentCommand()` 查每条命令的规则，任何一条不可用则整批不执行；需要批准时以
+`ApprovalRegistry.register(..., onDecided)` 登记并发 `renderConfigureCard`，`guarded` 请求在
+`settleAll(..., {keepGuarded: true})` 时保留。`src/notify/configure-tool.ts` 注册 `lark_settings` 与
+`lark_configure`（`commands` / `description`）。热换模型走 `AgentAdapter.selectModel(sessionId, route)`，成功时 run 事件流
+出现 `{type: 'model', provider, model}`。
+
 SDK runtime profile（`src/adapters/dsh/managed-profile.ts`）把当前 bridge 包链接进 profile，并在 `cordis.patch.yml` 插入
-`lark-notify`、`lark-file`、`lark-secret`、`lark-ask`、`lark-plan-approval` 与 approval answerer 等工具行。
+`lark-notify`、`lark-file`、`lark-secret`、`lark-configure`、`lark-ask`、`lark-plan-approval` 与 approval answerer 等工具行。
 
 ## 10. 安全网守护 · Safety-net guardian（issue #6）
 

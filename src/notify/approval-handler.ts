@@ -68,6 +68,10 @@ export function buildApprovalHandler(
           : {}),
       };
     }
+    // These follow the policy themselves, command by command.
+    if (payload.toolName === 'lark_settings' || payload.toolName === 'lark_configure') {
+      return { ok: true, outcome: 'allowed-once' };
+    }
     if (policy === 'allow' || policy === 'bypass') return { ok: true, outcome: 'allowed-once' };
     if (policy === 'deny') {
       const denial = permissionPolicyDenial(scope, payload.toolName);

@@ -26,6 +26,14 @@ function setup(mode: BusyMode = 'steer', outcome: 'inserted' | 'dropped' = 'inse
 }
 
 describe('Steering', () => {
+  it('counts whoever joins a running task among its speakers', async () => {
+    const t = setup();
+    const speakers = new Set(['admin']);
+    t.activeRuns.set('s', { runId: 'r', workspaceCwd: '/a', steer: t.steer, stop: t.stop, speakers });
+    await t.steering.accept('s', { ...message('m'), senderId: 'guest' });
+    expect([...speakers]).toEqual(['admin', 'guest']);
+  });
+
   it('inserts a message into the running task and finishes its job once dsh confirms', async () => {
     const t = setup();
     t.start();

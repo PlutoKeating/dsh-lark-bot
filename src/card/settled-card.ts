@@ -1,6 +1,8 @@
 import type { ApprovalOutcome } from '../adapters/types.js';
 import type { PlanDecision } from '../bot/plan-approvals.js';
 import { log } from '../core/logger.js';
+import type { AgentCommand } from '../commands/catalog.js';
+import { commandLine } from './configure-card.js';
 import { localizedCard } from './i18n.js';
 import { body, inlineCode, md } from './kit.js';
 import { summarizeToolInput, toolPurpose, toolVerb } from './tool-text.js';
@@ -42,6 +44,16 @@ export function approvalSettledText(toolName: string, toolInput: unknown, outcom
     ? ['✅ 已允许', '✅ Allowed']
     : outcome === 'rejected' ? ['⛔ 已拒绝', '⛔ Rejected'] : ['⏹ 审批已取消', '⏹ Approval cancelled'];
   return { zh: `${zh} ${call('zh_cn')}`, en: `${en} ${call('en_us')}` };
+}
+
+export function configureSettledText(commands: readonly AgentCommand[], outcome: ApprovalOutcome): LocalizedText {
+  const [zh, en] = outcome === 'allowed-once'
+    ? ['✅ 已同意', '✅ Approved']
+    : outcome === 'rejected' ? ['⛔ 没同意', '⛔ Declined'] : ['⏹ 请求已取消', '⏹ Request cancelled'];
+  return {
+    zh: [zh, ...commands.map((command) => commandLine(command, 'zh_cn'))].join('\n'),
+    en: [en, ...commands.map((command) => commandLine(command, 'en_us'))].join('\n'),
+  };
 }
 
 export function planSettledText(decision: PlanDecision | undefined): LocalizedText {

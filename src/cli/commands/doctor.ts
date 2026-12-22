@@ -4,6 +4,10 @@ import { createLarkChannel } from '@larksuite/channel';
 import { buildAgentAdapter } from '../../adapters/index.js';
 import { ScopeDirectory } from '../../bridge/scope-directory.js';
 import { ownPackageInfo } from '../../adapters/dsh/own-package.js';
+import { resolveSdkLaunch } from '../../adapters/dsh/sdk-runtime.js';
+import { resolveDshHome } from '../../config/dsh-runtime.js';
+import { readUserPlugins } from '../../config/dsh-user-plugins.js';
+import { runCommand } from '../../service/command.js';
 import { resolveAppPaths } from '../../config/app-paths.js';
 import { loadRuntimeEnv } from '../../config/env.js';
 import { ConfigStore } from '../../config/profile-store.js';
@@ -23,6 +27,8 @@ export interface DoctorOptions extends StartOptions {
   guardianRoot?: string;
   /** Injectable adapter builder (tests). */
   buildAdapterFn?: typeof buildAgentAdapter;
+  /** Injectable report on the user's dsh plugins (tests). */
+  describePluginsFn?: () => Promise<string[]>;
   /** Injectable Feishu group-history probe (tests). */
   probeGroupHistoryFn?: (input: {
     appId: string;
@@ -233,6 +239,7 @@ export async function runDoctorChecks(
     const availability = await adapter.checkAvailability();
     if (availability.ok) {
       lines.push(`dsh: ok${availability.version ? ` (${availability.version})` : ''}`);
+      lines.push(...await (options.describePluginsFn ?? describePlugins)());
     } else {
       lines.push(`dsh: unavailable (${availability.error ?? 'unknown'})`);
       critical = true;
@@ -244,6 +251,22 @@ export async function runDoctorChecks(
   }
 
   return { lines, critical };
+}
+
+/** Which of the user's dsh plugins the Feishu agent really loads, and why the others do not. */
+async function describePlugins(): Promise<string[]> {
+  const home = homedir();
+  const { plugins } = readUserPlugins(resolveDshHome(home, process.env));
+  if (plugins.length === 0) return [];
+  const { command, args } = resolveSdkLaunch({ home });
+  const { stderr } = await runCommand(command, [...args, '--dump-config']);
+  const lines = stderr.split('\n');
+  return plugins.map(({ name, version, profile }) => {
+    const skipped = lines.find((line) => line.includes(`skipping profile bundle "${name}"`));
+    return skipped === undefined
+      ? `plugin: ok ${name}@${version}（来自 profile ${profile}）`
+      : `plugin: ⚠️ ${name}@${version} 没有载入：${skipped}`;
+  });
 }
 
 async function probeGroupHistoryAccess(input: {

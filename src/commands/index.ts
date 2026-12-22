@@ -196,25 +196,26 @@ async function handleNew(_args: string, ctx: CommandContext): Promise<void> {
     interrupted > 0 ? `已中断 ${String(interrupted)} 个任务并开始新会话。` : '已开始新会话。',
     interrupted > 0 ? `Interrupted ${String(interrupted)} task(s) and started a new session.` : 'Started a new session.',
   );
+  void mentionUpdate(ctx);
+}
+
+/** A new session is a good moment to mention an update; the lookup must not hold up what comes next. */
+async function mentionUpdate(ctx: CommandContext): Promise<void> {
   try {
-    // A new session is an explicit user boundary, so probe once even when the
-    // process-wide update cache is warm. Failure is intentionally silent: it
-    // must never delay or change `/new` beyond the best-effort reminder.
     const current = currentVersion();
     const latest = await latestVersion({ cacheMs: 0 });
-    if (isNewer(latest, current)) {
-      await ctx.channel.sendMarkdown(
-        ctx.chatId,
-        bilingualMarkdown(
-          `⬆️ dsh-lark-bot 可更新：\`${current} → ${latest}\`。管理员可发送 \`/upgrade\`。`,
-          `⬆️ dsh-lark-bot update available: \`${current} → ${latest}\`. An admin can send \`/upgrade\`.`,
-          ctx.languagePolicies?.get().plain,
-        ),
-        { replyTo: ctx.messageId },
-      );
-    }
+    if (!isNewer(latest, current)) return;
+    await ctx.channel.sendMarkdown(
+      ctx.chatId,
+      bilingualMarkdown(
+        `⬆️ dsh-lark-bot 可更新：\`${current} → ${latest}\`。管理员可发送 \`/upgrade\`。`,
+        `⬆️ dsh-lark-bot update available: \`${current} → ${latest}\`. An admin can send \`/upgrade\`.`,
+        ctx.languagePolicies?.get().plain,
+      ),
+      { replyTo: ctx.messageId },
+    );
   } catch {
-    // A registry outage has no user-visible side effect for `/new`.
+    // Without the registry there is simply nothing to mention.
   }
 }
 

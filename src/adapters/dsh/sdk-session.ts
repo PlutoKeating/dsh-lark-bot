@@ -21,10 +21,12 @@ import { EventChannel } from './event-channel.js';
 import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
+  LARK_MODEL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
   type LarkInterruptResult,
+  type LarkModelResult,
   type LarkSteerResult,
 } from './sdk-extension.js';
 import { SdkEventTranslator } from './sdk-translate.js';
@@ -82,6 +84,10 @@ export async function initializeRuntime(
       await new Promise((resolve) => setTimeout(resolve, INIT_RETRY_DELAY_MS * attempt));
     }
   }
+}
+
+function sameRoute(left: ModelRoute, right: ModelRoute): boolean {
+  return left.provider === right.provider && left.model === right.model;
 }
 
 interface PendingSteer {
@@ -217,6 +223,8 @@ export class SdkRuntime {
   private readonly activities = new Map<string, SessionActivity>();
   private readonly lastOptions = new Map<string, AgentRunOptions>();
   private readonly parents = new Map<string, string>();
+  /** Sessions moved off this process's own route in the middle of a turn. */
+  private readonly moved = new Map<string, ModelRoute>();
   private ready: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
 
@@ -271,6 +279,17 @@ export class SdkRuntime {
     await this.client.request(LARK_PERMISSION, { sessionId, bypass });
   }
 
+  async selectModel(sessionId: string, route: ModelRoute): Promise<boolean> {
+    const current = this.moved.get(sessionId) ?? this.route;
+    if (!this.options.bridgeServer || !this.opened.has(sessionId) || sameRoute(current, route)) return false;
+    const { selected } = await this.client.request(LARK_MODEL, { sessionId, ...route }) as LarkModelResult;
+    if (!selected) return false;
+    if (sameRoute(route, this.route)) this.moved.delete(sessionId);
+    else this.moved.set(sessionId, route);
+    this.activities.get(sessionId)?.events.push({ type: 'model', ...route });
+    return true;
+  }
+
   private async withdraw(sessionId: string, messageId: string): Promise<void> {
     await this.client.request(LARK_WITHDRAW, { sessionId, messageId });
   }
@@ -296,6 +315,7 @@ export class SdkRuntime {
     }
     this.opened.add(activity.sessionId);
     await this.applyPermissions(activity.sessionId);
+    await this.selectModel(activity.sessionId, this.route);
     if (activity.stopRequested) return activity.complete('interrupted');
     await this.client.prompt(activity.sessionId, blocks);
   }
@@ -354,7 +374,7 @@ export class SdkRuntime {
     ) {
       activity = new SessionActivity(
         root,
-        { cwd: this.cwd, model: this.route.model },
+        { cwd: this.cwd, model: (this.moved.get(root) ?? this.route).model },
         this.lastOptions.get(root),
         (messageId) => this.withdraw(root, messageId),
       );

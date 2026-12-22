@@ -7,6 +7,7 @@ interface PendingApproval {
   sessionId: string | undefined;
   resolve: (outcome: ApprovalOutcome) => void;
   settled: boolean;
+  onDecided: ((actorId: string) => void) | undefined;
 }
 
 /**
@@ -23,21 +24,24 @@ export class ApprovalRegistry {
     scope: string,
     request: ApprovalRequest,
     sessionId = request.sessionId,
+    /** Told who pressed a button on the card, before the outcome resolves. */
+    onDecided?: (actorId: string) => void,
   ): Promise<ApprovalOutcome> {
     const key = `${scope}:${request.id}`;
     const existing = this.pending.get(key);
     if (existing) return Promise.resolve('cancelled');
     return new Promise<ApprovalOutcome>((resolve) => {
-      this.pending.set(key, { scope, request, sessionId, resolve, settled: false });
+      this.pending.set(key, { scope, request, sessionId, resolve, settled: false, onDecided });
     });
   }
 
-  resolve(scope: string, id: string, outcome: ApprovalOutcome): boolean {
+  resolve(scope: string, id: string, outcome: ApprovalOutcome, actorId?: string): boolean {
     const key = `${scope}:${id}`;
     const pending = this.pending.get(key);
     if (!pending || pending.settled) return false;
     pending.settled = true;
     this.pending.delete(key);
+    if (actorId !== undefined) pending.onDecided?.(actorId);
     pending.resolve(outcome);
     this.notifySettled(scope, pending.sessionId);
     return true;
@@ -61,11 +65,12 @@ export class ApprovalRegistry {
   }
 
   /** Settle every pending approval for a scope (run end / dispose). */
-  settleAll(scope: string, outcome: ApprovalOutcome): number {
+  settleAll(scope: string, outcome: ApprovalOutcome, options: { keepGuarded?: boolean } = {}): number {
     let count = 0;
     for (const [key, pending] of this.pending) {
       if (pending.scope !== scope) continue;
       if (pending.settled) continue;
+      if (options.keepGuarded && pending.request.guarded) continue;
       pending.settled = true;
       this.pending.delete(key);
       pending.resolve(outcome);

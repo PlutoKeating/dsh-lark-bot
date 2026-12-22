@@ -169,6 +169,8 @@ export interface BridgeChannel {
   disconnect(): Promise<void>;
   /** Live channel-readiness snapshot (issue #108). */
   channelHealth?: () => ChannelHealth;
+  /** What a slash command from this person in this conversation would work with; undefined for an unknown scope. */
+  commandContextFor(scope: string, senderId: string | undefined): CommandContext | undefined;
 }
 
 export async function startChannel(deps: StartChannelDeps): Promise<BridgeChannel> {
@@ -813,7 +815,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       }
       if (value?.cmd === 'approve' && typeof value.id === 'string' && deps.approvals) {
         const outcome = value.outcome === 'allow' ? 'allowed-once' : 'rejected';
-        const settled = deps.approvals.resolve(scope, value.id, outcome);
+        const settled = deps.approvals.resolve(scope, value.id, outcome, event.operator.openId);
         if (!settled) {
           log.warn('card-action', 'stale', { kind: 'approval', scope, messageId: event.messageId });
           return toast('error', '此审批卡已失效，请使用最新卡片', 'This approval card is stale; use the latest card');
@@ -949,6 +951,20 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   return {
     channel,
     channelHealth: () => channelHealth.snapshot(),
+    commandContextFor: (scope, senderId) => {
+      const entry = deps.scopeDirectory?.entry(scope);
+      if (!entry) return undefined;
+      const context = commandContext({
+        scope,
+        chatId: entry.chatId,
+        messageId: entry.messageId ?? '',
+        threadId: entry.threadId,
+        chatMode: entry.chatMode ?? (entry.threadId ? 'topic' : 'group'),
+        isolationMode: isolationStore.get(entry.chatId),
+        senderId,
+      });
+      return entry.messageId ? context : { ...context, channel: unquoted(commandChannel) };
+    },
     disconnect: async () => {
       await groupPoller?.stop();
       channelHealth.stop();
