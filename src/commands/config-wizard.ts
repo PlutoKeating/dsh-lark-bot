@@ -79,13 +79,10 @@ async function presentCard(ctx: ConfigWizardContext, card: object): Promise<bool
   }
 }
 
-/** End the conversation with the tapped card, leaving its result behind. */
+/** End the conversation with its result on the tapped card, or in a message when there is no card to use. */
 async function conclude(ctx: ConfigWizardContext, markdown: string): Promise<void> {
-  if (ctx.cardMessageId) {
-    await settleCard(ctx.channel, ctx.cardMessageId, { zh: markdown, en: configEnglish(markdown) });
-  } else {
-    await sendWizardMarkdown(ctx, markdown);
-  }
+  const shown = await settleCard(ctx.channel, ctx.cardMessageId, { zh: markdown, en: configEnglish(markdown) });
+  if (!shown) await sendWizardMarkdown(ctx, markdown);
 }
 
 export interface WizardFlowStep {
@@ -726,6 +723,12 @@ async function renderCurrentStep(ctx: ConfigWizardContext, state: WizardState, p
   );
 }
 
+async function renderConfirmation(ctx: ConfigWizardContext, state: WizardState, flow: WizardFlow): Promise<void> {
+  const summary = await flowSummary(ctx, flow, state.data);
+  const card = renderWizardConfirmStepCard({ flow: flow.id, step: state.step, summary });
+  if (!await presentCard(ctx, card)) await sendWizardMarkdown(ctx, `【确认】\n\n${summary}`);
+}
+
 async function finalize(ctx: ConfigWizardContext, state: WizardState, flow: WizardFlow): Promise<void> {
   ctx.wizards.clear(ctx.scope);
   if (flow.requireAdmin && !ctx.accessManager.isAdmin(ctx.senderId)) {
@@ -782,9 +785,7 @@ async function storeAnswerAndAdvance(
   ctx.wizards.set(ctx.scope, state);
   if (state.step >= steps.length) {
     if (flow!.confirm) {
-      const summary = await flowSummary(ctx, flow!, state.data);
-      const card = renderWizardConfirmStepCard({ flow: flow!.id, step: state.step, summary });
-      if (!await presentCard(ctx, card)) await sendWizardMarkdown(ctx, `【确认】\n\n${summary}`);
+      await renderConfirmation(ctx, state, flow!);
       return;
     }
     await finalize(ctx, state, flow!);
@@ -802,7 +803,14 @@ export async function handleWizardCardAction(
   const flowId = value.flow as ConfigWizardFlowId;
   const step = typeof value.step === 'number' ? value.step : Number(value.step);
   const state = ctx.wizards.get(ctx.scope);
-  if (!state || state.flow !== flowId || state.step !== step) {
+  if (state?.flow === flowId && state.step !== step) {
+    // A second tap that raced the card's update: show where the wizard is, never answer or execute for it.
+    const flow = FLOWS[flowId];
+    if (state.step < (await flow.steps(ctx)).length) await renderCurrentStep(ctx, state);
+    else await renderConfirmation(ctx, state, flow);
+    return;
+  }
+  if (!state || state.flow !== flowId) {
     await conclude(
       ctx,
       '⚠️ 该向导已失效或已过期（30 分钟无操作自动取消），请重新发起。',

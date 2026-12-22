@@ -1116,6 +1116,7 @@ export function wizardContext(ctx: CommandContext): ConfigWizardContext {
     wizards: ctx.wizardStore,
     defaultModel: ctx.defaultModel,
     ...(ctx.resolveDefaultModel ? { resolveDefaultModel: ctx.resolveDefaultModel } : {}),
+    ...(ctx.setDefaultModelPreference ? { setDefaultModelPreference: ctx.setDefaultModelPreference } : {}),
     ...(ctx.secretService && ctx.senderId
       ? { requestSecret: (reference: string) => ctx.secretService!.request({
           scope: ctx.scope, chatId: ctx.chatId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}),

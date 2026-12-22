@@ -15,20 +15,22 @@ export interface CardUpdater {
   updateCard(messageId: string, card: object): Promise<void>;
 }
 
-/** Replace a decided card with its outcome: a record for the chat that nobody can press again. */
+/** Replace a decided card with its outcome: a record for the chat that nobody can press again. False when it was not shown. */
 export async function settleCard(
   channel: CardUpdater,
   messageId: string | undefined,
   text: LocalizedText,
-): Promise<void> {
-  if (messageId === undefined) return;
+): Promise<boolean> {
+  if (messageId === undefined) return false;
   try {
     await channel.updateCard(messageId, localizedCard({
       zhCn: { summary: text.zh, body: body(md(text.zh)) },
       enUs: { summary: text.en, body: body(md(text.en)) },
     }));
+    return true;
   } catch (error) {
     log.warn('card', 'settle-failed', { messageId, error });
+    return false;
   }
 }
 
