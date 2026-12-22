@@ -52,3 +52,6 @@ Desktop.ini
 .*.tmp
 .vscode/
 .idea/
+
+# 待发布的 npm 安装包（publish-dual-packages.mjs --pack-dir 的输出）
+release-artifacts/
