@@ -1,6 +1,6 @@
 {
   "claimVersion": "0.15",
-  "subject": "io.github.plutokeating.dsh-lark-bot@0.20.0",
+  "subject": "io.github.plutokeating.dsh-lark-bot@0.20.1",
   "specVersion": "community-v0.15",
   "hostDescriptorDigest": "sha256:993dd0fccfcd38c2d7bad2186ed725fa524a58f5572fe9df248d37d4319dbd47",
   "artifactDigest": "sha256:789582bc8c930331e9b99d2aed6a6e43692d1faf5cdba905bacb94928f79cc85",

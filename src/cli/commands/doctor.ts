@@ -82,7 +82,7 @@ export async function runDoctorChecks(
       if (latest !== undefined) {
         lines.push(
           compareVersions(latest, options.version) > 0
-            ? `upgrade: 有新版本 ${latest}（当前 ${options.version}）；执行 dsh-lark-bot upgrade 更新`
+            ? `upgrade: 有新版本 ${latest}（当前 ${options.version}）；执行 npx dsh-lark-bot@latest upgrade 更新`
             : `upgrade: 已是最新（${latest}）`,
         );
       }
@@ -98,7 +98,7 @@ export async function runDoctorChecks(
     if (unit !== undefined) {
       lines.push(
         /_npx[\\/]/.test(unit)
-          ? 'guardian: ⚠️ 服务单元指向 npx 缓存路径（npm 清缓存后可能失效）；请重新执行 dsh-lark-bot guardian install'
+          ? 'guardian: ⚠️ 服务单元指向 npx 缓存路径（npm 清缓存后可能失效）；请重新执行 npx dsh-lark-bot@latest guardian install'
           : 'guardian: ok (服务单元路径稳定)',
       );
     }
@@ -119,7 +119,7 @@ export async function runDoctorChecks(
         `service: ${status.state} (${status.platform}; autostart=${status.autostartEnabled ? 'on' : 'off'}${status.pid ? `; pid=${status.pid}` : ''})`,
       );
       if (!status.installed) {
-        lines.push('service: ⚠️ 元数据存在但系统服务入口缺失；请重跑 dsh-lark-bot service install');
+        lines.push('service: ⚠️ 元数据存在但系统服务入口缺失；请重跑 npx dsh-lark-bot@latest service install');
       }
     }
   } catch (error) {
@@ -176,7 +176,7 @@ export async function runDoctorChecks(
       if (linked === undefined) continue;
       if (installed !== undefined && linked !== installed.version) {
         lines.push(
-          `runtime ${runtimeProfile}: ⚠️ 链接版本 ${linked} 与已装 ${installed.version} 不一致；执行 dsh-lark-bot upgrade 修复`,
+          `runtime ${runtimeProfile}: ⚠️ 链接版本 ${linked} 与已装 ${installed.version} 不一致；执行 npx dsh-lark-bot@latest upgrade 修复`,
         );
       } else {
         lines.push(`runtime ${runtimeProfile}: ok (${linked})`);

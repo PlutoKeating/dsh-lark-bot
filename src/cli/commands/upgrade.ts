@@ -347,7 +347,7 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
       } else {
         write(
           out,
-          `runtime profile ${state.profile}: 重新预置失败（下次启动仍会自动重试；请运行 dsh-lark-bot doctor 检查）。\n`,
+          `runtime profile ${state.profile}: 重新预置失败（下次启动仍会自动重试；请运行 npx dsh-lark-bot@latest doctor 检查）。\n`,
         );
       }
     }
@@ -366,15 +366,15 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
         const restart = options.restartGuardianFn ?? restartGuardianService;
         const restarted = await restart(process.platform, {});
         write(out, `${restarted.message}\n`);
-        if (!restarted.ok) write(out, '提示：可稍后手动执行 dsh-lark-bot guardian status 检查。\n');
+        if (!restarted.ok) write(out, '提示：可稍后手动执行 npx dsh-lark-bot@latest guardian status 检查。\n');
       } else {
         write(
           out,
-          '提示：guardian 服务已更新，但仍在运行旧代码；如需立即生效请执行 dsh-lark-bot guardian install 后重启服务，或加 --restart 重跑。\n',
+          '提示：guardian 服务已更新，但仍在运行旧代码；如需立即生效请执行 npx dsh-lark-bot@latest guardian install 后重启服务，或加 --restart 重跑。\n',
         );
       }
     } else {
-      write(out, '注意：guardian 服务未完全启用，请按上方提示手动处理；可稍后重跑 dsh-lark-bot guardian install。\n');
+      write(out, '注意：guardian 服务未完全启用，请按上方提示手动处理；可稍后重跑 npx dsh-lark-bot@latest guardian install。\n');
     }
   } else {
     write(out, '已跳过 guardian（--no-guardian）。\n');
@@ -398,7 +398,7 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
     await saveUpgradeState(stateFile, { schemaVersion: 1, lastUpgrade: record });
     write(
       out,
-      `已记录升级状态（回滚命令：dsh-lark-bot upgrade --rollback${profile === 'dsh-lark' ? '' : ` --profile ${profile}`}）。\n`,
+      `已记录升级状态（回滚命令：npx dsh-lark-bot@latest upgrade --rollback${profile === 'dsh-lark' ? '' : ` --profile ${profile}`}）。\n`,
     );
   }
 
@@ -412,7 +412,7 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
   });
   for (const line of doctor.lines) write(out, `${line}\n`);
   if (doctor.critical) {
-    write(out, '⚠️ doctor 检查发现关键问题，请运行 dsh-lark-bot doctor 排查。\n');
+    write(out, '⚠️ doctor 检查发现关键问题，请运行 npx dsh-lark-bot@latest doctor 排查。\n');
   } else {
     write(out, '✅ 升级后验证通过。\n');
   }
