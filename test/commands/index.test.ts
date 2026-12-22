@@ -34,6 +34,7 @@ import type { PermissionControl } from '../../src/bot/permission-control.js';
 import type { NotificationPreference, NotificationPreferenceStore } from '../../src/bot/notification-preference-store.js';
 import type { ReplyPolicy, ReplyPolicyStore } from '../../src/bot/reply-policy-store.js';
 import { ExecutionModeStore } from '../../src/bot/execution-mode-store.js';
+import { channelStubs } from '../fixtures/channel.js';
 
 vi.mock('../../src/upgrade/update-check.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/upgrade/update-check.js')>();
@@ -179,12 +180,12 @@ describe('command router', () => {
       }),
     } as unknown as ReplyPolicyStore;
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
-    const regular = makeContext({ replyPolicies, senderId: 'user', channel: { sendMarkdown }, accessManager: makeAccessManager() });
+    const regular = makeContext({ replyPolicies, senderId: 'user', channel: { ...channelStubs(), sendMarkdown }, accessManager: makeAccessManager() });
     await tryHandleCommand('/replies set merge=5 batch=3 interval=10 dedupe=60', regular);
     expect(replyPolicies.set).not.toHaveBeenCalled();
     expect(sendMarkdown).toHaveBeenLastCalledWith('chat-a', expect.stringContaining('群主/群管理员'), { replyTo: 'msg-1' });
 
-    const admin = makeContext({ replyPolicies, senderId: 'admin', channel: { sendMarkdown }, accessManager: makeAccessManager({ admins: ['admin'] }) });
+    const admin = makeContext({ replyPolicies, senderId: 'admin', channel: { ...channelStubs(), sendMarkdown }, accessManager: makeAccessManager({ admins: ['admin'] }) });
     await tryHandleCommand('/replies set merge=5 batch=3 interval=10 dedupe=60', admin);
     expect(replyPolicies.set).toHaveBeenCalledWith('chat-a', { whileBusy: 'steer', mergeWindowMs: 5_000, maxBatchSize: 3, minIntervalMs: 10_000, dedupeWindowMs: 60_000 });
     await tryHandleCommand('/replies', regular);
@@ -231,7 +232,7 @@ describe('command router', () => {
       replyPolicies,
       isChatAdministrator: vi.fn().mockRejectedValue(new Error('chat lookup unavailable')),
       accessManager: makeAccessManager(),
-      channel: { sendMarkdown },
+      channel: { ...channelStubs(), sendMarkdown },
     });
 
     await tryHandleCommand('/replies set merge=5', ctx);
@@ -250,7 +251,7 @@ describe('command router', () => {
       set: vi.fn(async (_scope: string, value: NotificationPreference | undefined) => { preference = value; }),
     } as unknown as NotificationPreferenceStore;
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
-    const regular = makeContext({ notificationPreferences, senderId: 'ou_user', channel: { sendMarkdown }, accessManager: makeAccessManager() });
+    const regular = makeContext({ notificationPreferences, senderId: 'ou_user', channel: { ...channelStubs(), sendMarkdown }, accessManager: makeAccessManager() });
     await tryHandleCommand('/notifications on current events=completed,approval mentions=self remind=5', regular);
     expect(notificationPreferences.set).toHaveBeenCalledWith('chat-a', { events: ['completed', 'approval'], mentionUserIds: ['ou_user'], approvalReminderMs: 300_000, sinks: [] });
     await tryHandleCommand('/notifications on chat-b', regular);
@@ -258,7 +259,7 @@ describe('command router', () => {
 
     const directory = new ScopeDirectory(':memory:');
     directory.register('chat-b', 'chat-b', undefined);
-    const admin = makeContext({ notificationPreferences, scopeDirectory: directory, senderId: 'ou_admin', channel: { sendMarkdown }, accessManager: makeAccessManager({ admins: ['ou_admin'] }) });
+    const admin = makeContext({ notificationPreferences, scopeDirectory: directory, senderId: 'ou_admin', channel: { ...channelStubs(), sendMarkdown }, accessManager: makeAccessManager({ admins: ['ou_admin'] }) });
     await tryHandleCommand('/notifications on chat-b events=failed mentions=none remind=3', admin);
     expect(notificationPreferences.set).toHaveBeenLastCalledWith('chat-a', { target: 'chat-b', events: ['failed'], mentionUserIds: [], approvalReminderMs: 180_000, sinks: [] });
     await tryHandleCommand('/notifications off', admin);
@@ -275,12 +276,12 @@ describe('command router', () => {
       set: vi.fn(async (_scope: string, next: typeof policy) => { policy = next; }),
     } as unknown as PermissionControl;
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
-    const regular = makeContext({ permissions: permissionPolicies, senderId: 'user', channel: { sendMarkdown }, accessManager: makeAccessManager() });
+    const regular = makeContext({ permissions: permissionPolicies, senderId: 'user', channel: { ...channelStubs(), sendMarkdown }, accessManager: makeAccessManager() });
     await tryHandleCommand('/permission allow', regular);
     expect(permissionPolicies.set).not.toHaveBeenCalled();
     expect(sendMarkdown).toHaveBeenLastCalledWith('chat-a', expect.stringContaining('仅管理员'), { replyTo: 'msg-1' });
 
-    const admin = makeContext({ permissions: permissionPolicies, senderId: 'admin', channel: { sendMarkdown }, accessManager: makeAccessManager({ admins: ['admin'] }) });
+    const admin = makeContext({ permissions: permissionPolicies, senderId: 'admin', channel: { ...channelStubs(), sendMarkdown }, accessManager: makeAccessManager({ admins: ['admin'] }) });
     await tryHandleCommand('/permission deny', admin);
     expect(permissionPolicies.set).toHaveBeenCalledWith('chat-a', 'deny');
     await tryHandleCommand('/permission', admin);
@@ -307,7 +308,7 @@ describe('command router', () => {
         get: () => 'ask',
         set: vi.fn().mockRejectedValue(new Error('disk full')),
       } as unknown as PermissionControl,
-      channel: { sendMarkdown },
+      channel: { ...channelStubs(), sendMarkdown },
     });
     await expect(tryHandleCommand('/permission deny', ctx)).rejects.toThrow('disk full');
     expect(sendMarkdown).not.toHaveBeenCalledWith('chat-a', expect.stringContaining('已将 scope'), expect.anything());
@@ -344,7 +345,7 @@ describe('command router', () => {
       approvals,
       questions,
       plans,
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendCard,
       },
@@ -361,24 +362,6 @@ describe('command router', () => {
     expect(json).toContain('32 / 128（25.0%）');
     expect(json).toContain('审批 `1` · 提问 `1` · 计划 `1`');
     expect(json).toContain('run-1');
-  });
-
-  it('falls back to the same status content when card delivery is rejected', async () => {
-    const sendMarkdown = vi.fn().mockResolvedValue(undefined);
-    const ctx = makeContext({
-      channel: {
-        sendMarkdown,
-        sendCard: vi.fn().mockRejectedValue(new Error('card unsupported')),
-      },
-    });
-
-    await tryHandleCommand('/status', ctx);
-
-    expect(sendMarkdown).toHaveBeenCalledWith(
-      'chat-a',
-      expect.stringContaining('会话状态'),
-      { replyTo: 'msg-1' },
-    );
   });
 
   it('shows a configured model context limit without guessing used tokens', async () => {
@@ -398,7 +381,7 @@ describe('command router', () => {
         }]),
       } as unknown as DshProviderManager,
       defaultModel: 'gateway/m',
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendCard,
       },
@@ -424,7 +407,7 @@ describe('command router', () => {
     const ctx = makeContext({
       sessions,
       defaultModel: 'gateway/new-model',
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendCard,
       },
@@ -455,7 +438,7 @@ describe('command router', () => {
         resolveModelRoute: vi.fn().mockResolvedValue({ provider: 'gateway', model: 'model-a' }),
         listProviders: vi.fn(),
       } as unknown as DshProviderManager,
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendCard,
       },
@@ -581,7 +564,7 @@ describe('command router', () => {
       questions,
       sessions,
       workspaces,
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendCard,
       },
@@ -759,7 +742,7 @@ describe('command router', () => {
       threadId: 'thread-a',
       accessManager: makeAccessManager({ admins: ['ou_owner'] }),
       createDiagnosticBundle,
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendFile,
       },
@@ -787,7 +770,7 @@ describe('command router', () => {
       senderId: 'ou_guest',
       accessManager: makeAccessManager({ admins: ['ou_owner'] }),
       createDiagnosticBundle,
-      channel: { sendMarkdown: vi.fn().mockResolvedValue(undefined), sendFile },
+      channel: { ...channelStubs(), sendMarkdown: vi.fn().mockResolvedValue(undefined), sendFile },
     });
 
     await tryHandleCommand('/doctor', ctx);
@@ -809,7 +792,7 @@ describe('command router', () => {
         fileName: 'diagnostic.md',
         content: Buffer.from('safe'),
       }),
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendFile: vi.fn().mockRejectedValue(new Error('upload unavailable')),
       },
@@ -833,7 +816,7 @@ describe('command router', () => {
         fileName: 'diagnostic.md',
         content: Buffer.from('safe'),
       }),
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockRejectedValue(new Error('confirmation unavailable')),
         sendFile,
       },
@@ -849,7 +832,7 @@ describe('command router', () => {
       accessManager: makeAccessManager({ admins: ['ou_owner'] }),
       createDiagnosticBundle: vi.fn(() => new Promise<never>(() => undefined)),
       diagnosticTimeoutMs: { generate: 10, upload: 10 },
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendFile: vi.fn(),
       },
@@ -877,7 +860,7 @@ describe('command router', () => {
         content: Buffer.from('safe'),
       }),
       diagnosticTimeoutMs: { generate: 10, upload: 10 },
-      channel: {
+      channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
         sendFile: vi.fn(() => upload),
       },
@@ -935,7 +918,7 @@ describe('command router', () => {
     const ctx = makeContext({
       executionModes: modes,
       senderId: 'ou_user',
-      channel: { sendMarkdown: vi.fn(), sendCard },
+      channel: { ...channelStubs(), sendMarkdown: vi.fn(), sendCard },
     });
 
     await tryHandleCommand('/mode', ctx);
@@ -998,15 +981,6 @@ describe('command router', () => {
       .calls[0]?.[1] as string;
     expect(body).toContain('用法');
     expect(ctx.channel.createChat).toBeUndefined();
-  });
-
-  it('/newg reports missing channel support', async () => {
-    const ctx = makeContext({ senderId: 'ou_sender' });
-    await tryHandleCommand('/newg 项目A', ctx);
-
-    const body = (ctx.channel.sendMarkdown as ReturnType<typeof vi.fn>).mock
-      .calls[0]?.[1] as string;
-    expect(body).toContain('不支持');
   });
 
   it('/newg surfaces create failures', async () => {

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, rename } from 'node:fs/promises';
 import { writeFileAtomic } from '../platform/atomic-write.js';
 import { log } from '../core/logger.js';
 
@@ -46,14 +46,9 @@ interface WorkspaceSessionState {
   metrics: StoredSessionMetrics;
 }
 
-interface SessionDataV2 {
+interface SessionData {
   schema: 2;
   workspaces: Record<string, Record<string, WorkspaceSessionState>>;
-}
-
-interface LegacySessionData {
-  chats?: Record<string, SessionRecord>;
-  metrics?: Record<string, StoredSessionMetrics>;
 }
 
 const MAX_CONTEXT_SNAPSHOTS_PER_WORKSPACE = 32;
@@ -67,8 +62,7 @@ export interface RecordExchangeOptions {
 
 /** Persistent sessions keyed by bridge scope and canonical workspace cwd. */
 export class SessionStore {
-  private data: SessionDataV2 = { schema: 2, workspaces: {} };
-  private legacyScopes = new Set<string>();
+  private data: SessionData = { schema: 2, workspaces: {} };
   /** Live native session-id → scope/workspace index used by callback routers. */
   private sessionScopes = new Map<string, { scopeId: string; cwd: string }>();
   private saving: Promise<void> = Promise.resolve();
@@ -79,16 +73,22 @@ export class SessionStore {
   constructor(private readonly path: string) {}
 
   async load(): Promise<void> {
+    let raw: SessionData;
     try {
-      const raw = JSON.parse(await readFile(this.path, 'utf8')) as SessionDataV2 & LegacySessionData;
-      const legacy = raw.schema !== 2 || !isObject(raw.workspaces);
-      this.data = legacy ? migrateLegacy(raw) : normalizeV2(raw.workspaces);
-      this.legacyScopes = legacy ? new Set(Object.keys(this.data.workspaces)) : new Set();
-      this.rebuildSessionIndex();
+      raw = JSON.parse(await readFile(this.path, 'utf8')) as SessionData;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
     }
+    if (raw.schema !== 2) {
+      // Written before v0.16.0: set it aside rather than overwrite it.
+      const backup = `${this.path}.v1.bak`;
+      await rename(this.path, backup);
+      log.warn('session', 'unsupported-schema', { backup });
+      return;
+    }
+    this.data = normalizeWorkspaces(raw.workspaces);
+    this.rebuildSessionIndex();
   }
 
   getRaw(scopeId: string, cwd: string): SessionRecord | undefined {
@@ -129,37 +129,6 @@ export class SessionStore {
     return undefined;
   }
 
-  legacyScopeIds(): string[] {
-    return [...this.legacyScopes];
-  }
-
-  /** Schema-1 execution cwd retained until the scope is adopted. */
-  legacyWorkspaceCwd(scopeId: string): string | undefined {
-    if (!this.legacyScopes.has(scopeId)) return undefined;
-    const entries = Object.keys(this.data.workspaces[scopeId] ?? {});
-    return entries.length === 1 ? entries[0] : undefined;
-  }
-
-  /**
-   * Attach a schema-1 scope record to the workspace selected at upgrade time.
-   * Old files stored only the execution cwd (often a generated worktree), so
-   * WorkspaceStore is the authoritative source for the user's project cwd.
-   */
-  adoptLegacyWorkspace(scopeId: string, workspaceCwd: string): boolean {
-    if (!this.legacyScopes.delete(scopeId)) return false;
-    const workspaces = this.data.workspaces[scopeId];
-    if (!workspaces || workspaces[workspaceCwd]) return false;
-    const entries = Object.entries(workspaces);
-    if (entries.length !== 1) return false;
-    const [oldCwd, state] = entries[0]!;
-    delete workspaces[oldCwd];
-    state.record = { ...state.record, cwd: workspaceCwd };
-    workspaces[workspaceCwd] = state;
-    this.rebuildSessionIndex();
-    this.schedulePersist();
-    return true;
-  }
-
   historyFor(scopeId: string, cwd: string): ChatMessage[] {
     return [...(this.getRaw(scopeId, cwd)?.messages ?? [])];
   }
@@ -191,10 +160,6 @@ export class SessionStore {
     }
     state.record = { ...state.record, cwd, messages: kept };
     this.schedulePersist();
-  }
-
-  fullHistoryFor(scopeId: string, cwd: string): ChatMessage[] {
-    return this.historyFor(scopeId, cwd);
   }
 
   recordUsage(scopeId: string, cwd: string, usage: SessionTokenUsage): void {
@@ -328,22 +293,8 @@ export class SessionStore {
   }
 }
 
-function migrateLegacy(raw: LegacySessionData): SessionDataV2 {
-  const workspaces: SessionDataV2['workspaces'] = {};
-  for (const [scopeId, record] of Object.entries(raw.chats ?? {})) {
-    if (!record || typeof record.cwd !== 'string') continue;
-    workspaces[scopeId] = {
-      [record.cwd]: {
-        record: normalizeRecord(record, record.cwd),
-        metrics: normalizeMetrics(raw.metrics?.[scopeId]),
-      },
-    };
-  }
-  return { schema: 2, workspaces };
-}
-
-function normalizeV2(value: unknown): SessionDataV2 {
-  const workspaces: SessionDataV2['workspaces'] = {};
+function normalizeWorkspaces(value: unknown): SessionData {
+  const workspaces: SessionData['workspaces'] = {};
   if (!isObject(value)) return { schema: 2, workspaces };
   for (const [scopeId, rawWorkspaces] of Object.entries(value)) {
     if (!isObject(rawWorkspaces)) continue;
@@ -369,7 +320,7 @@ function normalizeRecord(value: unknown, cwd: string): SessionRecord {
   };
 }
 
-function snapshotData(data: SessionDataV2): SessionDataV2 {
+function snapshotData(data: SessionData): SessionData {
   return {
     schema: 2,
     workspaces: Object.fromEntries(

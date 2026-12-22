@@ -59,9 +59,9 @@ async function sendWizardMarkdown(ctx: ConfigWizardContext, markdown: string): P
   await ctx.channel.sendMarkdown(ctx.chatId, bilingualMarkdown(markdown, configEnglish(markdown)));
 }
 
-/** Show a card in place of the tapped one, or below when there is none. False when cards are unavailable. */
+/** Show a card in place of the tapped one, or below when there is none. False when neither worked. */
 async function presentCard(ctx: ConfigWizardContext, card: object): Promise<boolean> {
-  if (ctx.cardMessageId && ctx.channel.updateCard) {
+  if (ctx.cardMessageId) {
     try {
       await ctx.channel.updateCard(ctx.cardMessageId, card);
       return true;
@@ -70,7 +70,6 @@ async function presentCard(ctx: ConfigWizardContext, card: object): Promise<bool
       log.warn('wizard', 'card-update-failed', { scope: ctx.scope, error });
     }
   }
-  if (!ctx.channel.sendCard) return false;
   try {
     await ctx.channel.sendCard(ctx.chatId, card);
     return true;
@@ -82,7 +81,7 @@ async function presentCard(ctx: ConfigWizardContext, card: object): Promise<bool
 
 /** End the conversation with the tapped card, leaving its result behind. */
 async function conclude(ctx: ConfigWizardContext, markdown: string): Promise<void> {
-  if (ctx.cardMessageId && ctx.channel.updateCard) {
+  if (ctx.cardMessageId) {
     await settleCard(ctx.channel, ctx.cardMessageId, { zh: markdown, en: configEnglish(markdown) });
   } else {
     await sendWizardMarkdown(ctx, markdown);
@@ -879,13 +878,8 @@ export async function handleConfigHubAction(
     case 'refresh':
       await showConfigHub(ctx);
       return;
-    case 'dismiss':
-      return;
     case 'model-use-direct': {
-      // The dropdown reports the model as its option; cards sent by older versions carry it in the value.
-      const selection = typeof value.option === 'string'
-        ? value.option
-        : [value.provider, value.model].filter((part) => typeof part === 'string' && part).join('/');
+      const selection = String(value.option);
       let route = await ctx.dshConfig.resolveModelRoute(selection);
       if (!route) {
         const fallback = await ctx.dshConfig.defaultModelSelection();

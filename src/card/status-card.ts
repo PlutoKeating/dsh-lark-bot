@@ -107,14 +107,6 @@ function details(input: StatusCardInput, locale: CardLocale): string {
   ].join('\n');
 }
 
-export function statusCardMarkdown(input: StatusCardInput): string {
-  return `**📊 会话状态**\n\n${details(input, 'zh_cn')}`;
-}
-
-export function statusCardMarkdownEnglish(input: StatusCardInput): string {
-  return `**📊 Session status**\n\n${details(input, 'en_us')}`;
-}
-
 /** What someone away from the desk wants to know; the rest is folded. */
 function glance(input: StatusCardInput, locale: CardLocale): string {
   const zh = locale === 'zh_cn';

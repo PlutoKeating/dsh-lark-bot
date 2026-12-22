@@ -10,7 +10,6 @@ import {
 import {
   DEFAULT_SDK_PROFILE,
   ensureSdkProfile,
-  isSdkManagedProfileCurrent,
   sdkProfileRoot,
 } from '../../../src/adapters/dsh/sdk-runtime.js';
 
@@ -108,24 +107,24 @@ describe('runtime profile package link readiness', () => {
     const link = join(profileRoot, 'node_modules', ownPackageInfo().name);
     await rm(link);
     await symlink(target, link, 'dir');
-    return profileRoot;
+    return home;
   }
 
-  it('rejects a broken link target (the /home regression)', async () => {
-    expect(isSdkManagedProfileCurrent(await profileLinkedTo('/home'))).toBe(false);
+  it('replaces a broken link target (the /home regression)', async () => {
+    expect((await ensureSdkProfile({ home: await profileLinkedTo('/home') })).created).toBe(true);
   });
 
-  it('accepts a link whose target is the real package', async () => {
-    expect(isSdkManagedProfileCurrent(await profileLinkedTo(ownPackageInfo().root))).toBe(true);
+  it('keeps a link whose target is the real package', async () => {
+    expect((await ensureSdkProfile({ home: await profileLinkedTo(ownPackageInfo().root) })).created).toBe(false);
   });
 
-  it('rejects a stale link to an older copy with the same name', async () => {
+  it('replaces a stale link to an older copy with the same name', async () => {
     const staleRoot = await mkdtemp(join(tmpdir(), 'dsh-link-stale-'));
     tempDirs.push(staleRoot);
     await writeFile(
       join(staleRoot, 'package.json'),
       JSON.stringify({ name: ownPackageInfo().name, version: '0.9.0' }),
     );
-    expect(isSdkManagedProfileCurrent(await profileLinkedTo(staleRoot))).toBe(false);
+    expect((await ensureSdkProfile({ home: await profileLinkedTo(staleRoot) })).created).toBe(true);
   });
 });

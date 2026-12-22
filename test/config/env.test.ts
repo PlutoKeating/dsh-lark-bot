@@ -21,7 +21,6 @@ describe('loadRuntimeEnv', () => {
     expect(env.botHandoffMax).toBe(6);
     expect(env.notificationDefault).toBe('off');
     expect(env.permissionDefault).toBe('ask');
-    expect(env.adapterMode).toBe('sdk');
     expect(env.heartbeatMs).toBe(5_000);
     expect(env.guardianDisabled).toBe(false);
     expect(env.guardianProfile).toBe('dsh-lark');
@@ -118,12 +117,5 @@ describe('loadRuntimeEnv', () => {
     expect(() => loadRuntimeEnv({ DSH_LARK_PERMISSION_DEFAULT: 'yolo' })).toThrow(
       /DSH_LARK_PERMISSION_DEFAULT/,
     );
-  });
-
-  it('runs a leftover web adapter setting on sdk and rejects unknown adapters', () => {
-    expect(loadRuntimeEnv({ DSH_LARK_ADAPTER: 'web' }).adapterMode).toBe('sdk');
-    expect(loadRuntimeEnv({ DSH_LARK_ADAPTER: 'acp' }).adapterMode).toBe('acp');
-    expect(loadRuntimeEnv({ DSH_LARK_ADAPTER: 'headless' }).adapterMode).toBe('headless');
-    expect(() => loadRuntimeEnv({ DSH_LARK_ADAPTER: 'desktop' })).toThrow(/DSH_LARK_ADAPTER/);
   });
 });

@@ -4,8 +4,6 @@ import { resolveDshRuntime } from './dsh-runtime.js';
 
 export type LarkTenant = 'feishu' | 'lark';
 import { isPermissionPolicy, type PermissionPolicy } from '../bot/permission-policy-store.js';
-
-export type AdapterMode = 'sdk' | 'acp' | 'headless';
 export type NotificationDefault = 'off' | 'completed' | 'all';
 
 export interface RuntimeEnv {
@@ -18,12 +16,9 @@ export interface RuntimeEnv {
   dshArgs: string[];
   /** True when DSH_LARK_DSH_COMMAND / DSH_LARK_DSH_ARGS were set explicitly. */
   dshExplicit: boolean;
-  adapterMode: AdapterMode;
   provider: string;
   model: string;
   maxTokens: number | undefined;
-  /** Long-edge bound (px) applied to inbound images before upload (DSH_LARK_IMAGE_MAX_DIMENSION, default 2000). */
-  imageMaxDimension: number;
   runTimeoutMs: number;
   stopGraceMs: number;
   /** Opt-in group history polling to receive messages that do not mention the bot. */
@@ -83,7 +78,6 @@ const DEFAULTS = {
   tenant: 'feishu' as const,
   provider: '',
   model: '',
-  imageMaxDimension: 2_000,
   runTimeoutMs: 300_000,
   stopGraceMs: 5_000,
   groupPollMs: 3_000,
@@ -92,6 +86,7 @@ const DEFAULTS = {
   retentionMsgs: 40,
   archiveMax: 50,
   archiveMaxAgeDays: 90,
+  eventFreshnessMs: 600_000,
   heartbeatMs: 5_000,
   guardianPollMs: 2_000,
   guardianStaleMs: 15_000,
@@ -126,36 +121,6 @@ function parseDshArgs(value: string | undefined): string[] {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
-}
-
-function parseTimeout(value: string | undefined): number {
-  const raw = value?.trim();
-  if (!raw) return DEFAULTS.runTimeoutMs;
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0) {
-    throw new Error(`DSH_LARK_RUN_TIMEOUT_MS must be a non-negative integer, got "${raw}"`);
-  }
-  return parsed;
-}
-
-function parseStopGrace(value: string | undefined): number {
-  const raw = value?.trim();
-  if (!raw) return DEFAULTS.stopGraceMs;
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0) {
-    throw new Error(`DSH_LARK_STOP_GRACE_MS must be a non-negative integer, got "${raw}"`);
-  }
-  return parsed;
-}
-
-function parseAdapterMode(value: string | undefined): AdapterMode {
-  const mode = nonEmpty(value) ?? 'sdk';
-  // dsh 0.3 has no public Web API to drive; its sessions stay visible in dsh Web.
-  if (mode === 'web') return 'sdk';
-  if (mode !== 'sdk' && mode !== 'acp' && mode !== 'headless') {
-    throw new Error(`DSH_LARK_ADAPTER must be "sdk", "acp" or "headless", got "${mode}"`);
-  }
-  return mode;
 }
 
 function parsePermissionDefault(value: string | undefined): PermissionPolicy {
@@ -194,17 +159,7 @@ function parseBoolean(value: string | undefined, fallback: boolean): boolean {
   return fallback;
 }
 
-function parseFreshness(value: string | undefined): number {
-  const raw = value?.trim();
-  if (!raw) return 600_000;
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0) {
-    throw new Error(`DSH_LARK_EVENT_FRESHNESS_MS must be a non-negative integer, got "${raw}"`);
-  }
-  return parsed;
-}
-
-function parsePositiveInt(value: string | undefined, fallback: number, name: string): number {
+function parseNonNegativeInt(value: string | undefined, fallback: number, name: string): number {
   const raw = value?.trim();
   if (!raw) return fallback;
   const parsed = Number(raw);
@@ -214,17 +169,7 @@ function parsePositiveInt(value: string | undefined, fallback: number, name: str
   return parsed;
 }
 
-function parseMinOneInt(value: string | undefined, fallback: number, name: string): number {
-  const raw = value?.trim();
-  if (!raw) return fallback;
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    throw new Error(`${name} must be a positive integer, got "${raw}"`);
-  }
-  return parsed;
-}
-
-function parsePositiveIntMin(value: string | undefined, fallback: number, name: string): number {
+function parsePositiveInt(value: string | undefined, fallback: number, name: string): number {
   const raw = value?.trim();
   if (!raw) return fallback;
   const parsed = Number(raw);
@@ -275,17 +220,19 @@ export function loadRuntimeEnv(
     dshCommand: dshRuntime.command,
     dshArgs: dshRuntime.args,
     dshExplicit,
-    adapterMode: parseAdapterMode(source.DSH_LARK_ADAPTER),
     provider: nonEmpty(source.DSH_LARK_PROVIDER) ?? DEFAULTS.provider,
     model: nonEmpty(source.DSH_LARK_MODEL) ?? DEFAULTS.model,
     maxTokens: parseMaxTokens(source.DSH_LARK_MAX_TOKENS),
-    imageMaxDimension: parseMinOneInt(
-      source.DSH_LARK_IMAGE_MAX_DIMENSION,
-      DEFAULTS.imageMaxDimension,
-      'DSH_LARK_IMAGE_MAX_DIMENSION',
+    runTimeoutMs: parseNonNegativeInt(
+      source.DSH_LARK_RUN_TIMEOUT_MS,
+      DEFAULTS.runTimeoutMs,
+      'DSH_LARK_RUN_TIMEOUT_MS',
     ),
-    runTimeoutMs: parseTimeout(source.DSH_LARK_RUN_TIMEOUT_MS),
-    stopGraceMs: parseStopGrace(source.DSH_LARK_STOP_GRACE_MS),
+    stopGraceMs: parseNonNegativeInt(
+      source.DSH_LARK_STOP_GRACE_MS,
+      DEFAULTS.stopGraceMs,
+      'DSH_LARK_STOP_GRACE_MS',
+    ),
     groupNoAt: parseBoolean(source.DSH_LARK_GROUP_NO_AT, false),
     groupPollMs: parseIntAtLeast(
       source.DSH_LARK_GROUP_POLL_MS,
@@ -299,31 +246,35 @@ export function loadRuntimeEnv(
       2,
       'DSH_LARK_BOT_HANDOFF_MAX',
     ),
-    scopeConcurrency: parseMinOneInt(
+    scopeConcurrency: parsePositiveInt(
       source.DSH_LARK_SCOPE_CONCURRENCY,
       DEFAULTS.scopeConcurrency,
       'DSH_LARK_SCOPE_CONCURRENCY',
     ),
     notificationDefault: parseNotificationDefault(source.DSH_LARK_NOTIFICATION_DEFAULT),
     permissionDefault: parsePermissionDefault(source.DSH_LARK_PERMISSION_DEFAULT),
-    retentionMsgs: parsePositiveInt(
+    retentionMsgs: parseNonNegativeInt(
       source.DSH_LARK_RETENTION_MSGS,
       DEFAULTS.retentionMsgs,
       'DSH_LARK_RETENTION_MSGS',
     ),
-    archiveMax: parsePositiveInt(
+    archiveMax: parseNonNegativeInt(
       source.DSH_LARK_ARCHIVE_MAX,
       DEFAULTS.archiveMax,
       'DSH_LARK_ARCHIVE_MAX',
     ),
-    archiveMaxAgeDays: parsePositiveInt(
+    archiveMaxAgeDays: parseNonNegativeInt(
       source.DSH_LARK_ARCHIVE_MAX_AGE_DAYS,
       DEFAULTS.archiveMaxAgeDays,
       'DSH_LARK_ARCHIVE_MAX_AGE_DAYS',
     ),
     accessDefaultDeny: parseBoolean(source.DSH_LARK_ACCESS_DEFAULT_DENY, false),
-    eventFreshnessMs: parseFreshness(source.DSH_LARK_EVENT_FRESHNESS_MS),
-    heartbeatMs: parsePositiveIntMin(
+    eventFreshnessMs: parseNonNegativeInt(
+      source.DSH_LARK_EVENT_FRESHNESS_MS,
+      DEFAULTS.eventFreshnessMs,
+      'DSH_LARK_EVENT_FRESHNESS_MS',
+    ),
+    heartbeatMs: parsePositiveInt(
       source.DSH_LARK_HEARTBEAT_MS,
       DEFAULTS.heartbeatMs,
       'DSH_LARK_HEARTBEAT_MS',
@@ -331,7 +282,7 @@ export function loadRuntimeEnv(
     guardianDisabled: parseBoolean(source.DSH_LARK_GUARDIAN_DISABLED, false),
     upgradeNotify: parseBoolean(source.DSH_LARK_UPGRADE_NOTIFY, false),
     upgradeNotifyChat: nonEmpty(source.DSH_LARK_UPGRADE_NOTIFY_CHAT),
-    upgradeCheckIntervalMs: parsePositiveInt(
+    upgradeCheckIntervalMs: parseNonNegativeInt(
       source.DSH_LARK_UPGRADE_CHECK_INTERVAL_MS,
       DEFAULTS.upgradeCheckIntervalMs,
       'DSH_LARK_UPGRADE_CHECK_INTERVAL_MS',
@@ -340,33 +291,33 @@ export function loadRuntimeEnv(
       nonEmpty(source.DSH_LARK_GUARDIAN_PROFILE) ?? DEFAULTS.guardianProfile,
     guardianBridgeProfile:
       nonEmpty(source.DSH_LARK_GUARDIAN_BRIDGE_PROFILE) ?? DEFAULTS.guardianBridgeProfile,
-    guardianPollMs: parsePositiveIntMin(
+    guardianPollMs: parsePositiveInt(
       source.DSH_LARK_GUARDIAN_POLL_MS,
       DEFAULTS.guardianPollMs,
       'DSH_LARK_GUARDIAN_POLL_MS',
     ),
-    guardianStaleMs: parsePositiveIntMin(
+    guardianStaleMs: parsePositiveInt(
       source.DSH_LARK_GUARDIAN_STALE_MS,
       DEFAULTS.guardianStaleMs,
       'DSH_LARK_GUARDIAN_STALE_MS',
     ),
-    guardianEngineDeadMs: parsePositiveIntMin(
+    guardianEngineDeadMs: parsePositiveInt(
       source.DSH_LARK_GUARDIAN_ENGINE_DEAD_MS,
       DEFAULTS.guardianEngineDeadMs,
       'DSH_LARK_GUARDIAN_ENGINE_DEAD_MS',
     ),
-    channelPingTimeoutSec: parsePositiveIntMin(
+    channelPingTimeoutSec: parsePositiveInt(
       source.DSH_LARK_CHANNEL_PING_TIMEOUT_SEC,
       DEFAULTS.channelPingTimeoutSec,
       'DSH_LARK_CHANNEL_PING_TIMEOUT_SEC',
     ),
     channelKeepalive: parseBoolean(source.DSH_LARK_CHANNEL_KEEPALIVE, DEFAULTS.channelKeepalive),
-    channelKeepaliveMs: parsePositiveIntMin(
+    channelKeepaliveMs: parsePositiveInt(
       source.DSH_LARK_CHANNEL_KEEPALIVE_MS,
       DEFAULTS.channelKeepaliveMs,
       'DSH_LARK_CHANNEL_KEEPALIVE_MS',
     ),
-    channelHealthPollMs: parsePositiveIntMin(
+    channelHealthPollMs: parsePositiveInt(
       source.DSH_LARK_CHANNEL_HEALTH_POLL_MS,
       DEFAULTS.channelHealthPollMs,
       'DSH_LARK_CHANNEL_HEALTH_POLL_MS',

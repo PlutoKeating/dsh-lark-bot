@@ -41,7 +41,7 @@ export async function consoleCard(ctx: CommandContext, page: ConsolePage = 'home
 
 export async function handleMenu(args: string, ctx: CommandContext): Promise<void> {
   const page = CONSOLE_PAGES.find((candidate) => candidate === args.trim()) ?? 'home';
-  await ctx.channel.sendCard?.(ctx.chatId, await consoleCard(ctx, page), { replyTo: ctx.messageId });
+  await ctx.channel.sendCard(ctx.chatId, await consoleCard(ctx, page), { replyTo: ctx.messageId });
 }
 
 /** Feishu reports a card action as failed after three seconds. */
@@ -68,7 +68,7 @@ export async function handleConsoleAction(
   }
   const page = CONSOLE_PAGES.find((candidate) => candidate === action.page);
   const refresh = async (): Promise<void> => {
-    if (page !== undefined) await ctx.channel.updateCard?.(ctx.messageId, await consoleCard(ctx, page));
+    if (page !== undefined) await ctx.channel.updateCard(ctx.messageId, await consoleCard(ctx, page));
   };
   if (typeof action.line === 'string') {
     const line = [action.line, argument?.replaceAll(/\s+/gu, ' ').trim()].filter(Boolean).join(' ');

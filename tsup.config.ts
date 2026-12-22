@@ -31,7 +31,6 @@ export default defineConfig([
       '@deepseek-ai/dsh-llm',
       '@deepseek-ai/dsh-sdk-jsonrpc-server',
       '@deepseek-ai/dsh-sdk-protocol',
-      'sharp',
     ],
   },
   {

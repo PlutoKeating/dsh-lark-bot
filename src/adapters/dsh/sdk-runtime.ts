@@ -4,7 +4,6 @@ import {
   bridgeRows,
   disabledRows,
   ensureDescribedProfile,
-  isManagedProfileCurrent,
   managedProfileRoot,
   modelRows,
   resolveManagedLaunch,
@@ -13,7 +12,7 @@ import {
   type RuntimeLaunchSpec,
 } from './managed-profile.js';
 import type { OwnPackageInfo } from './own-package.js';
-import { ownExportsSubpath, ownPackageInfo } from './own-package.js';
+import { ownPackageInfo } from './own-package.js';
 
 /** The official composition behind `dsh --profile sdk`. */
 export const SDK_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app'] as const;
@@ -83,7 +82,7 @@ export function patchYamlFor(options?: { bridgeTools?: boolean; own?: OwnPackage
     '',
     ...disabledRows(REPLACED_ROWS),
   ];
-  if (bridgeTools && ownExportsSubpath(own, 'sdk-server')) {
+  if (bridgeTools) {
     lines.push(
       ...disabledRows(['sdk-jsonrpc-server']),
       '- insert:',
@@ -113,20 +112,6 @@ function describeProfile(
     patch: `${patchYamlFor({ own, ...(bridgeTools === undefined ? {} : { bridgeTools }) })}\n${modelRows(dirname(dirname(root)))}`,
     own,
   };
-}
-
-/** Whether the default SDK profile matches exactly what this bridge version generates. */
-export function isSdkManagedProfileCurrent(
-  profileRoot: string,
-  options?: { bridgeTools?: boolean; profile?: string },
-  own: OwnPackageInfo = ownPackageInfo(),
-): boolean {
-  return isManagedProfileCurrent(describeProfile(
-    profileRoot,
-    options?.profile ?? DEFAULT_SDK_PROFILE,
-    own,
-    options?.bridgeTools,
-  ));
 }
 
 /** Ensure the SDK runtime profile exists in the shared dsh home. */

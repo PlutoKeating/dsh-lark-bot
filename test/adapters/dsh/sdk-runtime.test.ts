@@ -6,7 +6,6 @@ import {
   DEFAULT_SAFE_SDK_PROFILE,
   DEFAULT_SDK_PROFILE,
   ensureSdkProfile,
-  isSdkManagedProfileCurrent,
   patchYamlFor,
   resolveSdkLaunch,
   SDK_BUNDLES,
@@ -102,9 +101,7 @@ describe('ensureSdkProfile', () => {
   it('creates the managed profile on the official SDK composition', async () => {
     const home = await tempHome();
     const profileRoot = sdkProfileRoot(home, DEFAULT_SDK_PROFILE);
-    expect(isSdkManagedProfileCurrent(profileRoot)).toBe(false);
     expect(await ensureSdkProfile({ home })).toEqual({ ok: true, created: true });
-    expect(isSdkManagedProfileCurrent(profileRoot)).toBe(true);
     expect(JSON.parse(await readFile(join(profileRoot, 'package.json'), 'utf8')).dsh.profile.bundles)
       .toEqual([...SDK_BUNDLES]);
     const { rows, inserted } = parsePatch(await readFile(join(profileRoot, 'cordis.patch.yml'), 'utf8'));
@@ -118,10 +115,9 @@ describe('ensureSdkProfile', () => {
     const safe = { profile: DEFAULT_SAFE_SDK_PROFILE, bridgeTools: false };
     await ensureSdkProfile({ home });
     expect(await ensureSdkProfile({ home, ...safe })).toEqual({ ok: true, created: true });
-    const safeRoot = sdkProfileRoot(home, DEFAULT_SAFE_SDK_PROFILE);
-    expect(isSdkManagedProfileCurrent(safeRoot, safe)).toBe(true);
-    expect(isSdkManagedProfileCurrent(safeRoot)).toBe(false);
-    expect(isSdkManagedProfileCurrent(sdkProfileRoot(home, DEFAULT_SDK_PROFILE))).toBe(true);
+    expect(await ensureSdkProfile({ home })).toEqual({ ok: true, created: false });
+    const patch = await readFile(join(sdkProfileRoot(home, DEFAULT_SAFE_SDK_PROFILE), 'cordis.patch.yml'), 'utf8');
+    expect([...parsePatch(patch).inserted.keys()]).toEqual(['lark-skill']);
   });
 
   it('follows model settings the user changes in another profile', async () => {
@@ -134,7 +130,6 @@ describe('ensureSdkProfile', () => {
       join(userProfile, 'cordis.patch.yml'),
       '- id: agent-default-model\n  config: { provider: gateway, model: model-a }\n',
     );
-    expect(isSdkManagedProfileCurrent(profileRoot)).toBe(false);
     expect(await ensureSdkProfile({ home })).toEqual({ ok: true, created: true });
     const { rows } = parsePatch(await readFile(join(profileRoot, 'cordis.patch.yml'), 'utf8'));
     expect(rows.get('agent-default-model')?.config).toEqual({ provider: 'gateway', model: 'model-a' });
@@ -152,53 +147,5 @@ describe('ensureSdkProfile', () => {
     });
     expect(thrown).toBeUndefined();
     expect(result).toMatchObject({ ok: false, created: false, error: expect.stringContaining(settings) });
-  });
-});
-
-describe('patchYamlFor rollback compatibility', () => {
-  it('omits rows for subpaths a rolled-back package does not export and falls back to the official server', async () => {
-    const oldPkg = await mkdtemp(join(tmpdir(), 'old-sdk-pkg-'));
-    tempDirs.push(oldPkg);
-    const own = { name: 'dsh-lark-bot', root: oldPkg, version: '0.15.9' };
-    await writeFile(join(oldPkg, 'package.json'), JSON.stringify({
-      name: own.name,
-      version: own.version,
-      exports: {
-        '.': './dist/index.js',
-        './plugin': './dist/plugin.js',
-        './notify': './dist/notify.js',
-      },
-    }));
-
-    const patch = patchYamlFor({ own });
-    // ./sdk-server is not exported, so the official server row stays enabled.
-    expect(parsePatch(patch).rows.has('sdk-jsonrpc-server')).toBe(false);
-    expect(patch).not.toContain("name: 'dsh-lark-bot/sdk-server'");
-    // Only exported subpaths are referenced.
-    expect(patch).toContain("name: 'dsh-lark-bot/notify'");
-    expect(patch).not.toContain("name: 'dsh-lark-bot/file'");
-    expect(patch).not.toContain("name: 'dsh-lark-bot/secret'");
-    expect(patch).not.toContain("name: 'dsh-lark-bot/ask'");
-    expect(patch).not.toContain("name: 'dsh-lark-bot/plan'");
-    expect(patch).not.toContain("name: 'dsh-lark-bot/approval'");
-    expect(patch).not.toContain("name: 'dsh-lark-bot/skill'");
-    expect(patch).not.toContain('id: lark-file');
-    expect(patch).not.toContain('id: lark-approval-answerer');
-  });
-
-  it('treats a package with no exports field as allowing every subpath', async () => {
-    const oldPkg = await mkdtemp(join(tmpdir(), 'no-exports-sdk-pkg-'));
-    tempDirs.push(oldPkg);
-    const own = { name: 'dsh-lark-bot', root: oldPkg, version: '0.15.9' };
-    await writeFile(join(oldPkg, 'package.json'), JSON.stringify({ name: own.name, version: own.version }));
-
-    const patch = patchYamlFor({ own });
-    expect(patch).toContain("name: 'dsh-lark-bot/sdk-server'");
-    expect(patch).toContain('id: lark-notify');
-    expect(patch).toContain('id: lark-file');
-    expect(patch).toContain('id: lark-ask');
-    expect(patch).toContain('id: lark-plan-approval');
-    expect(patch).toContain('id: lark-approval-answerer');
-    expect(patch).toContain('id: lark-skill');
   });
 });

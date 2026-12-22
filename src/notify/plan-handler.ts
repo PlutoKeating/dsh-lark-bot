@@ -30,7 +30,7 @@ export interface PlanHandlerDeps {
   channel: {
     sendMarkdown(chatId: string, markdown: string, options?: SendOptions): Promise<void>;
     sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
-    updateCard?(messageId: string, card: object): Promise<void>;
+    updateCard(messageId: string, card: object): Promise<void>;
   };
 }
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -176,7 +176,7 @@ describe('SessionStore', () => {
         { role: 'user', content: 'two' },
         { role: 'assistant', content: 'r2' },
       ]);
-      expect(store.fullHistoryFor('chat-a', '/tmp/project')).toHaveLength(2);
+      expect(store.historyFor('chat-a', '/tmp/project')).toHaveLength(2);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -213,29 +213,16 @@ describe('SessionStore', () => {
     }
   });
 
-  it('migrates a schema-1 scope to the workspace selected at upgrade time', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-lark-session-legacy-'));
+  it('sets a file from before v0.16.0 aside instead of overwriting it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-lark-session-old-'));
     const path = join(root, 'sessions.json');
     try {
-      await writeFile(path, JSON.stringify({
-        chats: {
-          'chat-a': {
-            sessionId: 'legacy-session',
-            cwd: '/tmp/generated-worktree',
-            messages: [{ role: 'user', content: 'legacy context' }],
-          },
-        },
-        metrics: { 'chat-a': { inputTokens: 7 } },
-      }));
+      const old = JSON.stringify({ chats: { 'chat-a': { sessionId: 's', cwd: '/tmp/a', messages: [] } } });
+      await writeFile(path, old);
       const store = new SessionStore(path);
       await store.load();
-      expect(store.legacyWorkspaceCwd('chat-a')).toBe('/tmp/generated-worktree');
-      expect(store.adoptLegacyWorkspace('chat-a', '/tmp/project-a')).toBe(true);
-      expect(store.legacyWorkspaceCwd('chat-a')).toBeUndefined();
-      expect(store.resumeFor('chat-a', '/tmp/project-a')).toBe('legacy-session');
-      expect(store.historyFor('chat-a', '/tmp/project-a')[0]?.content).toBe('legacy context');
-      expect(store.metricsFor('chat-a', '/tmp/project-a')).toEqual({ inputTokens: 7 });
-      await store.flush();
+      expect(store.resumeFor('chat-a', '/tmp/a')).toBeUndefined();
+      expect(await readFile(`${path}.v1.bak`, 'utf8')).toBe(old);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

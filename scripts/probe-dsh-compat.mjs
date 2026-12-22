@@ -2,9 +2,9 @@
 // Real availability probe for the pinned DeepSeek Harness matrix.
 //
 // Boots a scratch DSH_HOME with the exact pinned `@deepseek-ai/dsh`, seeds a
-// minimal bot profile, then checks the built bridge against it: `doctor` with
-// both runtimes, an ACP task with a permission callback, and every kind of turn
-// the SDK adapter relies on (see probe-bridge-adapter.mjs). Models are a local
+// minimal bot profile, then checks the built bridge against it: `doctor`,
+// then every kind of turn the adapter relies on (see probe-bridge-adapter.mjs).
+// Models are a local
 // fixture, so the probe needs the npm registry but no API key.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -12,13 +12,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable as NodeReadable, Writable as NodeWritable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
-import {
-  ClientSideConnection,
-  ndJsonStream,
-  PROTOCOL_VERSION,
-} from '@agentclientprotocol/sdk';
 import { resolveCompatApprovalRequest } from './compat-approval-fixture.mjs';
 import { readDshCompatibility, rootDir } from './dsh-compat.mjs';
 
@@ -63,7 +57,6 @@ async function startCompatServer(outsideFile) {
   const plans = [];
   const approvals = [];
   let bypassed = false;
-  const policyChecks = [];
   const lowRiskApprovals = [];
   const modelRequests = [];
   const server = createServer((request, response) => {
@@ -91,8 +84,7 @@ async function startCompatServer(outsideFile) {
       if (request.url === '/approval') {
         const approval = JSON.parse(raw);
         const route = resolveCompatApprovalRequest(approval, bypassed ? 'bypass' : 'ask');
-        if (route.kind === 'policy-check') policyChecks.push(approval);
-        else if (route.kind === 'low-risk') lowRiskApprovals.push(approval);
+        if (route.kind === 'low-risk') lowRiskApprovals.push(approval);
         else if (route.kind === 'approval') approvals.push(approval);
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify(route.response));
@@ -115,12 +107,6 @@ async function startCompatServer(outsideFile) {
       }
       const serializedInput = JSON.stringify(modelInput);
       bypassed = bypassedTurn(serializedInput, outsideFile) !== undefined;
-      const hasNativeImage = serializedInput.includes('data:image/png;base64') ||
-        serializedInput.includes('"image_url"');
-      const isAcpTask = serializedInput.includes('Verify ACP text task and approval.');
-      const hasAcpToolCall = serializedInput.includes('compat-acp-bash');
-      const hasAcpPlanApproval = serializedInput.includes('compat-acp-plan') &&
-        serializedInput.includes('compat-approved');
       const isResume = serializedInput.includes('Continue the same session.');
       const hasPersistedFirstTurn =
         serializedInput.includes('compat-call') &&
@@ -147,23 +133,7 @@ async function startCompatServer(outsideFile) {
       const hasGateExecution = serializedInput.includes('compat-gate-bash') &&
         serializedInput.includes('compat-gate-ok');
       const hasNotifyResult = serializedInput.includes('Message sent to compat-chat');
-      const events = bypassedTurn(serializedInput, outsideFile) ?? (hasNativeImage
-        ? textResponse('acp-image-ok')
-        : isAcpTask && hasAcpToolCall
-          ? textResponse('acp-task-approval-ok')
-          : isAcpTask && hasAcpPlanApproval
-            ? [
-              JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-acp-bash', type: 'function', function: { name: 'bash', arguments: '{"command":"printf acp-must-not-run","description":"Verify ACP permission rejection","sandbox_permissions":"danger-full-access","justification":"Verify that the ACP client receives and rejects this one-shot escalation."}' } }] }, index: 0, finish_reason: null }] }),
-              JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
-              '[DONE]',
-            ]
-            : isAcpTask
-              ? [
-                JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-acp-plan', type: 'function', function: { name: 'lark_request_plan_approval', arguments: '{"plan":"1. verify ACP plan callback\n2. request and reject a one-shot escalation"}' } }] }, index: 0, finish_reason: null }] }),
-                JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
-                '[DONE]',
-              ]
-        : isResume
+      const events = bypassedTurn(serializedInput, outsideFile) ?? (isResume
         ? textResponse(hasPersistedFirstTurn ? 'resume-ok' : 'resume-history-missing')
         : isApprovalReject && hasRecoveryNotify
           ? textResponse('approval-reject-recovered')
@@ -242,9 +212,7 @@ async function startCompatServer(outsideFile) {
     questions,
     plans,
     approvals,
-    policyChecks,
     lowRiskApprovals,
-    modelRequests,
     close: () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
 }
@@ -261,94 +229,6 @@ function run(command, args, options = {}) {
       else reject(new Error(`${command} exited with code ${String(code)}`));
     });
   });
-}
-
-async function probeAcpRuntime({ harnessBin, workspace, env, modelRequests }) {
-  const child = spawn('node', [harnessBin, '--profile', 'dsh-lark-acp'], {
-    cwd: workspace,
-    env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  if (!child.stdin || !child.stdout) throw new Error('ACP image probe has no protocol streams');
-  const text = [];
-  const permissions = [];
-  const conn = new ClientSideConnection(
-    () => ({
-      requestPermission: async (params) => {
-        permissions.push(params);
-        const option = params.options.find((candidate) => candidate.kind === 'reject_once');
-        if (!option) throw new Error(`ACP permission request has no reject_once option: ${JSON.stringify(params.options)}`);
-        return { outcome: { outcome: 'selected', optionId: option.optionId } };
-      },
-      sessionUpdate: async ({ update }) => {
-        if (
-          update?.sessionUpdate === 'agent_message_chunk' &&
-          update.content?.type === 'text'
-        ) text.push(update.content.text);
-      },
-    }),
-    ndJsonStream(
-      NodeWritable.toWeb(child.stdin),
-      NodeReadable.toWeb(child.stdout),
-    ),
-  );
-  try {
-    const initialized = await conn.initialize({
-      protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: {},
-    });
-    const session = await conn.newSession({ cwd: workspace, mcpServers: [] });
-    await conn.prompt({
-      sessionId: session.sessionId,
-      prompt: [{ type: 'text', text: 'Verify ACP text task and approval.' }],
-    });
-    if (!text.join('').includes('acp-task-approval-ok')) {
-      throw new Error(`ACP text task result missing: ${JSON.stringify(text)}`);
-    }
-    if (
-      permissions.length !== 1 ||
-      permissions[0]?.toolCall?.toolCallId !== 'compat-acp-bash'
-    ) {
-      throw new Error(`ACP permission callback mismatch: ${JSON.stringify({
-        permissions,
-        requests: modelRequests.slice(-3).map((request) => request.messages?.slice(-5).map((message) => ({
-          role: message.role,
-          content: message.content,
-          tool_calls: message.tool_calls,
-          tool_call_id: message.tool_call_id,
-        }))),
-      })}`);
-    }
-    if (initialized.agentCapabilities?.promptCapabilities?.image !== true) {
-      return { nativeImage: false, permissionCount: permissions.length };
-    }
-    text.length = 0;
-    const imageSession = await conn.newSession({ cwd: workspace, mcpServers: [] });
-    const onePixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-    await conn.prompt({
-      sessionId: imageSession.sessionId,
-      prompt: [
-        { type: 'text', text: 'Describe this compatibility image.' },
-        { type: 'image', data: onePixelPng, mimeType: 'image/png' },
-      ],
-    });
-    if (!text.join('').includes('acp-image-ok')) {
-      throw new Error(`ACP native image result missing: ${JSON.stringify(text)}`);
-    }
-    return { nativeImage: true, permissionCount: permissions.length };
-  } finally {
-    child.stdin.end();
-    await new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        child.kill('SIGTERM');
-        resolve();
-      }, 3_000);
-      child.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  }
 }
 
 async function main() {
@@ -371,7 +251,6 @@ async function main() {
     npm_config_frozen_lockfile: 'false',
     DSH_HOME: dshHome,
     DSH_LARK_HOME: larkHome,
-    DSH_LARK_ADAPTER: 'sdk',
     DSH_LARK_PROVIDER: 'compat-local',
     DSH_LARK_MODEL: 'compat-model',
     DSH_LARK_WORKSPACE: workspace,
@@ -510,43 +389,10 @@ async function main() {
       'utf8',
     );
 
-    // 4. Real availability probes through both managed protocol adapters.
-    for (const adapter of ['sdk', 'acp']) {
-      console.log(`[probe] running \`doctor\` (${adapter.toUpperCase()} runtime bootstrap + initialize round-trip)`);
-      const doctor = spawn('node', [join(rootDir(), 'dist', 'cli.js'), 'doctor'], {
-        env: { ...env, DSH_LARK_ADAPTER: adapter },
-        stdio: ['ignore', 'inherit', 'inherit'],
-      });
-      const doctorCode = await new Promise((resolve) => {
-        doctor.once('exit', (code) => resolve(code ?? 1));
-      });
-      if (doctorCode !== 0) {
-        throw new Error(`${adapter} doctor exited with code ${doctorCode}`);
-      }
-    }
-    const acpResult = await probeAcpRuntime({
-      harnessBin,
-      workspace,
-      env,
-      modelRequests: compatServer.modelRequests,
-    });
-    console.log(`[probe] acp text task + permission callback ok (${acpResult.permissionCount} request)`);
-    if (!compatServer.policyChecks.some((request) =>
-      request.policyCheckOnly === true &&
-      request.toolName === 'lark_request_plan_approval' &&
-      typeof request.sessionId === 'string'
-    )) {
-      throw new Error('ACP plan tool did not complete the scope-policy preflight contract');
-    }
-    console.log(acpResult.nativeImage
-      ? '[probe] acp native PNG capability + content block ok'
-      : '[probe] acp advertises no image capability; bridge fail-closed attachment rejection remains required');
-    if (compatServer.plans.length !== 1) {
-      throw new Error(`ACP plan callback count mismatch: ${compatServer.plans.length}`);
-    }
-    const sdkPlanBaseline = compatServer.plans.length;
+    // 4. Real availability probe: runtime bootstrap + initialize round-trip.
+    console.log('[probe] running `doctor`');
+    await run('node', [join(rootDir(), 'dist', 'cli.js'), 'doctor'], { env });
     // 5. Drive the bridge's own SDK adapter through every turn it relies on.
-    const approvalBaseline = compatServer.approvals.length;
     await run('node', [
       '--experimental-transform-types',
       '--no-warnings',
@@ -557,14 +403,14 @@ async function main() {
     const counts = {
       notifications: compatServer.notifications.length,
       questions: compatServer.questions.length,
-      plans: compatServer.plans.length - sdkPlanBaseline,
-      approvals: compatServer.approvals.length - approvalBaseline,
+      plans: compatServer.plans.length,
+      approvals: compatServer.approvals.length,
     };
     const expected = { notifications: 2, questions: 1, plans: 2, approvals: 2 };
     if (JSON.stringify(counts) !== JSON.stringify(expected)) {
       throw new Error(`callback counts mismatch: ${JSON.stringify({ counts, expected })}`);
     }
-    const approval = compatServer.approvals[approvalBaseline];
+    const approval = compatServer.approvals[0];
     if (
       approval.toolName !== 'bash' || !approval.reason ||
       approval.toolInput?.command !== 'printf compat-gate-ok'
@@ -572,7 +418,7 @@ async function main() {
       throw new Error(`incomplete one-shot approval payload: ${JSON.stringify(approval)}`);
     }
     console.log(
-      `[probe] ok: the sdk and acp runtimes work against dsh ${compat.harness}`,
+      `[probe] ok: the bridge works against dsh ${compat.harness}`,
     );
   } finally {
     await compatServer.close();

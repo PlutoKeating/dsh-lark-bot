@@ -1,17 +1,14 @@
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { createLarkChannel } from '@larksuite/channel';
 import { buildAgentAdapter } from '../../adapters/index.js';
 import { ScopeDirectory } from '../../bridge/scope-directory.js';
 import { ownPackageInfo } from '../../adapters/dsh/own-package.js';
 import { resolveAppPaths } from '../../config/app-paths.js';
-import { resolveDshHome } from '../../config/dsh-runtime.js';
 import { loadRuntimeEnv } from '../../config/env.js';
 import { ConfigStore } from '../../config/profile-store.js';
 import { readGuardianUnit } from '../../guardian/install.js';
 import { channelHealthLabel, heartbeatAgeMs, isHeartbeatFresh, readHeartbeat } from '../../guardian/heartbeat.js';
-import { readInstalledPackage } from '../../upgrade/detect.js';
 import { loadUpgradeState, upgradeStatePath } from '../../upgrade/state.js';
 import { compareVersions, fetchNpmLatestVersionOnce } from '../../upgrade/versions.js';
 import type { StartOptions } from '../../cli.js';
@@ -24,6 +21,8 @@ export interface DoctorOptions extends StartOptions {
   probeLatestFn?: (packageName: string) => Promise<string | undefined>;
   /** OS home used to locate the guardian service entry (tests; defaults to homedir()). */
   guardianRoot?: string;
+  /** Injectable adapter builder (tests). */
+  buildAdapterFn?: typeof buildAgentAdapter;
   /** Injectable Feishu group-history probe (tests). */
   probeGroupHistoryFn?: (input: {
     appId: string;
@@ -66,9 +65,8 @@ export async function runDoctorChecks(
     `node: ${process.version}`,
     `profile: ${profileName}`,
     `home: ${paths.root}`,
-    `adapter: ${env.adapterMode}`,
     `dsh_command: ${env.dshCommand}`,
-    `dsh_args: ${env.dshArgs.join(',')}`,
+    ...(env.dshExplicit ? [`dsh_args: ${env.dshArgs.join(',')}`] : []),
   ];
 
   // Update reminder + install-shape drift checks (issue #15). Both are
@@ -160,32 +158,6 @@ export async function runDoctorChecks(
   } catch {
     // Best effort.
   }
-  try {
-    // Version-pin drift check for runtime profiles (issue #15): the sdk/acp
-    // profiles link the bridge package; a stale link means the next boot may
-    // re-provision or run an old copy. `dsh-lark-bot upgrade` repairs these.
-    const dshHome = resolveDshHome(homedir(), process.env);
-    const name = ownPackageInfo().name;
-    const installed = await readInstalledPackage(
-      dshHome,
-      env.guardianProfile ?? 'dsh-lark',
-      name,
-    );
-    for (const runtimeProfile of ['dsh-lark-sdk', 'dsh-lark-acp']) {
-      const linked = await runtimeProfileLinkVersion(dshHome, runtimeProfile, name);
-      if (linked === undefined) continue;
-      if (installed !== undefined && linked !== installed.version) {
-        lines.push(
-          `runtime ${runtimeProfile}: ⚠️ 链接版本 ${linked} 与已装 ${installed.version} 不一致；执行 npx dsh-lark-bot@latest upgrade 修复`,
-        );
-      } else {
-        lines.push(`runtime ${runtimeProfile}: ok (${linked})`);
-      }
-    }
-  } catch {
-    // Best effort.
-  }
-
   let critical = false;
 
   if (!profile) {
@@ -254,7 +226,7 @@ export async function runDoctorChecks(
   }
 
   try {
-    const adapter = await buildAgentAdapter(env, {
+    const adapter = await (options.buildAdapterFn ?? buildAgentAdapter)(env, {
       stopGraceMs: profile?.preferences.stopGraceMs,
       model: profile?.preferences.model,
     });
@@ -304,23 +276,6 @@ async function probeGroupHistoryAccess(input: {
     };
   }
   return { ok: true };
-}
-
-async function runtimeProfileLinkVersion(
-  dshHome: string,
-  runtimeProfile: string,
-  packageName: string,
-): Promise<string | undefined> {
-  try {
-    const raw = await readFile(
-      join(dshHome, 'profiles', runtimeProfile, 'node_modules', packageName, 'package.json'),
-      'utf8',
-    );
-    const parsed = JSON.parse(raw) as { version?: unknown };
-    return typeof parsed.version === 'string' ? parsed.version : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 export async function runDoctor(options: DoctorOptions): Promise<void> {

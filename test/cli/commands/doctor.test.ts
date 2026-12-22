@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runDoctor } from '../../../src/cli/commands/doctor.js';
+import type { AgentAdapter } from '../../../src/adapters/types.js';
+import { runDoctor as runDoctorCommand, type DoctorOptions } from '../../../src/cli/commands/doctor.js';
 import { ConfigStore } from '../../../src/config/profile-store.js';
 import { ScopeDirectory } from '../../../src/bridge/scope-directory.js';
 import { guardianServiceFilePath } from '../../../src/guardian/install.js';
@@ -12,11 +13,17 @@ afterEach(() => {
   delete process.env.DSH_LARK_HOME;
   delete process.env.DSH_LARK_DSH_COMMAND;
   delete process.env.DSH_LARK_DSH_ARGS;
-  delete process.env.DSH_LARK_ADAPTER;
   delete process.env.DSH_LARK_UPGRADE_CHECK;
   delete process.env.DSH_LARK_GROUP_NO_AT;
   delete process.env.DSH_HOME;
   process.exitCode = 0;
+});
+
+const runDoctor = (options: DoctorOptions): Promise<void> => runDoctorCommand({
+  buildAdapterFn: async () => ({
+    checkAvailability: async () => ({ ok: true, error: undefined, version: 'test' }),
+  }) as unknown as AgentAdapter,
+  ...options,
 });
 
 describe('runDoctor', () => {
@@ -24,7 +31,6 @@ describe('runDoctor', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-'));
     process.env.DSH_LARK_HOME = root;
     process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_ADAPTER = 'headless';
     process.env.DSH_LARK_UPGRADE_CHECK = '0';
     const store = new ConfigStore(join(root, 'config.json'));
     await store.load();
@@ -53,7 +59,6 @@ describe('runDoctor', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-empty-'));
     process.env.DSH_LARK_HOME = root;
     process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_ADAPTER = 'headless';
     process.env.DSH_LARK_UPGRADE_CHECK = '0';
     const outputChunks: string[] = [];
 
@@ -70,7 +75,6 @@ describe('runDoctor', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-upgrade-'));
     process.env.DSH_LARK_HOME = root;
     process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_ADAPTER = 'headless';
     process.env.DSH_LARK_UPGRADE_CHECK = '1';
     const probe = vi.fn().mockResolvedValue('9.9.9');
     const outputChunks: string[] = [];
@@ -93,7 +97,6 @@ describe('runDoctor', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-no-upgrade-'));
     process.env.DSH_LARK_HOME = root;
     process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_ADAPTER = 'headless';
     process.env.DSH_LARK_UPGRADE_CHECK = '0';
     const probe = vi.fn().mockResolvedValue('9.9.9');
     const outputChunks: string[] = [];
@@ -116,7 +119,6 @@ describe('runDoctor', () => {
       const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-guardian-'));
       process.env.DSH_LARK_HOME = root;
       process.env.DSH_LARK_DSH_COMMAND = 'node';
-      process.env.DSH_LARK_ADAPTER = 'headless';
       process.env.DSH_LARK_UPGRADE_CHECK = '0';
       const unitPath = guardianServiceFilePath(process.platform, root);
       await mkdir(dirname(unitPath), { recursive: true });
@@ -143,7 +145,6 @@ describe('runDoctor', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-restart-'));
     process.env.DSH_LARK_HOME = root;
     process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_ADAPTER = 'headless';
     process.env.DSH_LARK_UPGRADE_CHECK = '0';
     await writeFile(
       join(root, 'upgrade-state.json'),
@@ -170,48 +171,10 @@ describe('runDoctor', () => {
     expect(outputChunks.join('')).toContain('upgrade: 上次升级未自动重启');
   });
 
-  it('warns when a runtime profile link version drifts from the installed package', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-runtime-'));
-    process.env.DSH_LARK_HOME = root;
-    process.env.DSH_HOME = join(root, '.dsh');
-    process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_ADAPTER = 'headless';
-    process.env.DSH_LARK_UPGRADE_CHECK = '0';
-    const dshHome = join(root, '.dsh');
-    await mkdir(
-      join(dshHome, 'profiles', 'dsh-lark', 'node_modules', 'dsh-lark-bot'),
-      { recursive: true },
-    );
-    await writeFile(
-      join(dshHome, 'profiles', 'dsh-lark', 'node_modules', 'dsh-lark-bot', 'package.json'),
-      JSON.stringify({ name: 'dsh-lark-bot', version: '0.13.1' }),
-      'utf8',
-    );
-    await mkdir(
-      join(dshHome, 'profiles', 'dsh-lark-sdk', 'node_modules', 'dsh-lark-bot'),
-      { recursive: true },
-    );
-    await writeFile(
-      join(dshHome, 'profiles', 'dsh-lark-sdk', 'node_modules', 'dsh-lark-bot', 'package.json'),
-      JSON.stringify({ name: 'dsh-lark-bot', version: '0.13.0' }),
-      'utf8',
-    );
-    const outputChunks: string[] = [];
-    try {
-      await runDoctor({ version: '0.13.1', output: (text) => outputChunks.push(text) });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-    expect(outputChunks.join('')).toContain(
-      'runtime dsh-lark-sdk: ⚠️ 链接版本 0.13.0 与已装 0.13.1 不一致',
-    );
-  });
-
   it('probes group history access when no-at polling is enabled', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-group-'));
     process.env.DSH_LARK_HOME = root;
     process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_ADAPTER = 'headless';
     process.env.DSH_LARK_UPGRADE_CHECK = '0';
     process.env.DSH_LARK_GROUP_NO_AT = 'true';
     const store = new ConfigStore(join(root, 'config.json'));
@@ -253,7 +216,6 @@ describe('runDoctor', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-group-empty-'));
     process.env.DSH_LARK_HOME = root;
     process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_ADAPTER = 'headless';
     process.env.DSH_LARK_UPGRADE_CHECK = '0';
     process.env.DSH_LARK_GROUP_NO_AT = 'true';
     const store = new ConfigStore(join(root, 'config.json'));

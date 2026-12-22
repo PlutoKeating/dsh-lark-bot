@@ -26,7 +26,6 @@
         appId: !!js process.env.DSH_LARK_APP_ID
         appSecret: !!js process.env.DSH_LARK_APP_SECRET
         workspace: !!js process.env.DSH_LARK_WORKSPACE
-        adapter: !!js process.env.DSH_LARK_ADAPTER
         model: !!js process.env.DSH_LARK_MODEL
         scopeConcurrency: !!js 'process.env.DSH_LARK_SCOPE_CONCURRENCY ? Number(process.env.DSH_LARK_SCOPE_CONCURRENCY) : undefined'
         notificationDefault: !!js process.env.DSH_LARK_NOTIFICATION_DEFAULT

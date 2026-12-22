@@ -309,8 +309,7 @@ describe('config wizard', () => {
       expect(content).toContain('content":"deepseek-v4-flash-vision-exp · 默认"');
 
       await handleConfigHubAction('model-use-direct', ctx, {
-        provider: 'deepseek-official',
-        model: 'deepseek-v4-flash-vision-exp',
+        option: 'deepseek-official/deepseek-v4-flash-vision-exp',
       });
       expect(ctx.models.get(ctx.scope)).toBe(
         'deepseek-official/deepseek-v4-flash-vision-exp',
@@ -323,7 +322,7 @@ describe('config wizard', () => {
       await handleConfigHubAction(
         'model-use-direct',
         ctx,
-        { model: 'deepseek-v4-pro' },
+        { option: 'deepseek-official/deepseek-v4-pro' },
       );
       expect(ctx.models.get('chat-a')).toBe('deepseek-official/deepseek-v4-pro');
       expect(channel.markdowns.join('\n')).toContain('下一条消息生效');
@@ -360,8 +359,7 @@ describe('config wizard', () => {
         models: [{ id: 'shared-model', name: undefined, contextWindow: undefined, maxTokens: undefined }],
       });
       await handleConfigHubAction('model-use-direct', ctx, {
-        provider: 'gateway',
-        model: 'shared-model',
+        option: 'gateway/shared-model',
       });
       expect(ctx.models.get(ctx.scope)).toBe('gateway/shared-model');
     });

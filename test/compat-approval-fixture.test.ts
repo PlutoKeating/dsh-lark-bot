@@ -6,6 +6,7 @@ import { ScopeDirectory } from '../src/bridge/scope-directory.js';
 import { buildApprovalHandler } from '../src/notify/approval-handler.js';
 import { SessionStore } from '../src/session/store.js';
 import { resolveCompatApprovalRequest } from '../scripts/compat-approval-fixture.mjs';
+import { channelStubs } from './fixtures/channel.js';
 
 function productionApprovalHandler() {
   const sessions = new SessionStore(':memory:');
@@ -16,7 +17,7 @@ function productionApprovalHandler() {
     sessions,
     scopeDirectory,
     approvals: new ApprovalRegistry(),
-    channel: { sendCard: vi.fn() },
+    channel: { ...channelStubs(), sendCard: vi.fn() },
     permissionPolicies: { get: () => 'ask' } as unknown as PermissionPolicyStore,
   });
 }

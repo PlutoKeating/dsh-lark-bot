@@ -4,6 +4,7 @@ import { ScopeDirectory } from '../../src/bridge/scope-directory.js';
 import { buildApprovalHandler } from '../../src/notify/approval-handler.js';
 import { SessionStore } from '../../src/session/store.js';
 import type { PermissionPolicyStore } from '../../src/bot/permission-policy-store.js';
+import { channelStubs } from '../fixtures/channel.js';
 
 describe('buildApprovalHandler', () => {
   it('applies allow and deny policies before creating an SDK/Web approval card', async () => {
@@ -15,12 +16,12 @@ describe('buildApprovalHandler', () => {
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
     const payload = { token: 't', sessionId: 'session-1', toolName: 'bash' };
     const allow = buildApprovalHandler({
-      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { sendCard },
+      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard },
       permissionPolicies: { get: () => 'allow' } as unknown as PermissionPolicyStore,
     });
     await expect(allow(payload)).resolves.toEqual({ ok: true, outcome: 'allowed-once' });
     const deny = buildApprovalHandler({
-      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { sendCard, sendMarkdown },
+      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard, sendMarkdown },
       permissionPolicies: { get: () => 'deny' } as unknown as PermissionPolicyStore,
     });
     await expect(deny(payload)).resolves.toMatchObject({
@@ -43,7 +44,7 @@ describe('buildApprovalHandler', () => {
     directory.register('chat-a', 'chat-a', undefined);
     const sendCard = vi.fn();
     const handler = buildApprovalHandler({
-      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { sendCard },
+      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard },
       permissionPolicies: { get: () => 'ask' } as unknown as PermissionPolicyStore,
     });
 
@@ -65,7 +66,7 @@ describe('buildApprovalHandler', () => {
     const sendCard = vi.fn(async (_chatId: string, _card: object, _options?: unknown) => 'approval-card');
     const cancelReminder = vi.fn();
     const onApprovalWaiting = vi.fn(() => cancelReminder);
-    const handler = buildApprovalHandler({ sessions, scopeDirectory: directory, approvals, onApprovalWaiting, channel: { sendCard } });
+    const handler = buildApprovalHandler({ sessions, scopeDirectory: directory, approvals, onApprovalWaiting, channel: { ...channelStubs(), sendCard } });
 
     const result = handler({
       token: 't', sessionId: 'session-1', toolName: 'bash', callId: 'call-1',
@@ -105,7 +106,7 @@ describe('buildApprovalHandler', () => {
     }, 'session-b');
     const handler = buildApprovalHandler({
       sessions, scopeDirectory: directory, approvals,
-      channel: { sendCard: vi.fn().mockRejectedValue(new Error('send failed')) },
+      channel: { ...channelStubs(), sendCard: vi.fn().mockRejectedValue(new Error('send failed')) },
     });
     await expect(handler({
       token: 't', sessionId: 'session-a', toolName: 'bash', callId: 'failed', reason: 'test',
@@ -124,7 +125,7 @@ describe('buildApprovalHandler', () => {
     const updateCard = vi.fn(async (_messageId: string, _card: object) => undefined);
     const handler = buildApprovalHandler({
       sessions, scopeDirectory: directory, approvals,
-      channel: {
+      channel: { ...channelStubs(),
         sendCard: vi.fn(async () => 'approval-card'), updateCard,
       },
     });

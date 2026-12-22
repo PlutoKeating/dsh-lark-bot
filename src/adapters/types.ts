@@ -13,7 +13,6 @@ export type AgentEvent =
       outputTokens?: number;
       cacheReadTokens?: number;
       cacheWriteTokens?: number;
-      costUsd?: number;
     }
   /** A model attempt failed and will be retried: unfinished text and unstarted tools are void. */
   | { type: 'attempt_discarded'; toolIds: string[] }
@@ -24,7 +23,13 @@ export type AgentEvent =
   | { type: 'notice'; notice: 'model-retry' | 'max-tokens' }
   | { type: 'context_usage'; usedTokens: number; contextWindow: number }
   | { type: 'done'; sessionId: string | undefined; terminationReason: 'normal' | 'interrupted' | 'timeout' }
-  | { type: 'error'; message: string; terminationReason: 'failed' | 'interrupted' | 'timeout' };
+  | {
+      type: 'error';
+      message: string;
+      terminationReason: 'failed' | 'interrupted' | 'timeout';
+      /** dsh refused to resume the session, so nothing of the prompt ran. */
+      resumeRejected?: true;
+    };
 
 export type ApprovalOptionKind = 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always';
 
@@ -56,7 +61,7 @@ export interface AgentRunOptions {
   cwd: string | undefined;
   sessionId: string | undefined;
   /** Provider route for this run; adapters that bind a runtime route at
-   *  construction time (SDK/ACP) rebind when it differs from the default. */
+   *  construction time (the SDK adapter) rebind when it differs from the default. */
   provider?: string;
   model: string | undefined;
   images: readonly string[] | undefined;
@@ -143,9 +148,9 @@ export interface AgentAdapter {
   readonly displayName: string;
   /**
    * Whether `run()` natively resumes the session identified by
-   * `options.sessionId` (the SDK adapter does). ACP / headless always
-   * start a fresh session, so the bridge replays the scope transcript into the
-   * prompt for them instead.
+   * `options.sessionId` (the SDK adapter does). The headless
+   * adapter always starts a fresh session, so the bridge replays the scope
+   * transcript into the prompt instead.
    */
   resumeCapable?: boolean;
   /** Whether this live adapter instance still owns the named native session. */

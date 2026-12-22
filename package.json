@@ -129,7 +129,6 @@
     "test:watch": "vitest",
     "ci:local": "git diff --check && pnpm typecheck && pnpm test && pnpm build && pnpm check:tui-admission && pnpm check:tui-tty && pnpm check:publish-bundle && node bin/dsh-lark-bot.mjs --version",
     "release:check": "pnpm ci:local && node scripts/check-dsh-upstream.mjs && pnpm compat:probe",
-    "dsh:upstream": "node scripts/check-dsh-upstream.mjs",
     "upstream:report": "node scripts/check-dsh-upstream.mjs",
     "compat:probe": "node scripts/probe-dsh-compat.mjs",
     "security:monitor": "node scripts/monitor-impostor-repo.mjs",
@@ -169,7 +168,6 @@
     "dsh": ">=0.3.0-rc.1 <0.4.0"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "0.25.1",
     "@deepseek-ai/cordis": "^4.2.1",
     "@deepseek-ai/dsh-sdk-client": "0.3.0-rc.4",
     "@deepseek-ai/schemastery": "^3.20.1",
@@ -189,21 +187,15 @@
     "@deepseek-ai/dsh-sdk-jsonrpc-server": ">=0.3.0-rc.1 <0.4.0",
     "@deepseek-ai/dsh-sdk-protocol": ">=0.3.0-rc.1 <0.4.0"
   },
-  "optionalDependencies": {
-    "sharp": "^0.35.3"
-  },
   "devDependencies": {
     "@deepseek-ai/dsh": "0.3.0-rc.4",
     "@deepseek-ai/dsh-agent": "0.3.0-rc.4",
     "@deepseek-ai/dsh-attachment": "0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.4",
     "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
     "@deepseek-ai/dsh-permission-presets": "0.3.0-rc.4",
     "@deepseek-ai/dsh-sdk-jsonrpc-server": "0.3.0-rc.4",
     "@deepseek-ai/dsh-sdk-protocol": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-settings": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-skill": "0.3.0-rc.4",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.10.0",
     "@types/qrcode": "^1.5.6",
@@ -217,8 +209,7 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild",
-      "protobufjs",
-      "sharp"
+      "protobufjs"
     ]
   },
   "repository": {

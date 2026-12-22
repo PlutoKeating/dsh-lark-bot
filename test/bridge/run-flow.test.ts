@@ -1,6 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   AgentAdapter,
@@ -21,6 +19,7 @@ import {
 import type { StreamingChannel } from '../../src/bridge/types.js';
 import { SessionStore } from '../../src/session/store.js';
 import { WorkspaceStore } from '../../src/workspace/store.js';
+import { channelStubs } from '../fixtures/channel.js';
 
 const tempDirs: string[] = [];
 
@@ -63,6 +62,9 @@ function makeChannel(): {
   const updates: object[] = [];
   const messages: string[] = [];
   const channel: StreamingChannel = {
+    ...channelStubs(),
+    addReaction: vi.fn().mockResolvedValue('reaction-1'),
+    removeReaction: vi.fn().mockResolvedValue(undefined),
     async sendMarkdown(_chatId, markdown) {
       messages.push(markdown);
     },
@@ -78,7 +80,8 @@ function makeChannel(): {
 }
 
 describe('runAgentBatch', () => {
-  it.each(['sdk', 'acp'] as const)('injects secret-free %s channel context on every turn', async (adapterId) => {
+  it('injects secret-free channel context on every turn', async () => {
+    const adapterId = 'dsh-sdk';
     let prompt = '';
     const base = fakeAdapter([{ type: 'done', sessionId: `session-${adapterId}`, terminationReason: 'normal' }]);
     const adapter = { ...base, id: adapterId, run: (options: Parameters<AgentAdapter['run']>[0]) => { prompt = options.prompt; return base.run(options); } } as AgentAdapter;
@@ -811,9 +814,7 @@ describe('runAgentBatch', () => {
                 cwd: '/tmp/project',
                 model: undefined,
               };
-              throw new Error(
-                'session "session-1" already has a persisted log on disk that does not match this live session (id collision)',
-              );
+              yield { type: 'error', message: 'no such session', terminationReason: 'failed', resumeRejected: true };
             })(),
             stop: vi.fn().mockResolvedValue(undefined),
             waitForExit: async () => true,
@@ -854,7 +855,7 @@ describe('runAgentBatch', () => {
     expect(calls[1]?.prompt).toContain('my name is Bob');
     // Only the recovered final answer is sent; no failure message is surfaced.
     expect(fake.messages).toEqual([expect.stringContaining('已带着聊天记录开了新会话'), 'recovered']);
-    expect(JSON.stringify(fake.updates)).not.toContain('id collision');
+    expect(JSON.stringify(fake.updates)).not.toContain('no such session');
     expect(JSON.stringify(fake.updates)).not.toContain('agent 失败');
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBeUndefined();
     expect(sessions.historyFor('chat-a', '/tmp/project')).toEqual([
@@ -918,89 +919,6 @@ describe('runAgentBatch', () => {
     expect(observedSessionId).toBeUndefined();
     expect(observedPrompt).toContain('my name is Bob');
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBe('session-fresh');
-  });
-
-  it('falls back when a native resume fails via an error event', async () => {
-    const calls: Array<{ sessionId: string | undefined }> = [];
-    let first = true;
-    const adapter: AgentAdapter = {
-      id: 'dsh-sdk',
-      displayName: 'DeepSeek Harness (SDK)',
-      resumeCapable: true,
-      async isAvailable() {
-        return true;
-      },
-      async checkAvailability() {
-        return { ok: true, error: undefined, version: 'test' };
-      },
-      run(options): AgentRun {
-        calls.push({ sessionId: options.sessionId });
-        if (first) {
-          first = false;
-          return {
-            runId: options.runId,
-            // The SDK adapter surfaces a rejected resume as an error EVENT
-            // (system + error, no real activity), not a thrown error.
-            events: (async function* () {
-              yield {
-                type: 'system',
-                sessionId: 'session-1',
-                cwd: '/tmp/project',
-                model: undefined,
-              };
-              yield {
-                type: 'error',
-                message:
-                  'session "session-1" already has a persisted log on disk that does not match this live session (id collision)',
-                terminationReason: 'failed',
-              };
-            })(),
-            stop: vi.fn().mockResolvedValue(undefined),
-            waitForExit: async () => true,
-          };
-        }
-        return {
-          runId: options.runId,
-          events: (async function* () {
-            yield { type: 'final_text', content: 'recovered via error event' };
-            yield { type: 'done', sessionId: undefined, terminationReason: 'normal' };
-          })(),
-          stop: vi.fn().mockResolvedValue(undefined),
-          waitForExit: async () => true,
-        };
-      },
-    };
-    const sessions = new SessionStore(':memory:');
-    sessions.recordExchange('chat-a', '/tmp/project', ['my name is Bob'], 'Nice to meet you.');
-    sessions.set('chat-a', 'session-1', '/tmp/project');
-    const fake = makeChannel();
-
-    await runAgentBatch({
-      scope: 'chat-a',
-      chatId: 'chat-a',
-      messages: ['new message'],
-      adapter,
-      sessions,
-      workspaces: new WorkspaceStore(':memory:'),
-      activeRuns: new ActiveRuns(),
-      channel: fake.channel,
-      defaultWorkspace: '/tmp/project',
-    });
-
-    expect(calls).toHaveLength(2);
-    expect(calls[0]?.sessionId).toBe('session-1');
-    expect(calls[1]?.sessionId).toBeUndefined();
-    // Only the recovered final answer is sent; no hard failure is surfaced.
-    expect(fake.messages).toEqual([expect.stringContaining('已带着聊天记录开了新会话'), 'recovered via error event']);
-    expect(JSON.stringify(fake.updates)).not.toContain('id collision');
-    expect(JSON.stringify(fake.updates)).not.toContain('agent 失败');
-    expect(sessions.resumeFor('chat-a', '/tmp/project')).toBeUndefined();
-    expect(sessions.historyFor('chat-a', '/tmp/project')).toEqual([
-      { role: 'user', content: 'my name is Bob' },
-      { role: 'assistant', content: 'Nice to meet you.' },
-      { role: 'user', content: 'new message' },
-      { role: 'assistant', content: 'recovered via error event' },
-    ]);
   });
 
   it('terminalizes a resumed run when its first error is not session-related', async () => {
@@ -1158,61 +1076,6 @@ describe('runAgentBatch', () => {
     expect(fake.messages).toEqual(['working…', expect.stringContaining('运行失败')]);
     expect(fake.messages[1]).toContain('upstream provider failed mid-task');
     expect(sessions.resumeFor('chat-a', '/tmp/project')).toBe('session-1');
-  });
-
-  it('archives a corrupt session log and resets the scope', async () => {
-    const base = await mkdtemp(join(tmpdir(), 'dsh-heal-flow-'));
-    tempDirs.push(base);
-    vi.stubEnv('DSH_HOME', join(base, 'dsh'));
-    vi.stubEnv('DSH_LARK_HOME', join(base, 'lark'));
-
-    const sessionDir = join(base, 'dsh', 'sessions', 'session-1');
-    await mkdir(sessionDir, { recursive: true });
-    await writeFile(join(sessionDir, 'log.jsonl'), '{"seq":1}\n');
-
-    const sessions = new SessionStore(':memory:');
-    sessions.recordExchange('chat-a', '/tmp/project', ['my name is Bob'], 'Nice to meet you.');
-    sessions.recordUsage('chat-a', '/tmp/project', { inputTokens: 12, outputTokens: 4 });
-    sessions.set('chat-a', 'session-1', '/tmp/project');
-    const fake = makeChannel();
-    const adapter = fakeAdapter([
-      { type: 'system', sessionId: 'session-1', cwd: '/tmp/project', model: undefined },
-      { type: 'text', delta: 'working…' },
-      {
-        type: 'error',
-        message: 'session "session-1" corrupt session log: seq gap',
-        terminationReason: 'failed',
-      },
-    ]);
-
-    await runAgentBatch({
-      scope: 'chat-a',
-      chatId: 'chat-a',
-      messages: ['new message'],
-      adapter,
-      sessions,
-      workspaces: new WorkspaceStore(':memory:'),
-      activeRuns: new ActiveRuns(),
-      channel: fake.channel,
-      defaultWorkspace: '/tmp/project',
-    });
-
-    // The corrupt log was copied to the archive and the original removed.
-    expect(await readdir(join(base, 'dsh', 'sessions'))).toHaveLength(0);
-    const archives = await readdir(join(base, 'lark', '_archived-sessions'));
-    expect(archives.length).toBeGreaterThan(0);
-    // The scope mapping was reset and the user was told where it went.
-    expect(sessions.resumeFor('chat-a', '/tmp/project')).toBeUndefined();
-    expect(sessions.historyFor('chat-a', '/tmp/project')).toEqual([
-      { role: 'user', content: 'my name is Bob' },
-      { role: 'assistant', content: 'Nice to meet you.' },
-      { role: 'user', content: 'new message' },
-      { role: 'assistant', content: 'working…' },
-    ]);
-    expect(sessions.metricsFor('chat-a', '/tmp/project')).toEqual({ inputTokens: 12, outputTokens: 4 });
-    const text = fake.messages.join('\n');
-    expect(text).toContain('已重置');
-    expect(text).toContain('_archived-sessions');
   });
 
   it('resolves the run cwd through the workspace manager when present', async () => {
@@ -1523,12 +1386,12 @@ describe('approvalHandlerFor', () => {
       id: 'call-1', sessionId: 's1', toolName: 'bash', reason: 'test', options: [],
     };
     const allow = approvalHandlerFor({
-      approvals: new ApprovalRegistry(), channel: { sendCard, sendMarkdown }, chatId: 'chat-a', scope: 'chat-a',
+      approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard, sendMarkdown }, chatId: 'chat-a', scope: 'chat-a',
       permissionPolicies: { get: () => 'allow' } as unknown as PermissionPolicyStore,
     });
     await expect(allow(request)).resolves.toBe('allowed-once');
     const deny = approvalHandlerFor({
-      approvals: new ApprovalRegistry(), channel: { sendCard, sendMarkdown }, chatId: 'chat-a', scope: 'chat-a',
+      approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard, sendMarkdown }, chatId: 'chat-a', scope: 'chat-a',
       permissionPolicies: { get: () => 'deny' } as unknown as PermissionPolicyStore,
     });
     await expect(deny(request)).resolves.toBe('rejected');
@@ -1543,7 +1406,7 @@ describe('approvalHandlerFor', () => {
     const onApprovalWaiting = vi.fn(() => cancelReminder);
     const handler = approvalHandlerFor({
       approvals,
-      channel: { sendCard },
+      channel: { ...channelStubs(), sendCard },
       chatId: 'chat-a',
       scope: 'chat-a',
       onApprovalWaiting,
@@ -1576,13 +1439,13 @@ describe('approvalHandlerFor', () => {
       return undefined;
     });
     const first = approvalHandlerFor({
-      approvals, channel: { sendCard }, chatId: 'chat-a', scope: 'chat-a', ownerSessionId: 'run-a',
+      approvals, channel: { ...channelStubs(), sendCard }, chatId: 'chat-a', scope: 'chat-a', ownerSessionId: 'run-a',
     })({
       id: 'same-call', sessionId: 's-a', toolName: 'bash', reason: 'A',
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
     });
     const second = approvalHandlerFor({
-      approvals, channel: { sendCard }, chatId: 'chat-a', scope: 'chat-a', ownerSessionId: 'run-b',
+      approvals, channel: { ...channelStubs(), sendCard }, chatId: 'chat-a', scope: 'chat-a', ownerSessionId: 'run-b',
     })({
       id: 'same-call', sessionId: 's-b', toolName: 'bash', reason: 'B',
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
@@ -1600,7 +1463,7 @@ describe('approvalHandlerFor', () => {
   it('fails closed when no registry or card channel exists', async () => {
     const handler = approvalHandlerFor({
       approvals: undefined,
-      channel: {},
+      channel: { ...channelStubs(),},
       chatId: 'chat-a',
       scope: 'chat-a',
     });
@@ -1622,7 +1485,7 @@ describe('questionHandlerFor', () => {
     const sendCard = vi.fn().mockResolvedValue('question-card-message');
     const handler = questionHandlerFor({
       questions,
-      channel: { sendCard },
+      channel: { ...channelStubs(), sendCard },
       chatId: 'chat-a',
       scope: 'chat-a',
       sendOptions: { replyTo: 'om-source', threadId: 'thread-a' },
@@ -1649,7 +1512,7 @@ describe('questionHandlerFor', () => {
     questions.bindMessage('chat-a', other.id, 'other-card');
     const handler = questionHandlerFor({
       questions,
-      channel: { sendCard: vi.fn().mockRejectedValue(new Error('send failed')) },
+      channel: { ...channelStubs(), sendCard: vi.fn().mockRejectedValue(new Error('send failed')) },
       chatId: 'chat-a',
       scope: 'chat-a',
     });

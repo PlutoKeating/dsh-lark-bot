@@ -27,7 +27,7 @@ export interface AskHandlerDeps {
   questions: QuestionRegistry;
   channel: {
     sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
-    updateCard?(messageId: string, card: object): Promise<void>;
+    updateCard(messageId: string, card: object): Promise<void>;
   };
 }
 

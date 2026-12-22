@@ -326,7 +326,6 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       ...(deps.secretRequests
         ? { secretService: {
             request: async (input: Parameters<NonNullable<CommandContext['secretService']>['request']>[0]) => {
-              if (!commandChannel.sendCard) throw new Error('secure cards are unavailable');
               const request = deps.secretRequests!.register({
                 scope: input.scope, ownerId: input.ownerId, target: input.target,
                 reference: input.reference, purpose: input.purpose,
@@ -718,9 +717,6 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         return toast('success', '已安全保存', 'Saved securely');
       }
       if (value?.cmd === 'status-refresh') {
-        if (!event.messageId || !commandChannel.updateCard) {
-          return toast('error', '当前渠道不支持原位刷新', 'In-place refresh is unavailable');
-        }
         try {
           const actionIsolation =
             value.isolation === 'p2p' ||
@@ -784,12 +780,9 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           return { toast: { type: 'error', content: error instanceof Error ? error.message : String(error) } };
         }
       }
-      if (value?.cmd === 'stop') {
-        const runId = typeof value.runId === 'string' ? value.runId : undefined;
-        // Cards created before run-scoped stop actions carry no run id. A tool may take
-        // seconds to exit, longer than Feishu waits for the answer to a click.
-        const stopping = runId ? deps.activeRuns.interruptRun(scope, runId) : deps.activeRuns.interrupt(scope);
-        void stopping.catch((error: unknown) => log.fail('channel', error, { scope, step: 'stop' }));
+      if (value?.cmd === 'stop' && typeof value.runId === 'string') {
+        // A tool may take seconds to exit, longer than Feishu waits for the answer to a click.
+        void deps.activeRuns.interruptRun(scope, value.runId).catch((error: unknown) => log.fail('channel', error, { scope, step: 'stop' }));
         return toast('info', '正在停止', 'Stopping');
       }
       if (value?.cmd === 'execution-mode' && deps.executionModes) {
@@ -1100,9 +1093,7 @@ function unquoted(channel: CommandChannel): CommandChannel {
   return {
     ...channel,
     sendMarkdown: (chatId, markdown, options) => channel.sendMarkdown(chatId, markdown, drop(options)),
-    ...(channel.sendCard
-      ? { sendCard: (chatId: string, card: object, options?: SendOptions) => channel.sendCard!(chatId, card, drop(options)) }
-      : {}),
+    sendCard: (chatId, card, options) => channel.sendCard(chatId, card, drop(options)),
   };
 }
 

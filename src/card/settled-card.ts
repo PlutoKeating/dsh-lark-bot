@@ -12,7 +12,7 @@ export interface LocalizedText {
 }
 
 export interface CardUpdater {
-  updateCard?(messageId: string, card: object): Promise<void>;
+  updateCard(messageId: string, card: object): Promise<void>;
 }
 
 /** Replace a decided card with its outcome: a record for the chat that nobody can press again. */
@@ -23,7 +23,7 @@ export async function settleCard(
 ): Promise<void> {
   if (messageId === undefined) return;
   try {
-    await channel.updateCard?.(messageId, localizedCard({
+    await channel.updateCard(messageId, localizedCard({
       zhCn: { summary: text.zh, body: body(md(text.zh)) },
       enUs: { summary: text.en, body: body(md(text.en)) },
     }));
