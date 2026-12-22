@@ -5,7 +5,7 @@ const MAX_LOG_BYTES = 64 * 1024;
 const SENSITIVE_ENV_KEY = /(secret|token|password|api[_-]?key|credential)/i;
 const SAFE_LOG_CATEGORIES = new Set([
   'approval-card', 'approvals', 'archive', 'channel', 'cli', 'fleet', 'group-poller',
-  'job-ledger', 'notify', 'plan-card', 'run-flow', 'session', 'session-projection',
+  'job-ledger', 'notify', 'plan-card', 'run-flow', 'session',
   'tui-compat', 'wizard',
 ]);
 const SAFE_LOG_EVENTS = new Set([
@@ -56,8 +56,6 @@ export interface DiagnosticBundleInput {
     allowedChats: number;
     admins: number;
     groupNoAt: boolean;
-    sessionProjectionEnabled?: boolean;
-    projectionBindings?: number;
   };
   request: DiagnosticRequestSnapshot;
   service?: {
@@ -118,8 +116,6 @@ export function createDiagnosticBundle(input: DiagnosticBundleInput): Diagnostic
     `- credentials configured: \`${input.config.credentialsConfigured ? 'yes' : 'no'}\``,
     `- allowed users/chats/admins: \`${input.config.allowedUsers}/${input.config.allowedChats}/${input.config.admins}\``,
     `- group no-at: \`${input.config.groupNoAt ? 'enabled' : 'disabled'}\``,
-    `- explicit session projection: \`${input.config.sessionProjectionEnabled ? 'enabled' : 'disabled'}\``,
-    `- durable projection bindings: \`${input.config.projectionBindings ?? 0}\``,
     '',
     '## Current request scope',
     '',

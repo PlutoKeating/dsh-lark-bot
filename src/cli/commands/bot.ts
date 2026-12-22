@@ -121,11 +121,6 @@ export async function runBotCommand(
   if (Boolean(options.appId) !== Boolean(options.appSecret)) {
     throw new Error('--app-id 与 --app-secret 必须同时提供；都不提供时使用二维码绑定。');
   }
-  if (runtime.adapterMode === 'web') {
-    throw new Error(
-      '多机器人实例不支持共享 Web adapter 事件流；请为附加实例使用 sdk 或 acp。',
-    );
-  }
   const dshProfile = name === 'default' ? 'dsh-lark' : `dsh-lark-${name}`;
   const dshHome = paths.botDshHome(name);
   const setup = deps.setup ?? runSetup;

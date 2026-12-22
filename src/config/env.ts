@@ -3,7 +3,9 @@ import { homedir } from 'node:os';
 import { resolveDshRuntime } from './dsh-runtime.js';
 
 export type LarkTenant = 'feishu' | 'lark';
-export type AdapterMode = 'sdk' | 'acp' | 'headless' | 'web';
+import { isPermissionPolicy, type PermissionPolicy } from '../bot/permission-policy-store.js';
+
+export type AdapterMode = 'sdk' | 'acp' | 'headless';
 export type NotificationDefault = 'off' | 'completed' | 'all';
 
 export interface RuntimeEnv {
@@ -17,16 +19,6 @@ export interface RuntimeEnv {
   /** True when DSH_LARK_DSH_COMMAND / DSH_LARK_DSH_ARGS were set explicitly. */
   dshExplicit: boolean;
   adapterMode: AdapterMode;
-  /** Base URL of the local dsh web agent used by the `web` adapter (default http://127.0.0.1:3080). */
-  webBaseUrl: string;
-  /** Enable explicit DSH session history/live projection in `web` mode. */
-  sessionProjectionEnabled: boolean;
-  /** Human-facing messages included in a confirmed session transcript backfill. */
-  sessionBackfillMessages: number;
-  /** Maximum UTF-8 bytes disclosed by one confirmed transcript backfill. */
-  sessionBackfillBytes: number;
-  /** Minimum interval between updates of one projected assistant card. */
-  sessionStreamUpdateMs: number;
   provider: string;
   model: string;
   maxTokens: number | undefined;
@@ -44,6 +36,8 @@ export interface RuntimeEnv {
   scopeConcurrency: number;
   /** Default proactive notification policy for scopes without an override. */
   notificationDefault: NotificationDefault;
+  /** Permission policy for conversations without their own setting. */
+  permissionDefault: PermissionPolicy;
   /** Live messages kept per scope + workspace before overflow is archived (default 40). */
   retentionMsgs: number;
   /** Max archives retained per scope + workspace before pruning (default 50, 0 disables). */
@@ -110,9 +104,6 @@ const DEFAULTS = {
   channelKeepalive: true,
   channelKeepaliveMs: 15_000,
   channelHealthPollMs: 5_000,
-  sessionBackfillMessages: 20,
-  sessionBackfillBytes: 64 * 1024,
-  sessionStreamUpdateMs: 800,
 };
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -159,10 +150,20 @@ function parseStopGrace(value: string | undefined): number {
 
 function parseAdapterMode(value: string | undefined): AdapterMode {
   const mode = nonEmpty(value) ?? 'sdk';
-  if (mode !== 'sdk' && mode !== 'acp' && mode !== 'headless' && mode !== 'web') {
-    throw new Error(`DSH_LARK_ADAPTER must be "sdk", "acp", "headless" or "web", got "${mode}"`);
+  // dsh 0.3 has no public Web API to drive; its sessions stay visible in dsh Web.
+  if (mode === 'web') return 'sdk';
+  if (mode !== 'sdk' && mode !== 'acp' && mode !== 'headless') {
+    throw new Error(`DSH_LARK_ADAPTER must be "sdk", "acp" or "headless", got "${mode}"`);
   }
   return mode;
+}
+
+function parsePermissionDefault(value: string | undefined): PermissionPolicy {
+  const policy = nonEmpty(value) ?? 'ask';
+  if (!isPermissionPolicy(policy)) {
+    throw new Error(`DSH_LARK_PERMISSION_DEFAULT must be "ask", "allow", "deny" or "bypass", got "${policy}"`);
+  }
+  return policy;
 }
 
 function parseNotificationDefault(value: string | undefined): NotificationDefault {
@@ -275,27 +276,6 @@ export function loadRuntimeEnv(
     dshArgs: dshRuntime.args,
     dshExplicit,
     adapterMode: parseAdapterMode(source.DSH_LARK_ADAPTER),
-    webBaseUrl: nonEmpty(source.DSH_LARK_WEB_URL) ?? 'http://127.0.0.1:3080',
-    sessionProjectionEnabled: parseBoolean(
-      source.DSH_LARK_SESSION_PROJECTION ?? source.DSH_LARK_WEB_PUSH,
-      true,
-    ),
-    sessionBackfillMessages: parseMinOneInt(
-      source.DSH_LARK_SESSION_BACKFILL_MESSAGES,
-      DEFAULTS.sessionBackfillMessages,
-      'DSH_LARK_SESSION_BACKFILL_MESSAGES',
-    ),
-    sessionBackfillBytes: parseMinOneInt(
-      source.DSH_LARK_SESSION_BACKFILL_BYTES,
-      DEFAULTS.sessionBackfillBytes,
-      'DSH_LARK_SESSION_BACKFILL_BYTES',
-    ),
-    sessionStreamUpdateMs: parseIntAtLeast(
-      source.DSH_LARK_SESSION_STREAM_UPDATE_MS,
-      DEFAULTS.sessionStreamUpdateMs,
-      400,
-      'DSH_LARK_SESSION_STREAM_UPDATE_MS',
-    ),
     provider: nonEmpty(source.DSH_LARK_PROVIDER) ?? DEFAULTS.provider,
     model: nonEmpty(source.DSH_LARK_MODEL) ?? DEFAULTS.model,
     maxTokens: parseMaxTokens(source.DSH_LARK_MAX_TOKENS),
@@ -325,6 +305,7 @@ export function loadRuntimeEnv(
       'DSH_LARK_SCOPE_CONCURRENCY',
     ),
     notificationDefault: parseNotificationDefault(source.DSH_LARK_NOTIFICATION_DEFAULT),
+    permissionDefault: parsePermissionDefault(source.DSH_LARK_PERMISSION_DEFAULT),
     retentionMsgs: parsePositiveInt(
       source.DSH_LARK_RETENTION_MSGS,
       DEFAULTS.retentionMsgs,

@@ -4,10 +4,11 @@ import type { ApprovalRegistry } from '../bot/approvals.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
 import { renderApprovalCard } from '../card/approval-card.js';
+import { approvalSettledText, settleCard } from '../card/settled-card.js';
 import { bilingualMarkdown } from '../card/i18n.js';
 import { log } from '../core/logger.js';
 import type { SessionStore } from '../session/store.js';
-import type { PermissionPolicyStore } from '../bot/permission-policy-store.js';
+import type { PermissionPolicy, PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import {
   permissionPolicyDenial,
   policyDenialText,
@@ -33,7 +34,7 @@ export interface ApprovalResult {
   outcome?: ApprovalOutcome;
   error?: string;
   denial?: PolicyDenial;
-  policy?: 'ask' | 'allow' | 'deny';
+  policy?: PermissionPolicy;
 }
 
 export interface ApprovalHandlerDeps {
@@ -45,7 +46,7 @@ export interface ApprovalHandlerDeps {
   channel: {
     sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
     sendMarkdown?(chatId: string, markdown: string, options?: SendOptions): Promise<void>;
-    recallMessage?(messageId: string): Promise<void>;
+    updateCard?(messageId: string, card: object): Promise<void>;
   };
 }
 
@@ -67,7 +68,7 @@ export function buildApprovalHandler(
           : {}),
       };
     }
-    if (policy === 'allow') return { ok: true, outcome: 'allowed-once' };
+    if (policy === 'allow' || policy === 'bypass') return { ok: true, outcome: 'allowed-once' };
     if (policy === 'deny') {
       const denial = permissionPolicyDenial(scope, payload.toolName);
       const options = destination.threadId && destination.messageId
@@ -133,8 +134,8 @@ export function buildApprovalHandler(
       } finally {
         cancelReminder?.();
       }
+      await settleCard(deps.channel, cardMessageId, approvalSettledText(payload.toolName, request.toolInput, outcome));
       if (outcome === 'cancelled') {
-        await settleCancelledCard(deps, destination.chatId, cardMessageId, options);
         return { ok: false, error: 'approval cancelled' };
       }
       return {
@@ -152,30 +153,4 @@ export function buildApprovalHandler(
       signal?.removeEventListener('abort', cancel);
     }
   };
-}
-
-async function settleCancelledCard(
-  deps: ApprovalHandlerDeps,
-  chatId: string,
-  messageId: string | undefined,
-  options: SendOptions | undefined,
-): Promise<void> {
-  try {
-    await deps.channel.sendMarkdown?.(
-      chatId,
-      bilingualMarkdown(
-        '⏹ **操作审批已取消** — 原任务已结束或断开',
-        '⏹ **Operation approval cancelled** — the original task finished or disconnected',
-      ),
-      options,
-    );
-  } catch (error) {
-    log.warn('approval-card', 'cancel-confirm-failed', { error });
-  }
-  if (!messageId || !deps.channel.recallMessage) return;
-  try {
-    await deps.channel.recallMessage(messageId);
-  } catch (error) {
-    log.warn('approval-card', 'cancel-recall-failed', { error });
-  }
 }

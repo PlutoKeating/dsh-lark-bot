@@ -1,13 +1,6 @@
-import type {
-  ContentBlock,
-  DeepSeekHarness,
-  HarnessNotification,
-} from '@deepseek-ai/dsh-sdk-client';
-import { readFile } from 'node:fs/promises';
-import { basename } from 'node:path';
+import type { HarnessNotification } from '@deepseek-ai/dsh-sdk-client';
 import type { AgentEvent } from '../types.js';
-import { detectImageType } from '../../media/image-file.js';
-import { EventChannel } from './event-channel.js';
+import { LARK_ASSISTANT_STREAM } from './sdk-extension.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -35,272 +28,183 @@ function textOfBlocks(blocks: unknown): string {
     .join('');
 }
 
-interface ToolDeltaTracker {
-  emitted: Set<string>;
-}
-
-function translateChunk(chunk: unknown, tracker: ToolDeltaTracker): AgentEvent[] {
-  if (!isRecord(chunk)) return [];
-  switch (chunk.type) {
-    case 'reasoning-delta':
-      return typeof chunk.text === 'string' && chunk.text
-        ? [{ type: 'thinking', delta: chunk.text }]
-        : [];
-    case 'text-delta':
-      return typeof chunk.text === 'string' && chunk.text
-        ? [{ type: 'text', delta: chunk.text }]
-        : [];
-    case 'tool-call-delta': {
-      const id = stringValue(chunk.id);
-      if (!id || tracker.emitted.has(id)) return [];
-      tracker.emitted.add(id);
-      return [
-        {
-          type: 'tool_use',
-          id,
-          name: stringValue(chunk.name) ?? 'tool',
-          input: {},
-        },
-      ];
-    }
-    default:
-      return [];
-  }
-}
-
 function translateToolResult(data: unknown): AgentEvent[] {
-  if (!isRecord(data)) return [];
-  const message = isRecord(data.message) ? data.message : undefined;
-  const block = Array.isArray(message?.content) ? message.content[0] : undefined;
-  const toolCallId = stringValue(
-    isRecord(block) ? block.toolCallId : undefined,
-  );
-  if (!toolCallId) return [];
-  const output = textOfBlocks(isRecord(block) ? block.content : undefined);
-  const isError =
-    data.error !== undefined || (isRecord(block) ? block.isError === true : false);
-  return [
-    {
-      type: 'tool_result',
-      id: toolCallId,
-      output,
-      isError,
-    },
-  ];
+  const message = isRecord(data) && isRecord(data.message) ? data.message : undefined;
+  const id = stringValue(message?.toolCallId);
+  if (!message || !id) return [];
+  return [{
+    type: 'tool_result',
+    id,
+    output: textOfBlocks(message.content),
+    isError: message.isError === true,
+  }];
 }
 
-function translateAssistantMessage(data: unknown): AgentEvent[] {
-  if (!isRecord(data) || !isRecord(data.usage)) return [];
-  const usage = data.usage;
-  const inputTokens =
-    typeof usage.inputTokens === 'number' ? usage.inputTokens : undefined;
-  const outputTokens =
-    typeof usage.outputTokens === 'number' ? usage.outputTokens : undefined;
-  const cacheReadTokens =
-    typeof usage.cacheReadTokens === 'number' ? usage.cacheReadTokens : undefined;
-  const cacheWriteTokens =
-    typeof usage.cacheWriteTokens === 'number' ? usage.cacheWriteTokens : undefined;
-  if (
-    inputTokens === undefined &&
-    outputTokens === undefined &&
-    cacheReadTokens === undefined &&
-    cacheWriteTokens === undefined
-  ) return [];
-  return [
-    {
-      type: 'usage',
-      ...(inputTokens === undefined ? {} : { inputTokens }),
-      ...(outputTokens === undefined ? {} : { outputTokens }),
-      ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
-      ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
-    },
-  ];
+function translateUsage(usage: unknown): AgentEvent[] {
+  if (!isRecord(usage)) return [];
+  const event: Extract<AgentEvent, { type: 'usage' }> = { type: 'usage' };
+  for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
+    if (typeof usage[key] === 'number') event[key] = usage[key];
+  }
+  return Object.keys(event).length > 1 ? [event] : [];
 }
 
-function translateTurnEnd(data: unknown): AgentEvent[] {
-  if (!isRecord(data) || !isRecord(data.reason) || data.reason.kind !== 'error') return [];
-  const failure = isRecord(data.reason.error) ? data.reason.error : undefined;
-  const message = stringValue(failure?.message) ?? 'dsh turn failed';
-  return [{ type: 'error', message, terminationReason: 'failed' }];
+/** How the model turn that closed most recently ended. */
+export type TurnOutcome =
+  | { kind: 'completed' }
+  | { kind: 'interrupted' }
+  | { kind: 'error'; message: string };
+
+function turnOutcome(data: unknown): TurnOutcome {
+  const reason = isRecord(data) && isRecord(data.reason) ? data.reason : undefined;
+  if (reason?.kind === 'error') {
+    const failure = isRecord(reason.error) ? reason.error : undefined;
+    return { kind: 'error', message: stringValue(failure?.message) ?? 'dsh turn failed' };
+  }
+  if (reason?.kind === 'aborted' || reason?.kind === 'interrupted') return { kind: 'interrupted' };
+  return { kind: 'completed' };
 }
 
 /**
- * Translate one SDK session event into bridge `AgentEvent`s.
- * Token-level `assistant/chunk` deltas give the streaming (typewriter) card
- * experience: reasoning deltas feed the thinking section, text deltas feed
- * the output block, tool deltas surface live tool activity.
+ * Translates one session's wire notifications into bridge events.
+ *
+ * Durable `session.event` records are authoritative. Live assistant-stream
+ * frames only make the same content arrive earlier: a text block is delivered
+ * the moment it closes, without waiting for the arguments of a tool call that
+ * follows it. The committed `assistant/message` then fills in whatever the
+ * stream did not carry, so a runtime without the stream extension still
+ * delivers every word.
  */
-export function translateSessionEvent(
-  event: unknown,
-  tracker: ToolDeltaTracker,
-): AgentEvent[] {
-  if (!isRecord(event) || typeof event.type !== 'string') return [];
-  switch (event.type) {
-    case 'assistant/chunk':
-      return translateChunk(isRecord(event.data) ? event.data.chunk : undefined, tracker);
-    case 'tool/call': {
-      const data = isRecord(event.data) ? event.data : undefined;
-      const id = stringValue(data?.callId);
-      if (!id) return [];
-      return [
-        {
+export class SdkEventTranslator {
+  /** Outcome of the latest closed turn; undefined until one closes. */
+  outcome: TurnOutcome | undefined;
+  /** User messages that entered the model-visible conversation. */
+  readonly deliveredMessages = new Set<string>();
+  private closedTexts = 0;
+  private textOpen = false;
+  private streamedReasoning = false;
+  private pendingTools = new Set<string>();
+
+  translate(notification: HarnessNotification): AgentEvent[] {
+    if (notification.method === LARK_ASSISTANT_STREAM) {
+      return this.frame(notification.params.frame);
+    }
+    return notification.method === 'session.event' ? this.event(notification.params.event) : [];
+  }
+
+  private frame(frame: unknown): AgentEvent[] {
+    if (!isRecord(frame)) return [];
+    if (frame.type === 'start') {
+      this.resetAttempt();
+      return [];
+    }
+    if (frame.type === 'end') {
+      const outcome = isRecord(frame.outcome) ? frame.outcome : undefined;
+      if (outcome?.kind === 'committed' && outcome.eventType === 'assistant/message') return [];
+      return this.discardAttempt();
+    }
+    return this.chunk(frame.chunk);
+  }
+
+  private chunk(chunk: unknown): AgentEvent[] {
+    if (!isRecord(chunk)) return [];
+    switch (chunk.type) {
+      case 'reasoning-delta':
+        if (typeof chunk.text !== 'string' || !chunk.text) return [];
+        this.streamedReasoning = true;
+        return [...this.closeText(), { type: 'thinking', delta: chunk.text }];
+      case 'text-delta':
+        if (typeof chunk.text !== 'string' || !chunk.text) return [];
+        this.textOpen = true;
+        return [{ type: 'text', delta: chunk.text }];
+      case 'block-end':
+        return isRecord(chunk.block) && chunk.block.type === 'text' ? this.closeText() : [];
+      case 'tool-call-delta': {
+        const id = stringValue(chunk.id);
+        const name = stringValue(chunk.name);
+        if (!id || !name || this.pendingTools.has(id)) return [];
+        this.pendingTools.add(id);
+        return [...this.closeText(), { type: 'tool_use', id, name, input: undefined }];
+      }
+      default:
+        return [];
+    }
+  }
+
+  private event(event: unknown): AgentEvent[] {
+    if (!isRecord(event) || typeof event.type !== 'string') return [];
+    const data = isRecord(event.data) ? event.data : undefined;
+    switch (event.type) {
+      case 'assistant/message':
+        return this.commit(data);
+      case 'tool/call': {
+        const id = stringValue(data?.callId);
+        if (!id) return [];
+        this.pendingTools.delete(id);
+        return [{
           type: 'tool_use',
           id,
           name: stringValue(data?.name) ?? 'tool',
           input: safeParseJson(data?.arguments),
-        },
-      ];
-    }
-    case 'tool/result':
-      return translateToolResult(event.data);
-    case 'assistant/message':
-      return translateAssistantMessage(event.data);
-    case 'turn/end':
-      return translateTurnEnd(event.data);
-    default:
-      return [];
-  }
-}
-
-function translateNotification(
-  notification: HarnessNotification,
-  sessionId: string,
-  tracker: ToolDeltaTracker,
-): AgentEvent[] {
-  if (notification.method !== 'session.event') return [];
-  const params = isRecord(notification.params) ? notification.params : undefined;
-  if (params?.sessionId !== sessionId) return [];
-  return translateSessionEvent(params.event, tracker);
-}
-
-export interface SdkRunOptions {
-  sessionId: string;
-  cwd: string | undefined;
-  model: string | undefined;
-  images: readonly string[] | undefined;
-  stopRequested: { value: boolean };
-}
-
-export interface SdkRunHandle {
-  events: AsyncIterable<AgentEvent>;
-  /** Resolves when the underlying SDK turn settles (success or failure). */
-  settled: Promise<void>;
-}
-
-interface UploadedImageRef {
-  attachmentId: string;
-  mediaType: string;
-  bytes: number;
-  width: number;
-  height: number;
-  name?: string;
-}
-
-function uploadedImages(value: unknown, expected: number): UploadedImageRef[] {
-  if (!isRecord(value) || !Array.isArray(value.attachments) || value.attachments.length !== expected) {
-    throw new Error('dsh attachment upload returned an invalid response');
-  }
-  return value.attachments.map((item) => {
-    if (
-      !isRecord(item) ||
-      typeof item.attachmentId !== 'string' ||
-      typeof item.mediaType !== 'string' ||
-      typeof item.bytes !== 'number' ||
-      typeof item.width !== 'number' ||
-      typeof item.height !== 'number'
-    ) {
-      throw new Error('dsh attachment upload returned an invalid image reference');
-    }
-    return item as unknown as UploadedImageRef;
-  });
-}
-
-async function buildPromptInput(
-  harness: DeepSeekHarness,
-  prompt: string,
-  images: readonly string[] | undefined,
-): Promise<string | ContentBlock[]> {
-  if (!images?.length) return prompt;
-  const encoded = await Promise.all(images.map(async (path) => {
-    const [{ mediaType }, data] = await Promise.all([
-      detectImageType(path),
-      readFile(path),
-    ]);
-    return { mediaType, data: data.toString('base64'), name: basename(path) };
-  }));
-  await harness.start();
-  const refs = uploadedImages(
-    await harness.client.request('attachment/upload', { images: encoded }),
-    encoded.length,
-  );
-  return [
-    { type: 'text', text: prompt },
-    ...refs.map((attachment) => ({ type: 'image', attachment }) as ContentBlock),
-  ];
-}
-
-/**
- * Run one prompt on a harness session and stream the result as `AgentEvent`s.
- * The SDK client owns the runtime handshake; this helper owns the
- * notification-to-event translation and the run lifecycle.
- */
-export function createSdkRun(
-  harness: DeepSeekHarness,
-  prompt: string,
-  options: SdkRunOptions,
-): SdkRunHandle {
-  const channel = new EventChannel<AgentEvent>();
-  const tracker: ToolDeltaTracker = { emitted: new Set() };
-  let hadError = false;
-
-  const runOptions = {
-    sessionId: options.sessionId,
-    onNotification: (notification: HarnessNotification) => {
-      for (const event of translateNotification(notification, options.sessionId, tracker)) {
-        if (event.type === 'error') hadError = true;
-        channel.push(event);
+        }];
       }
-    },
-  };
-  // Preserve the SDK's synchronous run registration for text-only turns;
-  // only image turns need the asynchronous upload admission first.
-  const task = (options.images?.length
-    ? buildPromptInput(harness, prompt, options.images)
-      .then((input) => harness.run(input, runOptions))
-    : harness.run(prompt, runOptions))
-    .catch((error: unknown) => {
-      if (!options.stopRequested.value) {
-        channel.push({
-          type: 'error',
-          message: error instanceof Error ? error.message : String(error),
-          terminationReason: 'failed',
-        });
-        hadError = true;
+      case 'tool/result':
+        return translateToolResult(data);
+      case 'user/message': {
+        const id = stringValue(data?.id);
+        if (id) this.deliveredMessages.add(id);
+        return [];
       }
-    })
-    .finally(() => {
-      channel.close();
-    });
-
-  async function* events(): AsyncGenerator<AgentEvent> {
-    yield {
-      type: 'system',
-      sessionId: options.sessionId,
-      cwd: options.cwd,
-      model: options.model,
-    };
-    for await (const event of channel) {
-      yield event;
-    }
-    await task;
-    if (!hadError) {
-      yield {
-        type: 'done',
-        sessionId: options.sessionId,
-        terminationReason: options.stopRequested.value ? 'interrupted' : 'normal',
-      };
+      case 'llm/retry':
+        return [{ type: 'notice', notice: 'model-retry' }];
+      case 'turn/end': {
+        this.outcome = turnOutcome(data);
+        const reason = isRecord(data?.reason) ? data.reason.kind : undefined;
+        return reason === 'max-tokens' ? [{ type: 'notice', notice: 'max-tokens' }] : [];
+      }
+      default:
+        return [];
     }
   }
 
-  return { events: events(), settled: task.then(() => undefined) };
+  private commit(data: Record<string, unknown> | undefined): AgentEvent[] {
+    const message = isRecord(data?.message) ? data.message : undefined;
+    const blocks = (Array.isArray(message?.content) ? message.content : []).filter(isRecord);
+    const events = this.closeText();
+    if (!this.streamedReasoning) {
+      for (const block of blocks) {
+        if (block.type === 'reasoning' && typeof block.text === 'string' && block.text) {
+          events.push({ type: 'thinking', delta: block.text });
+        }
+      }
+    }
+    const texts = blocks.flatMap((block) =>
+      block.type === 'text' && typeof block.text === 'string' && block.text ? [block.text] : []);
+    for (const text of texts.slice(this.closedTexts)) {
+      events.push({ type: 'text', delta: text }, { type: 'text_end' });
+    }
+    this.resetAttempt();
+    return [...events, ...translateUsage(data?.usage)];
+  }
+
+  private closeText(): AgentEvent[] {
+    if (!this.textOpen) return [];
+    this.textOpen = false;
+    this.closedTexts += 1;
+    return [{ type: 'text_end' }];
+  }
+
+  /** A failed or abandoned attempt: its partial output will be generated again. */
+  private discardAttempt(): AgentEvent[] {
+    const events: AgentEvent[] = [{ type: 'attempt_discarded', toolIds: [...this.pendingTools] }];
+    this.resetAttempt();
+    return events;
+  }
+
+  private resetAttempt(): void {
+    this.closedTexts = 0;
+    this.textOpen = false;
+    this.streamedReasoning = false;
+    this.pendingTools = new Set();
+  }
 }

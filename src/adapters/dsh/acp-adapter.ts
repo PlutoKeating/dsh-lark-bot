@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   spawn as defaultSpawn,
@@ -232,7 +231,6 @@ export class AcpDshAdapter implements AgentAdapter {
     let serverSessionId: string | undefined;
     let conn: ClientSideConnection | undefined;
     let hadError = false;
-    const clientSessionId = `acp-${randomUUID().replaceAll('-', '')}`;
 
     const makeClient = (_agent: AcpAgent): AcpClient => ({
       sessionUpdate: async (notification: SessionNotification) => {
@@ -278,6 +276,7 @@ export class AcpDshAdapter implements AgentAdapter {
       const info = await conn.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
       const created = await conn.newSession({ cwd, mcpServers: [] });
       serverSessionId = created.sessionId;
+      channel.push({ type: 'system', sessionId: serverSessionId, cwd, model });
       if (
         options.images?.length &&
         info.agentCapabilities?.promptCapabilities?.image !== true
@@ -334,12 +333,6 @@ export class AcpDshAdapter implements AgentAdapter {
     });
 
     async function* events(): AsyncGenerator<AgentEvent> {
-      yield {
-        type: 'system',
-        sessionId: clientSessionId,
-        cwd,
-        model,
-      };
       for await (const event of channel) {
         yield event;
       }
@@ -347,7 +340,7 @@ export class AcpDshAdapter implements AgentAdapter {
       if (!hadError) {
         yield {
           type: 'done',
-          sessionId: clientSessionId,
+          sessionId: serverSessionId,
           terminationReason: stopRequested.value ? 'interrupted' : 'normal',
         };
       }

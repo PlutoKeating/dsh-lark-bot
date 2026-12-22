@@ -1,15 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   createLarkChannel,
   type CardActionEvent,
-  type CardStreamController,
   type LarkChannel,
   type NormalizedMessage,
 } from '@larksuite/channel';
-import { parse } from 'yaml';
 import { DshAdapter } from '../adapters/dsh/adapter.js';
 import { SdkDshAdapter } from '../adapters/dsh/sdk-adapter.js';
 import {
@@ -22,18 +19,14 @@ import {
 import type { AgentAdapter } from '../adapters/types.js';
 import type { CardDensity } from '../card/density.js';
 import { parseCardDensity } from '../card/density.js';
-import {
-  finalizeIfRunning,
-  initialState,
-  markFinalDeliveryFailed,
-  markIdleTimeout,
-  markInterrupted,
-  reduce,
-  type RunState,
-} from '../card/run-state.js';
-import { renderCard, renderLegacyCard } from '../card/run-renderer.js';
+import { formatDuration } from '../card/process-card.js';
+import { IdleWatchdog } from '../bridge/run-flow.js';
+import { RunPresenter } from '../bridge/run-presenter.js';
+import { adaptLarkChannel } from '../bridge/lark-channel.js';
+import { redactSecrets, truncateUtf8Safe } from '../config/security.js';
 import { resolveAppPaths, type AppPaths } from '../config/app-paths.js';
 import { discoverDshBin, resolveDshHome } from '../config/dsh-runtime.js';
+import { DshSettingsStore } from '../config/dsh-settings-store.js';
 import type { RuntimeEnv } from '../config/env.js';
 import { restartInstalledProfileService } from '../service/integration.js';
 import { ConfigStore, type ProfileConfig } from '../config/profile-store.js';
@@ -168,7 +161,6 @@ interface TranscriptEntry {
 const MAX_TRANSCRIPT_ENTRIES = 30;
 const SAFE_RUN_TIMEOUT_MS = 10 * 60_000;
 const SAFE_SDK_PROVISION_TIMEOUT_MS = 3 * 60_000;
-const SAFE_CARD_TICK_MS = 5_000;
 const RELAUNCH_COOLDOWN_MS = 60_000;
 const RELAUNCH_READY_TIMEOUT_MS = 15_000;
 
@@ -233,6 +225,7 @@ export class GuardianService {
   private relaunchPending = false;
   private relaunchStartedAt: number | undefined;
   private lastHeartbeatFreshAt: number | undefined;
+  private watchingSince: number | undefined;
   private timer: NodeJS.Timeout | undefined;
   private ticking = false;
   private stopped = false;
@@ -391,6 +384,7 @@ export class GuardianService {
       const heartbeatFresh = isHeartbeatFresh(heartbeat, this.options.staleMs, now);
       this.lastHeartbeatAgeMs = heartbeat ? heartbeatAgeMs(heartbeat, now) : undefined;
       this.lastHeartbeatChannel = heartbeat?.channel;
+      this.watchingSince ??= now;
       if (heartbeatFresh) this.lastHeartbeatFreshAt = now;
       // Issue #108: the engine heartbeat is still fresh but the embedded channel
       // snapshot is not ready — that is a half-open / degraded WebSocket. Do NOT
@@ -420,9 +414,12 @@ export class GuardianService {
         this.state.dshProfile,
       );
       const processAlive = processFound !== undefined;
+      // A heartbeat file that was already stale when the guardian started counts
+      // from then: the engine may have failed before it could beat once.
+      const lastSignOfLife = this.lastHeartbeatFreshAt ??
+        (heartbeat ? this.watchingSince : undefined);
       const engineDead =
-        this.lastHeartbeatFreshAt !== undefined &&
-        now - this.lastHeartbeatFreshAt > this.options.engineDeadMs;
+        lastSignOfLife !== undefined && now - lastSignOfLife > this.options.engineDeadMs;
       // A live process alone does not mean the channel is owned: if the bridge
       // engine's heartbeat has been stale long enough, the engine is dead even
       // though the dsh process survives — take over so the rescue entrance
@@ -982,21 +979,8 @@ export class GuardianService {
     const transcript = this.transcripts.get(scope) ?? [];
     const prompt = buildSafePrompt(transcript, msg.content);
     const runId = randomUUID();
-    const density = this.options.safeDensity;
     const timeoutMs = this.options.safeTimeoutMs;
     const now = Date.now();
-    let state: RunState = {
-      ...initialState,
-      startedAtMs: now,
-      lastActivityMs: now,
-    };
-    let assistantOutput = '';
-    let finalText: string | undefined;
-    let errorText: string | undefined;
-    let timedOut = false;
-    let events = 0;
-    let sawActivity = false;
-
     const run = engine.adapter.run({
       runId,
       prompt,
@@ -1014,210 +998,70 @@ export class GuardianService {
       timeoutMs,
     });
 
-    try {
-      let cardRenderer: typeof renderCard = renderCard;
-      const produceCard = async (controller: CardStreamController): Promise<void> => {
-          const safeUpdate = async (): Promise<void> => {
-            try {
-              await controller.update(cardRenderer(state, density, Date.now()));
-            } catch (error) {
-              this.log().warn('guardian-safe', 'card-update-failed', { runId, scope, error });
-            }
-          };
-          const ticker = setInterval(() => {
-            void controller.update(cardRenderer(state, density, Date.now())).catch(() => {
-              // Best-effort heartbeat; the event loop below owns the final
-              // state transition.
-            });
-          }, SAFE_CARD_TICK_MS);
-          ticker.unref?.();
-          let timeoutTimer: NodeJS.Timeout | undefined;
-          let armTimeout: (() => void) | undefined;
-          try {
-            const consume = async (): Promise<void> => {
-              for await (const event of run.events) {
-                if (timedOut) return;
-                events += 1;
-                state = reduce(state, event);
-                state = { ...state, lastActivityMs: Date.now() };
-                if (event.type === 'final_text') {
-                  finalText = event.content;
-                } else if (event.type === 'text') {
-                  assistantOutput += event.delta;
-                }
-                if (event.type === 'system' && event.sessionId) {
-                  this.sessionIds.set(scope, event.sessionId);
-                }
-                if (event.type === 'error') errorText = event.message;
-                if (event.type !== 'system' && event.type !== 'error') {
-                  sawActivity = true;
-                }
-                // Every agent event counts as activity: restart the idle
-                // window so a long but responsive task is never cut short.
-                armTimeout?.();
-                await safeUpdate();
-              }
-            };
-            // Idle watchdog: only a task that goes silent for the configured
-            // window is stopped (active streaming work keeps re-arming it).
-            const timeoutPromise =
-              timeoutMs > 0
-                ? new Promise<void>((resolve) => {
-                    armTimeout = (): void => {
-                      if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-                      timeoutTimer = setTimeout(() => {
-                        if (timedOut) return;
-                        timedOut = true;
-                        state = markIdleTimeout(
-                          state,
-                          Math.round(timeoutMs / 60_000),
-                        );
-                        void run.stop();
-                        resolve();
-                      }, timeoutMs);
-                    };
-                    armTimeout();
-                  })
-                : undefined;
-            if (timeoutPromise) {
-              await Promise.race([consume(), timeoutPromise]);
-            } else {
-              await consume();
-            }
-            if (!timedOut && state.terminal === 'running') {
-              state = finalizeIfRunning(state);
-            }
-            await safeUpdate();
-            const answer = finalText ?? assistantOutput.trim();
-            if (state.terminal === 'done' && answer) {
-              try {
-                if (!this.channel) throw new Error('guardian channel is not ready');
-                await this.channel.send(msg.chatId, { markdown: answer }, { replyTo: msg.messageId });
-              } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                this.log().fail('guardian-safe', error, {
-                  runId,
-                  scope,
-                  step: 'final-answer',
-                });
-                state = markFinalDeliveryFailed(state, message, answer);
-                await safeUpdate();
-              }
-            }
-          } finally {
-            clearInterval(ticker);
-            if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-          }
-      };
-      let producerStarted = false;
-      let producerCompleted = false;
-      const streamWith = async (): Promise<void> => {
-        await this.streamCard(
-          msg.chatId,
-          cardRenderer(state, density, Date.now()),
-          async (controller) => {
-            producerStarted = true;
-            await produceCard(controller);
-            producerCompleted = true;
-          },
-          { replyTo: msg.messageId },
-        );
-      };
-      try {
-        await streamWith();
-      } catch (error) {
-        if (producerStarted && !producerCompleted) throw error;
-        if (producerCompleted) {
-          this.log().warn('guardian-safe', 'card-stream-finalize-failed', {
-            runId,
-            scope,
-            error,
-          });
+    const presenter = new RunPresenter({
+      channel: adaptLarkChannel(this.channel!),
+      chatId: msg.chatId,
+      scope,
+      runId,
+      density: () => this.options.safeDensity,
+      sendOptions: { replyTo: msg.messageId },
+    });
+    // Only silence ends a task: every agent event restarts the window.
+    const watchdog = new IdleWatchdog(timeoutMs);
+    let outcome: 'done' | 'interrupted' | 'error' | 'idle_timeout' = 'done';
+    let failure: string | undefined;
+    let sawActivity = false;
+    const consume = async (): Promise<void> => {
+      for await (const event of run.events) {
+        if (watchdog.expired) return;
+        watchdog.touch();
+        if (event.type === 'system') {
+          if (event.sessionId) this.sessionIds.set(scope, event.sessionId);
+        } else if (event.type === 'done' || event.type === 'error') {
+          outcome = event.terminationReason === 'interrupted'
+            ? 'interrupted'
+            : event.terminationReason === 'timeout'
+              ? 'idle_timeout'
+              : event.type === 'error' ? 'error' : 'done';
+          if (event.type === 'error') failure = event.message;
+          return;
         } else {
-          this.log().warn('guardian-safe', 'native-card-fallback', { runId, scope, error });
-        }
-        if (!producerStarted) {
-          cardRenderer = renderLegacyCard;
-          try {
-            await streamWith();
-          } catch (fallbackError) {
-            this.log().warn('guardian-safe', 'legacy-card-failed', {
-              runId,
-              scope,
-              error: fallbackError,
-            });
-            if (producerStarted && !producerCompleted) throw fallbackError;
-            if (!producerStarted) {
-              await produceCard({
-                update: async () => {},
-                messageId: '',
-                current: cardRenderer(state, density, Date.now()),
-              });
-            }
-          }
+          sawActivity = true;
+          presenter.handle(event);
         }
       }
+    };
+    try {
+      await Promise.race([consume(), watchdog.expiry]);
     } catch (error) {
-      this.log().fail('guardian-safe', error, { runId, scope });
-      state = markInterrupted(state);
-      try {
-        await this.sendMarkdown(
-          msg.chatId,
-          `⚠️ 安全模式任务失败：${error instanceof Error ? error.message : String(error)}`,
-          msg.messageId,
-        );
-      } catch {
-        // best effort; the card may already have failed
-      }
-      return;
+      outcome = 'error';
+      failure = error instanceof Error ? error.message : String(error);
     } finally {
+      watchdog.stop();
       this.safeRuns.delete(scope);
     }
-
-    const durationMs = Date.now() - now;
-    const terminal = state.terminal;
+    if (watchdog.expired) {
+      outcome = 'idle_timeout';
+      void run.stop();
+    }
+    await presenter.finish(outcome, outcome === 'idle_timeout'
+      ? formatDuration(timeoutMs)
+      : failure === undefined ? undefined : truncateUtf8Safe(redactSecrets(failure), 1_500));
     this.log().info('guardian-safe', 'task-end', {
       runId,
       scope,
       engine: engine.kind,
-      terminal,
-      events,
-      durationMs,
-      ...(errorText === undefined ? {} : { errorText }),
-      outputLength: (finalText ?? assistantOutput).trim().length,
+      outcome,
+      durationMs: Date.now() - now,
+      ...(failure === undefined ? {} : { errorText: failure }),
     });
-
-    // Terminal states are already visible on the card; only successful
-    // answers are folded into the next-turn transcript.
-    if (terminal === 'error' && !sawActivity) {
-      // Session-level failures (e.g. dsh rejecting a resume with id
-      // collision) arrive as an error event before any real activity: drop
-      // the stored session binding so the next safe task starts fresh
-      // instead of failing again on the same broken session.
-      this.sessionIds.delete(scope);
-    }
-    if (timedOut || terminal === 'interrupted' || terminal === 'error' || terminal === 'idle_timeout') {
-      return;
-    }
-    const answer = finalText ?? assistantOutput.trim();
-    if (!answer) {
-      this.log().warn('guardian-safe', 'task-empty', { runId, scope });
-      return;
-    }
+    // A session dsh refused before doing any work would refuse the next task too.
+    if (outcome === 'error' && !sawActivity) this.sessionIds.delete(scope);
+    if (outcome !== 'done' || presenter.messages.length === 0) return;
     this.transcripts.set(scope, pushTranscript(transcript, [
       { role: 'user', content: msg.content },
-      { role: 'assistant', content: answer },
+      { role: 'assistant', content: presenter.messages.join('\n\n') },
     ]));
-  }
-
-  private async streamCard(
-    chatId: string,
-    initial: object,
-    producer: (controller: CardStreamController) => Promise<void>,
-    options?: { replyTo?: string },
-  ): Promise<void> {
-    if (!this.channel) return;
-    await this.channel.stream(chatId, { card: { initial, producer } }, options);
   }
 
   private async handleCardAction(event: CardActionEvent): Promise<void> {
@@ -1264,6 +1108,7 @@ export class GuardianService {
             launch,
             provider: route.provider,
             model: route.model,
+            bridgeServer: false,
           }),
           kind: 'sdk',
         };
@@ -1462,29 +1307,18 @@ function safeScopeForAction(event: CardActionEvent): string {
 }
 
 /**
- * Read the dsh default model from the official settings store without
- * importing dsh code (mirrors the bridge's `agent-default-model` namespace).
+ * Read the dsh default model; safe mode must still start when the user's
+ * configuration cannot be parsed.
  */
 function readDshDefaultSelection(
   home: string,
   env: NodeJS.ProcessEnv,
 ): { provider: string; model: string } | undefined {
   try {
-    const file = join(resolveDshHome(home, env), 'settings.yaml');
-    const doc = parse(readFileSync(file, 'utf8')) as Record<string, unknown> | undefined;
-    const value = doc?.['agent-default-model'];
-    if (
-      typeof value === 'object' &&
-      value !== null &&
-      typeof (value as { provider?: unknown }).provider === 'string' &&
-      typeof (value as { model?: unknown }).model === 'string'
-    ) {
-      const selection = value as { provider: string; model: string };
-      return selection.provider.length > 0 && selection.model.length > 0
-        ? selection
-        : undefined;
-    }
-    return undefined;
+    const value = new DshSettingsStore(resolveDshHome(home, env)).effective()['agent-default-model'];
+    return typeof value?.provider === 'string' && typeof value.model === 'string'
+      ? { provider: value.provider, model: value.model }
+      : undefined;
   } catch {
     return undefined;
   }

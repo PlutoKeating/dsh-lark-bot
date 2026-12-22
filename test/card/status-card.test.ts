@@ -14,7 +14,7 @@ describe('renderStatusCard', () => {
       executionMode: 'deep',
       permissionPolicy: 'deny',
       notificationPreference: { target: 'chat-b', events: ['completed', 'approval'], mentionUserIds: ['ou_a'], sinks: [], approvalReminderMs: 600_000 },
-      replyPolicy: { mergeWindowMs: 5_000, maxBatchSize: 3, minIntervalMs: 10_000, dedupeWindowMs: 60_000 },
+      replyPolicy: { whileBusy: 'steer', mergeWindowMs: 5_000, maxBatchSize: 3, minIntervalMs: 10_000, dedupeWindowMs: 60_000 },
       replyPolicyConfigured: true,
       role: 'coder (Coder)',
       metrics: {
@@ -44,8 +44,8 @@ describe('renderStatusCard', () => {
     expect(json).toContain('Execution mode**: `deep`');
     expect(json).toContain('`completed,approval` → `chat-b`');
     expect(json).toContain('回复策略**：自定义 · 合并 5 秒 · 每批 3 · 间隔 10 秒 · 去重 60 秒');
-    expect(json).toContain(
-      '"value":{"cmd":"status-refresh","scope":"chat-a:member:user-1","isolation":"member"}',
+    expect(json).toMatch(
+      /"cmd":"status-refresh","version":"[0-9a-f]{8}","scope":"chat-a:member:user-1","isolation":"member"/,
     );
   });
 

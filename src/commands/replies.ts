@@ -1,6 +1,12 @@
-import type { ReplyPolicy } from '../bot/reply-policy-store.js';
+import { BUSY_MODES, type BusyMode, type ReplyPolicy } from '../bot/reply-policy-store.js';
 import { bilingualMarkdown } from '../card/i18n.js';
 import type { CommandContext } from './index.js';
+
+const BUSY_TEXT: Record<BusyMode, { zh: string; en: string }> = {
+  steer: { zh: '插进当前任务，下一步就能看到', en: 'join the running task before its next step' },
+  queue: { zh: '排队，当前任务结束后处理', en: 'wait until the running task finishes' },
+  interrupt: { zh: '打断当前任务，马上处理新消息', en: 'interrupt the running task and start the new message' },
+};
 
 export async function handleReplies(args: string, ctx: CommandContext): Promise<void> {
   const store = ctx.replyPolicies;
@@ -11,6 +17,12 @@ export async function handleReplies(args: string, ctx: CommandContext): Promise<
   if (tokens[0] === 'default') {
     await store.set(ctx.scope, undefined);
     return reply(ctx, '已恢复默认即时回复与仅 messageId 去重。', 'Restored immediate replies and message-ID-only deduplication.');
+  }
+  if (tokens[0] === 'busy') {
+    const mode = BUSY_MODES.find((candidate) => candidate === tokens[1]);
+    if (!mode || tokens.length > 2) return usage(ctx);
+    await store.set(ctx.scope, { ...store.get(ctx.scope), whileBusy: mode });
+    return reply(ctx, `任务进行中收到消息时：${BUSY_TEXT[mode].zh}。`, `Messages during a task: ${BUSY_TEXT[mode].en}.`);
   }
   if (tokens[0] !== 'set') return usage(ctx);
   const policy = { ...store.get(ctx.scope) };
@@ -42,12 +54,12 @@ async function canManageReplies(ctx: CommandContext): Promise<boolean> {
 
 function describe(policy: ReplyPolicy, configured: boolean, zh: boolean): string {
   return zh
-    ? `回复策略：**${configured ? '自定义' : '默认'}** · 合并 ${String(policy.mergeWindowMs / 1_000)} 秒 · 每批 ${String(policy.maxBatchSize)} 个任务 · 间隔 ${String(policy.minIntervalMs / 1_000)} 秒 · 近似去重 ${String(policy.dedupeWindowMs / 1_000)} 秒。`
-    : `Reply policy: **${configured ? 'custom' : 'default'}** · merge ${String(policy.mergeWindowMs / 1_000)}s · ${String(policy.maxBatchSize)} tasks/batch · interval ${String(policy.minIntervalMs / 1_000)}s · near-dedupe ${String(policy.dedupeWindowMs / 1_000)}s.`;
+    ? `回复策略：**${configured ? '自定义' : '默认'}** · 任务进行中发消息：${BUSY_TEXT[policy.whileBusy].zh} · 合并 ${String(policy.mergeWindowMs / 1_000)} 秒 · 每批 ${String(policy.maxBatchSize)} 个任务 · 间隔 ${String(policy.minIntervalMs / 1_000)} 秒 · 近似去重 ${String(policy.dedupeWindowMs / 1_000)} 秒。`
+    : `Reply policy: **${configured ? 'custom' : 'default'}** · messages during a task ${BUSY_TEXT[policy.whileBusy].en} · merge ${String(policy.mergeWindowMs / 1_000)}s · ${String(policy.maxBatchSize)} tasks/batch · interval ${String(policy.minIntervalMs / 1_000)}s · near-dedupe ${String(policy.dedupeWindowMs / 1_000)}s.`;
 }
 
 async function usage(ctx: CommandContext): Promise<void> {
-  await reply(ctx, '用法：`/replies [show|default|set merge=秒 batch=数量 interval=秒 dedupe=秒]`', 'Usage: `/replies [show|default|set merge=seconds batch=count interval=seconds dedupe=seconds]`');
+  await reply(ctx, '用法：`/replies [show|default|busy steer|queue|interrupt|set merge=秒 batch=数量 interval=秒 dedupe=秒]`', 'Usage: `/replies [show|default|busy steer|queue|interrupt|set merge=seconds batch=count interval=seconds dedupe=seconds]`');
 }
 
 async function reply(ctx: CommandContext, zh: string, en: string): Promise<void> {

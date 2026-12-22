@@ -1,3 +1,4 @@
+import { questionSettledText, settleCard } from '../card/settled-card.js';
 import { renderQuestionCard, type QuestionCardInput, type QuestionKind } from '../card/question-card.js';
 import { log } from '../core/logger.js';
 import type { QuestionRegistry } from '../bot/questions.js';
@@ -26,6 +27,7 @@ export interface AskHandlerDeps {
   questions: QuestionRegistry;
   channel: {
     sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
+    updateCard?(messageId: string, card: object): Promise<void>;
   };
 }
 
@@ -65,10 +67,11 @@ export function buildAskHandler(
     // Abort may have happened after the check above but before listener
     // registration. EventTarget does not replay an already-fired abort.
     if (signal?.aborted) cancel();
+    let messageId: string | undefined;
     try {
       if (signal?.aborted) return { ok: false, error: 'question cancelled' };
       try {
-        const messageId = await deps.channel.sendCard(
+        messageId = await deps.channel.sendCard(
           destination.chatId,
           renderQuestionCard({ ...input, id, actionScope: scope }),
           destination.threadId && destination.messageId
@@ -85,6 +88,7 @@ export function buildAskHandler(
         };
       }
       const answer = await promise;
+      await settleCard(deps.channel, messageId, questionSettledText(payload.question, answer));
       if (answer === undefined) {
         return { ok: false, error: 'question cancelled' };
       }

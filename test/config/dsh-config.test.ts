@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stringify } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_DEFAULT_MODEL_NAMESPACE,
+  DEEPSEEK_ACCOUNT_PROVIDER,
   DEEPSEEK_PROVIDER,
   PIAI_NAMESPACE,
   DshProviderManager,
@@ -48,14 +49,11 @@ async function withHome(run: (root: string, manager: DshProviderManager) => Prom
 describe('DshProviderManager', () => {
   it('keeps the configured default route available when the first catalog refresh fails', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-dsh-offline-'));
-    const settingsFile = join(root, '.dsh', 'settings.yaml');
     await mkdir(join(root, '.dsh'), { recursive: true });
-    await writeFile(settingsFile, stringify({
-      [AGENT_DEFAULT_MODEL_NAMESPACE]: {
-        provider: DEEPSEEK_PROVIDER,
-        model: 'deepseek-v4-flash-vision-exp',
-      },
-    }), { mode: 0o600 });
+    await writeFile(join(root, '.dsh', 'cordis.patch.yml'), stringify([{
+      id: AGENT_DEFAULT_MODEL_NAMESPACE,
+      config: { provider: DEEPSEEK_PROVIDER, model: 'deepseek-v4-flash-vision-exp' },
+    }]));
     const manager = new DshProviderManager({
       home: root,
       env: {},
@@ -93,6 +91,9 @@ describe('DshProviderManager', () => {
       expect(deepseek?.models.map((model) => model.id)).toEqual([
         'catalog-text',
         'catalog-vision',
+        // Models dsh ships are always selectable, whatever the catalog lists.
+        'deepseek-flash',
+        'deepseek-v4-pro',
       ]);
       expect(deepseek?.models[1]?.inputModalities).toEqual(['text', 'image']);
       expect(deepseek?.models[1]?.reasoningEfforts).toEqual(['small', 'large']);
@@ -257,7 +258,10 @@ describe('DshProviderManager', () => {
       };
       raw.providers['acme-gateway']!.models.push({ id: 'vision-preview' });
       raw.providers['acme-gateway']!.models.push({ id: 'extra', input: ['text', 'image'] });
-      await writeFile(join(root, '.dsh', 'settings.yaml'), stringify({ [PIAI_NAMESPACE]: raw }));
+      await writeFile(
+        join(root, '.dsh', 'cordis.patch.yml'),
+        stringify([{ id: PIAI_NAMESPACE, config: raw }]),
+      );
       await manager.removePiAiModel('acme-gateway', 'vision-preview');
 
       settings = await manager.readSettings();
@@ -279,7 +283,7 @@ describe('DshProviderManager', () => {
         inputModalities: ['text', 'image'],
       });
 
-      const settings = await readFile(join(root, '.dsh', 'settings.yaml'), 'utf8');
+      const settings = await readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8');
       expect(settings).toContain('inputModalities:');
       expect(settings).toContain('- image');
       const provider = (await manager.listProviders())[0];
@@ -300,7 +304,7 @@ describe('DshProviderManager', () => {
         inputModalities: undefined,
       });
 
-      const settings = await readFile(join(root, '.dsh', 'settings.yaml'), 'utf8');
+      const settings = await readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8');
       expect(settings).toContain('- image');
       const provider = (await manager.listProviders())[0];
       expect(
@@ -312,21 +316,25 @@ describe('DshProviderManager', () => {
 
   it('persists the selected DeepSeek vision model in the runtime catalog idempotently', async () => {
     await withHome(async (root, manager) => {
-      const settingsFile = join(root, '.dsh', 'settings.yaml');
+      const patchFile = join(root, '.dsh', 'cordis.patch.yml');
       await mkdir(join(root, '.dsh'), { recursive: true });
-      await writeFile(settingsFile, [
+      await writeFile(patchFile, [
         '# keep this deployment comment',
-        'llm-deepseek:',
-        '  baseURL: https://api.deepseek.com',
-        '  models:',
-        '    - id: deepseek-chat',
-        '      description: keep this exotic field # keep text-model inline comment',
-        '    # keep vision list-item comment',
-        '    - id: deepseek-v4-flash-vision-exp # keep vision id comment',
-        '      name: Vision Preview # keep vision field comment',
-        'agent-default-model:',
-        '  provider: deepseek-official',
-        '  model: deepseek-v4-flash-vision-exp',
+        '- id: other-plugin # keep unrelated row comment',
+        '  config:',
+        '    token: !!js process.env.OTHER_TOKEN',
+        '- id: llm-deepseek',
+        '  config:',
+        '    baseURL: https://api.deepseek.com',
+        '    models:',
+        '      - id: deepseek-chat',
+        '        description: keep this exotic field',
+        '      - id: deepseek-v4-flash-vision-exp',
+        '        name: Vision Preview',
+        '- id: agent-default-model',
+        '  config:',
+        '    provider: deepseek-official',
+        '    model: deepseek-v4-flash-vision-exp',
         '',
       ].join('\n'));
 
@@ -336,13 +344,11 @@ describe('DshProviderManager', () => {
         provider: DEEPSEEK_PROVIDER,
         model: 'deepseek-v4-flash-vision-exp',
       });
-      const first = await readFile(settingsFile, 'utf8');
+      const first = await readFile(patchFile, 'utf8');
       expect(first).toContain('# keep this deployment comment');
+      expect(first).toContain('# keep unrelated row comment');
+      expect(first).toContain('token: !!js process.env.OTHER_TOKEN');
       expect(first).toContain('description: keep this exotic field');
-      expect(first).toContain('# keep text-model inline comment');
-      expect(first).toContain('# keep vision list-item comment');
-      expect(first).toContain('# keep vision id comment');
-      expect(first).toContain('# keep vision field comment');
       const settings = await manager.readSettings();
       const models = (settings['llm-deepseek'] as {
         models: Array<Record<string, unknown>>;
@@ -360,7 +366,7 @@ describe('DshProviderManager', () => {
         provider: DEEPSEEK_PROVIDER,
         model: 'deepseek-v4-flash-vision-exp',
       });
-      expect(await readFile(settingsFile, 'utf8')).toBe(first);
+      expect(await readFile(patchFile, 'utf8')).toBe(first);
     });
   });
 
@@ -374,7 +380,7 @@ describe('DshProviderManager', () => {
         provider: 'custom-provider',
         model: 'custom-vision',
       })).toBe(false);
-      await expect(readFile(join(root, '.dsh', 'settings.yaml'), 'utf8')).rejects.toThrow();
+      await expect(readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8')).rejects.toThrow();
     });
   });
 
@@ -424,20 +430,95 @@ describe('DshProviderManager', () => {
     });
   });
 
-  it('stores credentials with 0600 permissions, preserves comments and validates refs', async () => {
+  it('falls back to the model dsh itself starts with when nobody chose a default', async () => {
+    await withHome(async (_root, manager) => {
+      expect(await manager.defaultModelSelection()).toEqual({
+        provider: DEEPSEEK_PROVIDER,
+        model: 'deepseek-flash',
+      });
+    });
+  });
+
+  it('keeps the models dsh ships when adding the first custom one', async () => {
+    await withHome(async (_root, manager) => {
+      await manager.addDeepseekModel({
+        id: 'custom', name: undefined, contextWindow: undefined, maxTokens: undefined,
+      });
+      // A configured list replaces dsh's built-in catalog, so it must repeat it.
+      const { models } = (await manager.readSettings())['llm-deepseek'] as {
+        models: Array<Record<string, unknown>>;
+      };
+      expect(models.map((model) => model.id)).toEqual(['deepseek-flash', 'deepseek-v4-pro', 'custom']);
+      expect(models[0]).toMatchObject({ inputModalities: ['text', 'image'], contextWindow: 1_048_576 });
+    });
+  });
+
+  it('keeps every DeepSeek model removed once the last one is gone', async () => {
+    await withHome(async (_root, manager) => {
+      expect(await manager.removeDeepseekModel('deepseek-flash')).toBe(true);
+      expect(await manager.removeDeepseekModel('deepseek-v4-pro')).toBe(true);
+      // dsh offers nothing for an explicit empty list; the bridge must agree.
+      const deepseek = (await manager.listProviders())[0];
+      expect(deepseek?.models.map((model) => model.id)).toEqual(['catalog-text', 'catalog-vision']);
+    });
+  });
+
+  it('offers the DeepSeek account route only while an account is signed in', async () => {
+    await withHome(async (root, manager) => {
+      expect((await manager.listProviders()).map((provider) => provider.id)).toEqual([DEEPSEEK_PROVIDER]);
+      await mkdir(join(root, '.dsh'), { recursive: true });
+      await writeFile(join(root, '.dsh', '.credentials.yaml'), stringify({
+        version: 1,
+        refs: {},
+        records: { 'deepseek-account-platform/default': { kind: 'oauth' } },
+      }));
+      const account = (await manager.listProviders())
+        .find((provider) => provider.id === DEEPSEEK_ACCOUNT_PROVIDER);
+      expect(account).toMatchObject({ credentialReady: true, managed: false });
+      expect(await manager.resolveModelRoute(`${DEEPSEEK_ACCOUNT_PROVIDER}/deepseek-flash`)).toEqual({
+        provider: DEEPSEEK_ACCOUNT_PROVIDER,
+        model: 'deepseek-flash',
+      });
+      // Account records are not named references.
+      expect(await manager.listCredentialRefs()).toEqual([]);
+    });
+  });
+
+  it('keeps signed-in records when references change', async () => {
+    await withHome(async (root, manager) => {
+      const file = join(root, '.dsh', '.credentials.yaml');
+      const records = { 'deepseek-account-platform/default': { kind: 'oauth', token: 't' } };
+      await mkdir(join(root, '.dsh'), { recursive: true });
+      await writeFile(file, stringify({ version: 1, refs: { OLD_KEY: 'old' }, records }));
+      await manager.setCredential('NEW_KEY', 'new');
+      expect(await manager.removeCredential('OLD_KEY')).toBe(true);
+      expect(await manager.removeCredential('OLD_KEY')).toBe(false);
+      expect(parse(await readFile(file, 'utf8'))).toEqual({ version: 1, refs: { NEW_KEY: 'new' }, records });
+    });
+  });
+
+  it('stores credentials with 0600 permissions, upgrades the flat layout and validates refs', async () => {
     await withHome(async (root, manager) => {
       await manager.setCredential('OPENAI_API_KEY', 'sk-test');
       const file = join(root, '.dsh', '.credentials.yaml');
       const mode = (await stat(file)).mode & 0o777;
       expect(mode).toBe(0o600);
 
-      // a comment above an entry must survive the next patch
+      expect(parse(await readFile(file, 'utf8'))).toEqual({
+        version: 1,
+        refs: { OPENAI_API_KEY: 'sk-test' },
+      });
+
+      // dsh before 0.3 kept references at the top level; the next write nests
+      // them, and a comment above an entry must survive.
       await writeFile(file, '# my key\nOPENAI_API_KEY: sk-test\n', { mode: 0o600 });
       await manager.setCredential('ANOTHER_KEY', 'v2');
       const text = await readFile(file, 'utf8');
       expect(text).toContain('# my key');
-      expect(text).toContain('ANOTHER_KEY: v2');
-      expect(text).toContain('OPENAI_API_KEY: sk-test');
+      expect(parse(text)).toEqual({
+        version: 1,
+        refs: { OPENAI_API_KEY: 'sk-test', ANOTHER_KEY: 'v2' },
+      });
 
       expect(await manager.listCredentialRefs()).toEqual(
         expect.arrayContaining(['OPENAI_API_KEY', 'ANOTHER_KEY']),

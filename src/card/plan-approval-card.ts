@@ -5,10 +5,11 @@ export interface PlanApprovalCardInput {
 
 /** Decision card shown after the complete plan has been sent as markdown. */
 export function renderPlanApprovalCard(input: PlanApprovalCardInput): object {
-  const actionValue = (decision: 'approved' | 'revise') => ({
+  const actionValue = (decision: 'approved' | 'revise', wholeTurn = false) => ({
     cmd: 'plan-submit',
     id: input.id,
     decision,
+    ...(wholeTurn ? { wholeTurn } : {}),
     scope: input.actionScope,
   });
   const body = (locale: CardLocale) => ({
@@ -43,6 +44,17 @@ export function renderPlanApprovalCard(input: PlanApprovalCardInput): object {
                     value: actionValue('approved'),
                     form_action_type: 'submit',
                     name: `approve-${input.id}`,
+                  }],
+                },
+                {
+                  tag: 'column',
+                  width: 'auto',
+                  elements: [{
+                    tag: 'button',
+                    text: { tag: 'plain_text', content: locale === 'zh_cn' ? '✅ 批准，本轮不再问' : '✅ Approve for this whole turn' },
+                    value: actionValue('approved', true),
+                    form_action_type: 'submit',
+                    name: `approve-turn-${input.id}`,
                   }],
                 },
                 {

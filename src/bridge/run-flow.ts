@@ -1,24 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentAdapter, AgentEvent } from '../adapters/types.js';
+import type {
+  AgentAdapter,
+  AgentRun,
+  AgentRunOptions,
+  UserQuestionAnswer,
+  UserQuestionRequest,
+} from '../adapters/types.js';
 import type { ActiveRuns } from '../bot/active-runs.js';
 import { ApprovalRegistry } from '../bot/approvals.js';
 import type { DensityStore } from '../bot/density-store.js';
 import type { RunPolicyStore } from '../bot/run-policy.js';
 import type { QuestionRegistry } from '../bot/questions.js';
 import type { PlanApprovalRegistry } from '../bot/plan-approvals.js';
-import {
-  finalizeIfRunning,
-  initialState,
-  markFinalDeliveryFailed,
-  markIdleTimeout,
-  markInterrupted,
-  reduce,
-  type RunState,
-} from '../card/run-state.js';
-import { renderCard, renderLegacyCard } from '../card/run-renderer.js';
-import { renderSessionRecoveryCard } from '../card/session-recovery-card.js';
 import { bilingualMarkdown } from '../card/i18n.js';
 import { renderApprovalCard } from '../card/approval-card.js';
+import {
+  approvalSettledText,
+  questionSettledText,
+  settleCard,
+  type CardUpdater,
+} from '../card/settled-card.js';
 import { renderQuestionCard } from '../card/question-card.js';
 import { log } from '../core/logger.js';
 import type { SessionStore } from '../session/store.js';
@@ -26,8 +27,11 @@ import type { SessionArchive } from '../session/archive.js';
 import type { RoleDefinition } from '../bot/role-store.js';
 import type { WorkspaceStore } from '../workspace/store.js';
 import type { GitWorktreeManager } from '../workspace/git-worktree.js';
-import type { CardStreamController, StreamingChannel } from './types.js';
-import type { RunCardAnchors } from './run-card-anchors.js';
+import { formatDuration, type ProcessOutcome } from '../card/process-card.js';
+import { redactSecrets, truncateUtf8Safe } from '../config/security.js';
+import type { StreamingChannel } from './types.js';
+import type { ChatBubbles } from './chat-bubbles.js';
+import { RunPresenter } from './run-presenter.js';
 import type { ApprovalOutcome, ApprovalRequest } from '../adapters/types.js';
 import type { QuestionCardInput } from '../card/question-card.js';
 import { archiveSessionDir, classifySessionError } from '../session/heal.js';
@@ -36,15 +40,6 @@ import type { PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import type { ExecutionMode } from '../bot/execution-mode-store.js';
 import { permissionPolicyDenial, policyDenialText } from '../policy/tool-policy.js';
 import { renderChannelContext, type ChannelContext } from './channel-context.js';
-
-/**
- * Pause threshold (ms) after which a non-empty interim text buffer is flushed
- * as an independent Feishu bubble. A high-frequency token stream is folded into
- * one logical message and only closed at a message boundary (tool call /
- * thinking / final_text) or once the stream goes quiet for this window, so a
- * message is never fragmented token-by-token.
- */
-export const INTERIM_BUBBLE_PAUSE_MS = 1200;
 
 export interface RunFlowInput {
   scope: string;
@@ -73,13 +68,8 @@ export interface RunFlowInput {
   plans?: PlanApprovalRegistry;
   densityStore?: DensityStore;
   channel: StreamingChannel;
-  /**
-   * Optional per-chat run-card anchor registry. When present the in-progress
-   * process card is re-anchored to the tail whenever a new user-facing bubble
-   * is delivered to the chat (see `run-card-anchors.ts`); omitted in the
-   * guardian's core-only profile and in tests.
-   */
-  runCardAnchors?: RunCardAnchors;
+  /** Announces messages posted by other parts of the bridge in this chat. */
+  chatBubbles?: ChatBubbles;
   defaultWorkspace: string;
   /** Provider route resolved from `model` (hot-switch support). */
   provider?: string;
@@ -97,11 +87,12 @@ export interface RunFlowInput {
     markdown: string,
     options?: SendOptions,
   ) => Promise<void>;
-  /**
-   * Pause threshold (ms) after which a non-empty interim text buffer is flushed
-   * as an independent bubble (issue #95). Defaults to `INTERIM_BUBBLE_PAUSE_MS`.
-   */
-  interimDebounceMs?: number;
+  /** Silence before a process card appears for work that has shown nothing yet. */
+  cardDelayMs?: number;
+  /** Quote the user's message only on the first output (private chats). */
+  quoteOnce?: boolean;
+  /** Called once the run can be steered. */
+  onStarted?: () => void;
   /** Visible member identity when the group uses member-isolated scopes. */
   scopeOwner?: string;
   /** Trusted peer identities available for an explicit lark_notify handoff. */
@@ -119,17 +110,27 @@ export interface RunFlowInput {
 export type RunBatchOutcome = 'completed' | 'failed' | 'interrupted';
 
 export async function runAgentBatch(input: RunFlowInput): Promise<RunBatchOutcome> {
+  try {
+    return await runBatch(input);
+  } catch (error) {
+    // Nothing was shown yet: the workspace or the adapter could not start.
+    log.fail('run-flow', error, { scope: input.scope });
+    const reason = truncateUtf8Safe(redactSecrets(errorMessage(error)), 1_500);
+    await input.channel.sendMarkdown(
+      input.chatId,
+      bilingualMarkdown(`⚠️ 任务没能启动：${reason}`, `⚠️ The task could not start: ${reason}`),
+      input.replyTo ? { replyTo: input.replyTo } : {},
+    );
+    return 'failed';
+  }
+}
+
+async function runBatch(input: RunFlowInput): Promise<RunBatchOutcome> {
   const replyOptions = input.replyTo ? { replyTo: input.replyTo } : {};
 
-  const activeBefore = input.activeRuns.count(input.scope);
-  if (input.maxConcurrency !== undefined && activeBefore >= input.maxConcurrency) {
-    await input.channel.sendMarkdown(input.chatId, bilingualMarkdown(
-      '当前会话的并行任务数已达上限，请稍后再试或 `/stop` 部分任务。',
-      'This session has reached its parallel-task limit. Try again later or use `/stop` to stop some tasks.',
-    ), {
-      ...replyOptions,
-    });
-    return 'failed';
+  // dsh may have started a turn of its own since the message left the queue.
+  if (input.maxConcurrency !== undefined) {
+    await input.activeRuns.whenBelow(input.scope, input.maxConcurrency);
   }
 
   const requestedCwd = input.workspaceCwd ??
@@ -159,68 +160,26 @@ export async function runAgentBatch(input: RunFlowInput): Promise<RunBatchOutcom
     }) ?? true);
   const sessionId = resuming ? storedSessionId : undefined;
 
-  try {
-    return terminalOutcome(await runAttempt(input, cwd, requestedCwd, sessionId, resuming, replyOptions));
-  } catch (error) {
-    if (resuming && classifySessionError(errorMessage(error)) !== undefined) {
-      // A native-session resume can be rejected by the dsh runtime when its
-      // persisted log no longer matches the live session (e.g. the previous
-      // run was interrupted mid-stream). Fall back to a fresh session so the
-      // user's message is still handled; the scope transcript is replayed.
-      log.warn('run-flow', 'resume-fallback', { scope: input.scope, sessionId });
-      // Self-heal v2: a genuinely corrupt persisted log (seq gap) is archived
-      // so the session list stays clean; the id-collision class only resets
-      // the binding and keeps the history recoverable.
-      if (sessionId !== undefined && classifySessionError(errorMessage(error)) === 'corrupt') {
-        try {
-          const archived = await archiveSessionDir(sessionId);
-          if (archived.archivePath !== undefined) {
-            log.info('session', 'heal-archived', {
-              sessionId,
-              archivePath: archived.archivePath,
-            });
-          }
-        } catch (archiveError) {
-          log.fail('session', 'heal-archive-failed', {
-            sessionId,
-            error: archiveError,
-          });
-        }
-      }
-      input.sessions.clearSession(input.scope, requestedCwd);
-      try {
-        return terminalOutcome(
-          await runAttempt(input, cwd, requestedCwd, undefined, false, replyOptions),
-        );
-      } catch (retryError) {
-        log.fail('run-flow', retryError, {
-          scope: input.scope,
-          step: 'resume-fallback',
-        });
-        await reportRunFailure(input, retryError, replyOptions);
-        return 'failed';
-      }
-    }
-    await reportRunFailure(input, error, replyOptions);
-    return 'failed';
+  let result = await runAttempt(input, cwd, requestedCwd, sessionId, replyOptions);
+  if (result.resumeFailed) {
+    // The persisted dsh session cannot be continued. Its history is replayed
+    // from the bridge's own transcript in a new session.
+    log.warn('run-flow', 'resume-fallback', { scope: input.scope, sessionId });
+    await input.channel.sendMarkdown(input.chatId, bilingualMarkdown(
+      'ℹ️ 之前的 dsh 会话无法继续，已带着聊天记录开了新会话。',
+      'ℹ️ The previous dsh session could not be continued, so a new one was started with the chat history.',
+    ), replyOptions);
+    result = await runAttempt(input, cwd, requestedCwd, undefined, replyOptions);
   }
+  return outcomeOf(result.outcome);
 }
 
-async function reportRunFailure(
-  input: RunFlowInput,
-  error: unknown,
-  replyOptions: Record<string, unknown>,
-): Promise<void> {
-  log.fail('run-flow', error, { scope: input.scope });
-  try {
-    await input.channel.sendMarkdown(
-      input.chatId,
-      bilingualMarkdown(`⚠️ agent 运行失败：${errorMessage(error)}`, `⚠️ Agent run failed: ${errorMessage(error)}`),
-      replyOptions,
-    );
-  } catch {
-    // best effort; the card may already have failed
-  }
+type RunOutcome = Exclude<ProcessOutcome, 'running'>;
+
+interface RunResult {
+  outcome: RunOutcome;
+  /** A resumed session was refused before doing any work, so the turn can be retried. */
+  resumeFailed: boolean;
 }
 
 async function runAttempt(
@@ -228,19 +187,16 @@ async function runAttempt(
   cwd: string,
   workspaceCwd: string,
   sessionId: string | undefined,
-  resuming: boolean,
-  replyOptions: Record<string, unknown>,
-): Promise<Exclude<RunState['terminal'], 'running'>> {
-  // A native-resuming adapter (SDK) already has the conversation persisted in
-  // the dsh session; replaying the transcript would duplicate it and can drift
-  // from the runtime log. Fresh runs (and non-resuming adapters) replay it.
-  const history = resuming ? [] : input.sessions.historyFor(input.scope, workspaceCwd);
+  replyOptions: SendOptions,
+): Promise<RunResult> {
+  // A resumed dsh session already holds the conversation; every other run
+  // replays the bridge's transcript.
+  const history = sessionId !== undefined ? [] : input.sessions.historyFor(input.scope, workspaceCwd);
   const prompt = buildPrompt(history, input.messages, input.role, input.collaborationPeers, input.executionMode ?? 'balanced', input.channelContext);
   const runId = randomUUID();
-
   const run = input.adapter.run({
     runId,
-    runtimeKey: `${input.scope}\0${workspaceCwd ?? ''}`,
+    runtimeKey: `${input.scope}\0${workspaceCwd}`,
     prompt,
     cwd,
     sessionId,
@@ -248,6 +204,7 @@ async function runAttempt(
     model: input.model,
     images: input.images,
     stopGraceMs: input.stopGraceMs,
+    bypassPermissions: () => input.permissionPolicies?.get(input.scope) === 'bypass',
     ...(input.replyTo
       ? {
           origin: {
@@ -258,572 +215,324 @@ async function runAttempt(
           },
         }
       : {}),
+    ...humanInputHandlers(input, runId, replyOptions),
+  });
+  return followRun(input, run, { runId, workspaceCwd, sessionId, replyOptions });
+}
+
+/** Show a turn that dsh started by itself, such as after a background job finished. */
+export async function presentFollowUp(
+  input: RunFlowInput,
+  followUp: { run: AgentRun; sessionId: string; workspaceCwd: string },
+): Promise<RunBatchOutcome> {
+  const { outcome } = await followRun(input, followUp.run, {
+    runId: followUp.run.runId,
+    workspaceCwd: followUp.workspaceCwd,
+    sessionId: followUp.sessionId,
+    replyOptions: input.replyTo ? { replyTo: input.replyTo } : {},
+  });
+  return outcomeOf(outcome);
+}
+
+function humanInputHandlers(
+  input: RunFlowInput,
+  runId: string,
+  sendOptions: SendOptions,
+): Pick<AgentRunOptions, 'onApprovalRequest' | 'onUserQuestion'> {
+  const shared = { channel: input.channel, chatId: input.chatId, scope: input.scope, ownerSessionId: runId, sendOptions };
+  return {
     ...(input.approvals
       ? {
           onApprovalRequest: approvalHandlerFor({
+            ...shared,
             approvals: input.approvals,
-            channel: input.channel,
-            chatId: input.chatId,
-            scope: input.scope,
-            ownerSessionId: runId,
-            sendOptions: replyOptions,
             ...(input.permissionPolicies ? { permissionPolicies: input.permissionPolicies } : {}),
             ...(input.onApprovalWaiting ? { onApprovalWaiting: input.onApprovalWaiting } : {}),
           }),
         }
       : {}),
-  });
-  input.activeRuns.set(input.scope, { runId, workspaceCwd, stop: run.stop });
+    ...(input.questions
+      ? { onUserQuestion: (request) => answerUserQuestions({ ...shared, questions: input.questions }, request) }
+      : {}),
+  };
+}
 
-  const now = Date.now();
-  let state: RunState = {
-    ...initialState,
-    startedAtMs: now,
-    lastActivityMs: now,
-    scopeOwner: input.scopeOwner,
-    actionScope: input.scope,
-    actionRunId: runId,
-  };
-  const stopRequested = { value: false };
-  const timeoutMs = input.runPolicies?.get(input.scope) ?? input.runTimeoutMs ?? 0;
-  let timedOut = false;
-  let assistantOutput = '';
-  let sawActivity = false;
-  let resumeFailure: string | undefined;
-  let activeSessionId = sessionId;
+async function answerUserQuestions(
+  input: Parameters<typeof questionHandlerFor>[0],
+  request: UserQuestionRequest,
+): Promise<UserQuestionAnswer[] | undefined> {
+  const ask = questionHandlerFor(input);
+  const answers: UserQuestionAnswer[] = [];
+  for (const question of request.questions) {
+    const labels = question.options.map((option) => option.label);
+    const details = question.options
+      .filter((option) => option.description)
+      .map((option) => `- **${option.label}**：${option.description!}`);
+    const reply = await ask({
+      id: question.id,
+      kind: labels.length === 0 ? 'text' : question.multiSelect ? 'multi' : 'single',
+      question: [question.question, ...details].join('\n'),
+      ...(labels.length === 0 ? {} : { options: labels }),
+    }, request.signal);
+    if (reply === undefined) return undefined;
+    const given = Array.isArray(reply) ? reply : [reply];
+    const custom = given.filter((answer) => !labels.includes(answer)).join('\n');
+    answers.push({
+      id: question.id,
+      selected: given.filter((answer) => labels.includes(answer)),
+      ...(custom ? { custom } : {}),
+    });
+  }
+  return answers;
+}
+
+async function followRun(
+  input: RunFlowInput,
+  run: AgentRun,
+  options: { runId: string; workspaceCwd: string; sessionId: string | undefined; replyOptions: SendOptions },
+): Promise<RunResult> {
+  const { runId, workspaceCwd, replyOptions } = options;
+  const resuming = options.sessionId !== undefined;
+  const userMessages = [...input.messages];
+  let activeSessionId = options.sessionId;
   let activeModel = modelRoute(input.provider, input.model);
-  const density = input.densityStore?.get(input.scope) ?? 'standard';
+  const generation = input.sessions.generation(input.scope, workspaceCwd);
+  /** A conversation the user cleared during the run must not come back. */
+  const cleared = (): boolean => input.sessions.generation(input.scope, workspaceCwd) !== generation;
+  let sawActivity = false;
+  let outcome: RunOutcome = 'done';
+  let failure: string | undefined;
+
+  input.activeRuns.set(input.scope, {
+    runId,
+    workspaceCwd,
+    sessionId: () => activeSessionId,
+    stop: run.stop,
+    ...(run.steer ? { steer: run.steer } : {}),
+  });
+  input.onStarted?.();
+  const presenter = new RunPresenter({
+    channel: input.channel,
+    chatId: input.chatId,
+    scope: input.scope,
+    runId,
+    density: () => input.densityStore?.get(input.scope) ?? 'standard',
+    sendOptions: replyOptions,
+    ...(input.quoteOnce ? { quoteOnce: true } : {}),
+    ...(input.scopeOwner ? { owner: input.scopeOwner } : {}),
+    ...(input.cardDelayMs === undefined ? {} : { cardDelayMs: input.cardDelayMs }),
+    ...(input.deliverFinalReply
+      ? {
+          deliverFinal: (markdown, sendOptions) =>
+            input.deliverFinalReply!(input.scope, input.chatId, markdown, sendOptions),
+        }
+      : {}),
+  });
+  const stopWatchingChat = input.chatBubbles?.onBubble(input.chatId, () => presenter.covered());
+
   let checkpointKey = '';
-  const emitCheckpoint = async (value: Parameters<NonNullable<RunFlowInput['onCheckpoint']>>[0]): Promise<void> => {
-    try {
-      await input.onCheckpoint?.(value);
-    } catch (error) {
-      // Checkpoint persistence is observability, not execution control. A
-      // transient disk failure must not abandon a live adapter run; the
-      // already-durable running receipt will be reconciled after restart.
-      log.warn('run-flow', 'checkpoint-failed', {
-        scope: input.scope,
-        runId,
-        stage: value.stage,
-        error,
-      });
-    }
-  };
   const checkpoint = async (
-    stage: 'thinking' | 'tool' | 'responding' | 'finalizing',
+    stage: 'starting' | 'thinking' | 'tool' | 'responding' | 'finalizing',
     detail?: string,
   ): Promise<void> => {
     const key = `${stage}:${detail ?? ''}:${activeSessionId ?? ''}`;
     if (key === checkpointKey) return;
     checkpointKey = key;
-    await emitCheckpoint({
-      runId,
-      stage,
-      ...(detail ? { detail } : {}),
-      ...(activeSessionId ? { nativeSessionId: activeSessionId } : {}),
-    });
+    try {
+      await input.onCheckpoint?.({
+        runId,
+        stage,
+        ...(detail ? { detail } : {}),
+        ...(activeSessionId ? { nativeSessionId: activeSessionId } : {}),
+      });
+    } catch (error) {
+      // The ledger observes runs; a failed write must not end a live one.
+      log.warn('run-flow', 'checkpoint-failed', { scope: input.scope, runId, stage, error });
+    }
+  };
+
+  const waitingForHuman = (): boolean =>
+    [runId, activeSessionId].some((owner) => owner !== undefined && Boolean(
+      input.approvals?.pendingCount(input.scope, owner) ||
+      input.questions?.pendingCount(input.scope, owner) ||
+      input.plans?.pendingCount(input.scope, owner),
+    ));
+  const timeoutMs = input.runPolicies?.get(input.scope) ?? input.runTimeoutMs ?? 0;
+  const watchdog = new IdleWatchdog(timeoutMs, waitingForHuman);
+  const rearm = (owner: string | undefined): void => {
+    if (owner === runId || owner === activeSessionId) watchdog.touch();
+  };
+  const unsubscribe = [
+    input.questions?.onSettled(input.scope, rearm),
+    input.plans?.onSettled(input.scope, rearm),
+    input.approvals?.onSettled(input.scope, rearm),
+  ];
+
+  const consume = async (): Promise<void> => {
+    for await (const event of run.events) {
+      if (watchdog.expired) return;
+      watchdog.touch();
+      if (event.type === 'system' && event.sessionId) {
+        activeSessionId = event.sessionId;
+        activeModel = modelRoute(input.provider, event.model ?? input.model);
+        if (!cleared()) input.sessions.set(input.scope, event.sessionId, workspaceCwd);
+        await checkpoint('starting');
+        continue;
+      }
+      if (event.type === 'done') {
+        outcome = event.terminationReason === 'interrupted'
+          ? 'interrupted'
+          : event.terminationReason === 'timeout' ? 'idle_timeout' : 'done';
+        return;
+      }
+      if (event.type === 'error') {
+        outcome = event.terminationReason === 'interrupted'
+          ? 'interrupted'
+          : event.terminationReason === 'timeout' ? 'idle_timeout' : 'error';
+        failure = event.message;
+        return;
+      }
+      sawActivity = true;
+      if (event.type === 'steered') userMessages.push(event.text);
+      if (event.type === 'thinking') await checkpoint('thinking');
+      if (event.type === 'text' || event.type === 'final_text') await checkpoint('responding');
+      if (event.type === 'tool_use') {
+        await checkpoint('tool', event.name);
+        if (activeSessionId !== undefined) {
+          input.approvals?.recordToolCall(activeSessionId, event.id, event.input);
+        }
+      }
+      if (event.type === 'usage' && !cleared()) {
+        const { type: _type, costUsd: _costUsd, ...usage } = event;
+        input.sessions.recordUsage(input.scope, workspaceCwd, usage);
+      }
+      if (event.type === 'context_usage' && activeSessionId !== undefined && activeModel !== undefined && !cleared()) {
+        input.sessions.recordContextUsage(input.scope, workspaceCwd, {
+          usedTokens: event.usedTokens,
+          contextWindow: event.contextWindow,
+          sessionId: activeSessionId,
+          model: activeModel,
+        });
+      }
+      presenter.handle(event);
+    }
   };
 
   try {
-    await emitCheckpoint({
-      runId,
-      stage: 'starting',
-      ...(sessionId ? { nativeSessionId: sessionId } : {}),
-    });
-    const produceCard = async (
-      controller: CardStreamController,
-      renderer: typeof renderCard,
-    ): Promise<void> => {
-        const safeUpdate = async (): Promise<void> => {
-          try {
-            await controller.update(renderer(state, density, Date.now()));
-          } catch (error) {
-            log.warn('run-flow', 'card-update-failed', { scope: input.scope, error });
-          }
-        };
-        // Let an interim message bubble move the in-progress card to the tail of
-        // the conversation so the user does not have to scroll up to confirm the
-        // task is still running. Guard on `state.terminal === 'running'` so the
-        // final answer (sent after finalization) never pulls the card below it.
-        const unregisterReanchor = input.runCardAnchors?.register(input.chatId, async () => {
-          if (state.terminal !== 'running') return;
-          try {
-            await controller.update(renderer(state, density, Date.now()));
-            if (typeof controller.reanchor === 'function') await controller.reanchor();
-          } catch (error) {
-            log.warn('run-flow', 'card-reanchor-failed', { scope: input.scope, error });
-          }
-        });
-        const showResumeRecovery = async (error: unknown): Promise<void> => {
-          if (classifySessionError(errorMessage(error)) === undefined) throw error;
-          resumeFailure = errorMessage(error);
-          try {
-            await controller.update(renderSessionRecoveryCard());
-          } catch (updateError) {
-            log.warn('run-flow', 'resume-recovery-card-failed', {
-              scope: input.scope,
-              error: updateError,
-            });
-          }
-        };
-        let timeoutTimer: NodeJS.Timeout | undefined;
-        let armTimeout: (() => void) | undefined;
-        const ticker = setInterval(() => {
-          void controller.update(renderer(state, density, Date.now())).catch(() => {
-            // The card may already be closed; the event loop still owns the
-            // final state transition below.
-          });
-        }, 5_000);
-        ticker.unref?.();
-        // Interim text bubbles (issue #95): the agent's streaming text is folded
-        // into one "logical message" and emitted as an independent Feishu bubble
-        // at each message boundary (tool call / thinking / final_text) or once
-        // the stream goes quiet beyond the pause threshold. `buffered` holds
-        // the current message; `delivered` records what was already shown so
-        // the final answer only sends the as-yet-unsent tail (never a duplicate).
-        const interim = { buffered: '', delivered: '' };
-        let interimTimer: NodeJS.Timeout | undefined;
-        const clearInterimTimer = (): void => {
-          if (interimTimer !== undefined) {
-            clearTimeout(interimTimer);
-            interimTimer = undefined;
-          }
-        };
-        const flushInterim = async (): Promise<void> => {
-          clearInterimTimer();
-          // Never emit a bubble once the run has left "running" (an error,
-          // an interruption, or the terminal transition), otherwise a straggler
-          // pause-timer callback would duplicate text already sent as the
-          // final answer.
-          if (timedOut || state.terminal !== 'running') return;
-          if (interim.buffered === '') return;
-          const text = interim.buffered;
-          interim.buffered = '';
-          interim.delivered += text;
-          try {
-            await input.channel.sendMarkdown(input.chatId, text, replyOptions);
-          } catch (error) {
-            log.warn('run-flow', 'interim-bubble-failed', {
-              scope: input.scope,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        };
-        const schedulePauseFlush = (): void => {
-          clearInterimTimer();
-          if (timedOut || state.terminal !== 'running') return;
-          interimTimer = setTimeout(() => {
-            interimTimer = undefined;
-            void flushInterim();
-          }, input.interimDebounceMs ?? INTERIM_BUBBLE_PAUSE_MS);
-          interimTimer.unref?.();
-        };
-        const consume = async (): Promise<void> => {
-          for await (const event of run.events) {
-            if (timedOut) return;
-            if (
-              resuming &&
-              !sawActivity &&
-              event.type === 'error' &&
-              event.terminationReason === 'failed' &&
-              classifySessionError(event.message) !== undefined
-            ) {
-              await showResumeRecovery(event.message);
-              return;
-            }
-            state = applyEvent(state, event, stopRequested);
-            state = { ...state, lastActivityMs: Date.now() };
-            // Self-heal: a broken-session error must not destroy the log. Only
-            // genuinely corrupt logs (seq gap / unparsable) are archived; the
-            // id-collision class just resets the chat mapping and keeps the
-            // persisted history recoverable. A native-session resume failure
-            // before any activity is left to the resume-fallback in
-            // `runAgentBatch` (fresh-session retry) so the user's message is
-            // still handled — it is not consumed here.
-            const healKind =
-              event.type === 'error' && event.terminationReason === 'failed'
-                ? classifySessionError(event.message)
-                : undefined;
-            if (
-              event.type === 'error' &&
-              event.terminationReason === 'failed' &&
-              healKind !== undefined &&
-              !(resuming && !sawActivity)
-            ) {
-              const brokenId = input.sessions.getRaw(input.scope, workspaceCwd)?.sessionId;
-              if (brokenId !== undefined) {
-                let archivePath: string | undefined;
-                if (healKind === 'corrupt') {
-                  try {
-                    const archived = await archiveSessionDir(brokenId);
-                    archivePath = archived.archivePath;
-                    if (archivePath !== undefined) {
-                      log.info('session', 'heal-archived', {
-                        sessionId: brokenId,
-                        archivePath,
-                      });
-                    }
-                  } catch (error) {
-                    log.fail('session', 'heal-archive-failed', {
-                      sessionId: brokenId,
-                      error,
-                    });
-                  }
-                }
-                input.sessions.clearSession(input.scope, workspaceCwd);
-                await input.channel.sendMarkdown(
-                  input.chatId,
-                  healKind === 'corrupt'
-                    ? bilingualMarkdown(
-                        `⚠️ 会话记录损坏，已归档并重置（归档：\`${archivePath ?? '归档失败'}\`）。请重新发送你的消息。`,
-                        `⚠️ The session record was corrupt, so it was archived and reset (archive: \`${archivePath ?? 'archive failed'}\`). Please send your message again.`,
-                      )
-                    : bilingualMarkdown(
-                        '⚠️ 会话状态异常，已重置会话映射（历史日志保留，未删除）。请重新发送你的消息。',
-                        '⚠️ The session state was invalid, so its binding was reset. History was preserved. Please send your message again.',
-                      ),
-                  { ...replyOptions },
-                );
-                void run.stop();
-                return;
-              }
-            }
-            if (event.type === 'final_text') {
-              assistantOutput = event.content;
-              // `final_text` is the complete answer for its segment and subsumes
-              // any deltas already buffered. Drop the buffer (it is delivered
-              // once via the final remaining tail) rather than emit a duplicate
-              // bubble for it.
-              clearInterimTimer();
-              interim.buffered = '';
-            } else if (event.type === 'text') {
-              assistantOutput += event.delta;
-              interim.buffered += event.delta;
-              schedulePauseFlush();
-            }
-            if (
-              event.type === 'thinking' ||
-              event.type === 'tool_use' ||
-              event.type === 'tool_result'
-            ) {
-              // A message boundary: the text emitted before the tool call /
-              // thinking block is a complete agent message — close it as its own
-              // bubble (a no-op when nothing was buffered).
-              await flushInterim();
-            }
-            if (event.type === 'system' && event.sessionId) {
-              activeSessionId = event.sessionId;
-              activeModel = modelRoute(input.provider, event.model ?? input.model);
-              input.sessions.set(input.scope, event.sessionId, workspaceCwd);
-            }
-            if (event.type === 'thinking') await checkpoint('thinking');
-            if (event.type === 'tool_use') await checkpoint('tool', event.name);
-            if (event.type === 'text' || event.type === 'final_text') await checkpoint('responding');
-            if (event.type === 'tool_use' && activeSessionId !== undefined) {
-              input.approvals?.recordToolCall(activeSessionId, event.id, event.input);
-            }
-            if (event.type === 'usage') {
-              input.sessions.recordUsage(input.scope, workspaceCwd, {
-                ...(event.inputTokens === undefined ? {} : { inputTokens: event.inputTokens }),
-                ...(event.outputTokens === undefined ? {} : { outputTokens: event.outputTokens }),
-                ...(event.cacheReadTokens === undefined
-                  ? {}
-                  : { cacheReadTokens: event.cacheReadTokens }),
-                ...(event.cacheWriteTokens === undefined
-                  ? {}
-                  : { cacheWriteTokens: event.cacheWriteTokens }),
-              });
-            } else if (event.type === 'context_usage') {
-              if (activeSessionId !== undefined && activeModel !== undefined) {
-                input.sessions.recordContextUsage(input.scope, workspaceCwd, {
-                  usedTokens: event.usedTokens,
-                  contextWindow: event.contextWindow,
-                  sessionId: activeSessionId,
-                  model: activeModel,
-                });
-              }
-            }
-            if (event.type !== 'system' && event.type !== 'error') {
-              sawActivity = true;
-            }
-            // Every agent event counts as activity: restart the idle window so
-            // a long but responsive run is never killed by the wall clock.
-            armTimeout?.();
-            await safeUpdate();
-          }
-        };
-        const consumeWithResumeRecovery = async (): Promise<void> => {
-          try {
-            await consume();
-          } catch (error) {
-            if (
-              resuming &&
-              !sawActivity &&
-              classifySessionError(errorMessage(error)) !== undefined
-            ) {
-              await showResumeRecovery(error);
-              return;
-            }
-            if (state.terminal === 'running') {
-              state = applyEvent(state, {
-                type: 'error',
-                message: errorMessage(error),
-                terminationReason: 'failed',
-              }, stopRequested);
-              state = { ...state, lastActivityMs: Date.now() };
-              await safeUpdate();
-            }
-            throw error;
-          }
-        };
-
-        // Idle watchdog: armed once, then re-armed on every agent event (and
-        // after a human decision card is answered). Only a run that goes silent for
-        // the configured window is stopped — active work is never cut short.
-        const timeoutPromise =
-          timeoutMs > 0
-            ? new Promise<void>((resolve) => {
-                armTimeout = (): void => {
-                  if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-                  timeoutTimer = setTimeout(() => {
-                    if (timedOut) return;
-                    if (
-                      (activeSessionId !== undefined &&
-                        input.questions?.pendingCount(input.scope, activeSessionId)) ||
-                      (activeSessionId !== undefined &&
-                        input.plans?.pendingCount(input.scope, activeSessionId))
-                      || input.approvals?.pendingCount(input.scope, runId)
-                      || (activeSessionId !== undefined &&
-                        input.approvals?.pendingCount(input.scope, activeSessionId))
-                    ) {
-                      // A question, plan, or tool approval is awaiting the user: keep the task
-                      // alive; the onSettled handler re-arms once answered.
-                      armTimeout?.();
-                      return;
-                    }
-                    timedOut = true;
-                    void run.stop();
-                    resolve();
-                  }, timeoutMs);
-                };
-                armTimeout();
-              })
-            : undefined;
-        // The user answered a card: restart a full idle window so time spent
-        // waiting for input never eats into the next stretch of work.
-        const rearmAfterHumanInput = (): void => {
-          if (timedOut) return;
-          if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-          armTimeout?.();
-        };
-        const unsubscribeQuestion = timeoutPromise
-          ? input.questions?.onSettled(input.scope, (settledSessionId) => {
-              if (settledSessionId === activeSessionId) rearmAfterHumanInput();
-            })
-          : undefined;
-        const unsubscribePlan = timeoutPromise
-          ? input.plans?.onSettled(input.scope, (settledSessionId) => {
-              if (settledSessionId === activeSessionId) rearmAfterHumanInput();
-            })
-          : undefined;
-        const unsubscribeApproval = timeoutPromise
-          ? input.approvals?.onSettled(input.scope, (settledSessionId) => {
-              if (settledSessionId === runId || settledSessionId === activeSessionId) rearmAfterHumanInput();
-            })
-          : undefined;
-
-        try {
-          if (timeoutPromise) {
-            await Promise.race([consumeWithResumeRecovery(), timeoutPromise]);
-          } else {
-            await consumeWithResumeRecovery();
-          }
-
-          if (resumeFailure !== undefined) return;
-
-          state = timedOut
-            ? markIdleTimeout(state, timeoutMs / 60_000)
-            : finalizeIfRunning(state);
-          await safeUpdate();
-          await checkpoint('finalizing');
-          // The final answer is only the tail not already delivered as an
-          // interim bubble; `delivered` is always a prefix of the accumulated
-          // output, so this never duplicates the interim bubbles (issue #95).
-          const delivered = interim.delivered;
-          const remaining = delivered === ''
-            ? assistantOutput
-            : assistantOutput.startsWith(delivered)
-              ? assistantOutput.slice(delivered.length)
-              : '';
-          if (state.terminal === 'done' && remaining.trim() !== '') {
-            try {
-              await (input.deliverFinalReply
-                ? input.deliverFinalReply(input.scope, input.chatId, remaining, { ...replyOptions })
-                : input.channel.sendMarkdown(input.chatId, remaining, { ...replyOptions }));
-            } catch (error) {
-              const message = errorMessage(error);
-              log.fail('run-flow', error, { scope: input.scope, step: 'final-answer' });
-              state = markFinalDeliveryFailed(state, message, remaining);
-              await safeUpdate();
-            }
-          }
-        } finally {
-          clearInterval(ticker);
-          clearInterimTimer();
-          if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-          unsubscribeQuestion?.();
-          unsubscribePlan?.();
-          unsubscribeApproval?.();
-          unregisterReanchor?.();
-        }
-    };
-    let producerStarted = false;
-    let producerCompleted = false;
-    const streamWith = async (renderer: typeof renderCard): Promise<void> => {
-      await input.channel.streamCard(
-        input.chatId,
-        renderer(state, density),
-        async (controller) => {
-          producerStarted = true;
-          await produceCard(controller, renderer);
-          producerCompleted = true;
-        },
-        replyOptions,
-      );
-    };
+    await checkpoint('starting');
     try {
-      await streamWith(renderCard);
+      await Promise.race([consume(), watchdog.expiry]);
     } catch (error) {
-      if (producerStarted && !producerCompleted) throw error;
-      if (producerCompleted) {
-        log.warn('run-flow', 'card-stream-finalize-failed', { scope: input.scope, error });
-      } else {
-        log.warn('run-flow', 'native-card-fallback', { scope: input.scope, error });
+      outcome = 'error';
+      failure = errorMessage(error);
+    }
+    if (watchdog.expired) {
+      outcome = 'idle_timeout';
+      void run.stop();
+    }
+    const heal = outcome === 'error' && failure !== undefined ? classifySessionError(failure) : undefined;
+    if (heal !== undefined) {
+      const archivePath = heal === 'corrupt' && activeSessionId !== undefined
+        ? await archiveBrokenSession(activeSessionId)
+        : undefined;
+      if (!cleared()) input.sessions.clearSession(input.scope, workspaceCwd);
+      if (resuming && !sawActivity) {
+        await presenter.discard();
+        return { outcome: 'error', resumeFailed: true };
       }
-      if (!producerStarted) {
-        try {
-          await streamWith(renderLegacyCard);
-        } catch (fallbackError) {
-          log.warn('run-flow', 'legacy-card-failed', { scope: input.scope, error: fallbackError });
-          if (producerStarted && !producerCompleted) throw fallbackError;
-          if (!producerStarted) {
-            await produceCard({ update: async () => {} }, renderLegacyCard);
-          }
-        }
-      }
+      const [zhArchive, enArchive] = archivePath === undefined
+        ? ['', '']
+        : [`，原记录归档在 \`${archivePath}\``, `; the old record is archived at \`${archivePath}\``];
+      presenter.say(bilingualMarkdown(
+        `ℹ️ dsh 会话记录异常，已重置${zhArchive}。再发一次消息会带着聊天记录开新会话。`,
+        `ℹ️ The dsh session record was invalid and has been reset${enArchive}. Send your message again to continue in a new session with the chat history.`,
+      ));
     }
-    if (resumeFailure !== undefined) {
-      throw new Error(resumeFailure);
-    }
-    // SDK adapters surface session-level failures (e.g. a resume rejected by
-    // dsh's persistence layer with "id collision") as an error EVENT rather
-    // than a thrown error. When we were resuming a native session and the run
-    // failed before any real activity, the persisted session itself is
-    // unusable: throw so the caller clears the binding and retries with a
-    // fresh session instead of leaving the user with a hard failure card.
-    if (
-      resuming &&
-      state.terminal === 'error' &&
-      !sawActivity &&
-      classifySessionError(state.errorMsg ?? '') !== undefined
-    ) {
-      throw new Error(state.errorMsg ?? 'native session resume failed');
-    }
-    input.sessions.recordExchange(input.scope, workspaceCwd, input.messages, assistantOutput, {
-      ...(input.retention === undefined ? {} : { retention: input.retention }),
-      ...(input.archiver
-        ? {
-            onArchive: (overflow) =>
-              input.archiver!.archive({
-                scope: input.scope,
-                cwd: workspaceCwd,
-                messages: overflow,
-                source: 'retention',
-              }).then(() => pruneArchives(input, workspaceCwd)),
-          }
-        : {}),
-    });
-  } catch (error) {
-    const runErrorText = errorMessage(error);
-    const healKind = classifySessionError(runErrorText);
-    // A failed native-session resume (thrown above when `resuming` and no
-    // activity yet) must propagate so `runAgentBatch` clears the binding and
-    // retries with a fresh session — do not swallow it here.
-    if (resuming && !sawActivity && healKind !== undefined) {
-      log.warn('run-flow', 'resume-attempt-failed', { scope: input.scope, runId });
-      throw error;
-    }
-    if (state.terminal === 'running') state = markInterrupted(state);
-    log.fail('run-flow', error, { scope: input.scope, runId });
-    if (healKind !== undefined) {
-      const brokenSessionId = input.sessions.getRaw(input.scope, workspaceCwd)?.sessionId;
-      if (brokenSessionId !== undefined) {
-        let archivePath: string | undefined;
-        if (healKind === 'corrupt') {
-          try {
-            const archived = await archiveSessionDir(brokenSessionId);
-            archivePath = archived.archivePath;
-            if (archivePath !== undefined) {
-              log.info('session', 'heal-archived', {
-                sessionId: brokenSessionId,
-                archivePath,
-              });
+    if (outcome === 'error') log.fail('run-flow', new Error(failure ?? 'run failed'), { scope: input.scope, runId });
+    await checkpoint('finalizing');
+    await presenter.finish(outcome, outcome === 'idle_timeout'
+      ? formatDuration(timeoutMs)
+      : failure === undefined ? undefined : truncateUtf8Safe(redactSecrets(failure), 1_500));
+    if (!cleared()) input.sessions.recordExchange(
+      input.scope,
+      workspaceCwd,
+      userMessages,
+      presenter.messages.join('\n\n'),
+      {
+        ...(input.retention === undefined ? {} : { retention: input.retention }),
+        ...(input.archiver
+          ? {
+              onArchive: (overflow) =>
+                input.archiver!.archive({
+                  scope: input.scope,
+                  cwd: workspaceCwd,
+                  messages: overflow,
+                  source: 'retention',
+                }).then(() => pruneArchives(input, workspaceCwd)),
             }
-          } catch (archiveError) {
-            log.fail('session', 'heal-archive-failed', {
-              sessionId: brokenSessionId,
-              error: archiveError,
-            });
-          }
-        }
-        input.sessions.clearSession(input.scope, workspaceCwd);
-        await input.channel.sendMarkdown(
-          input.chatId,
-          healKind === 'corrupt'
-            ? bilingualMarkdown(
-                `⚠️ 会话记录损坏，已归档并重置（归档：\`${archivePath ?? '归档失败'}\`）。请重新发送你的消息。`,
-                `⚠️ The session record was corrupt, so it was archived and reset (archive: \`${archivePath ?? 'archive failed'}\`). Please send your message again.`,
-              )
-            : bilingualMarkdown(
-                '⚠️ 会话状态异常，已重置会话映射（历史日志保留，未删除）。请重新发送你的消息。',
-                '⚠️ The session state was invalid, so its binding was reset. History was preserved. Please send your message again.',
-              ),
-          { ...replyOptions },
-        );
-        return 'error';
-      }
-    }
-    try {
-      await input.channel.sendMarkdown(input.chatId, bilingualMarkdown(`⚠️ agent 运行失败：${runErrorText}`, `⚠️ Agent run failed: ${runErrorText}`), {
-        ...replyOptions,
-      });
-    } catch {
-      // best effort; the card may already have failed
-    }
-    return 'error';
+          : {}),
+      },
+    );
+    return { outcome, resumeFailed: false };
   } finally {
+    watchdog.stop();
+    stopWatchingChat?.();
+    for (const off of unsubscribe) off?.();
     input.activeRuns.delete(input.scope, runId);
-    if (input.approvals) {
-      input.approvals.settleSession(input.scope, runId, 'cancelled');
-      if (activeSessionId !== undefined) {
-        input.approvals.settleSession(input.scope, activeSessionId, 'cancelled');
-        input.approvals.clearToolCalls(activeSessionId);
-      }
+    for (const owner of [runId, activeSessionId]) {
+      if (owner === undefined) continue;
+      input.approvals?.settleSession(input.scope, owner, 'cancelled');
+      input.questions?.settleSession(input.scope, owner);
+      input.plans?.settleSession(input.scope, owner);
     }
-    if (input.questions && activeSessionId !== undefined) {
-      input.questions.settleSession(input.scope, activeSessionId);
-    }
-    if (input.plans && activeSessionId !== undefined) {
-      input.plans.settleSession(input.scope, activeSessionId);
-    }
+    if (activeSessionId !== undefined) input.approvals?.clearToolCalls(activeSessionId);
   }
-  return state.terminal === 'running' ? 'interrupted' : state.terminal;
 }
 
-function terminalOutcome(terminal: Exclude<RunState['terminal'], 'running'>): RunBatchOutcome {
-  if (terminal === 'done') return 'completed';
-  if (terminal === 'interrupted' || terminal === 'idle_timeout') return 'interrupted';
-  return 'failed';
+/** Expires after a stretch without agent events, except while a person has to decide something. */
+export class IdleWatchdog {
+  expired = false;
+  readonly expiry: Promise<void>;
+  private resolve!: () => void;
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(
+    private readonly timeoutMs: number,
+    private readonly waitingForHuman: () => boolean = () => false,
+  ) {
+    this.expiry = new Promise((resolve) => { this.resolve = resolve; });
+    this.touch();
+  }
+
+  touch(): void {
+    if (this.timeoutMs <= 0 || this.expired) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      if (this.waitingForHuman()) return this.touch();
+      this.expired = true;
+      this.resolve();
+    }, this.timeoutMs);
+  }
+
+  stop(): void {
+    clearTimeout(this.timer);
+  }
+}
+
+async function archiveBrokenSession(sessionId: string): Promise<string | undefined> {
+  try {
+    const { archivePath } = await archiveSessionDir(sessionId);
+    if (archivePath !== undefined) log.info('session', 'heal-archived', { sessionId, archivePath });
+    return archivePath;
+  } catch (error) {
+    log.fail('session', error, { step: 'heal-archive', sessionId });
+    return undefined;
+  }
+}
+
+function outcomeOf(outcome: RunOutcome): RunBatchOutcome {
+  if (outcome === 'done') return 'completed';
+  return outcome === 'error' ? 'failed' : 'interrupted';
 }
 
 function modelRoute(provider: string | undefined, model: string | undefined): string | undefined {
@@ -860,7 +569,7 @@ export function approvalHandlerFor(
         markdown: string,
         options?: SendOptions,
       ) => Promise<void>;
-    };
+    } & CardUpdater;
     chatId: string;
     scope: string;
     ownerSessionId?: string;
@@ -871,7 +580,7 @@ export function approvalHandlerFor(
 ): (request: ApprovalRequest) => Promise<ApprovalOutcome> {
   return async (request) => {
     const policy = input.permissionPolicies?.get(input.scope) ?? 'ask';
-    if (policy === 'allow') return 'allowed-once';
+    if (policy === 'allow' || policy === 'bypass') return 'allowed-once';
     if (policy === 'deny') {
       const denial = permissionPolicyDenial(input.scope, request.toolName);
       try {
@@ -895,8 +604,9 @@ export function approvalHandlerFor(
       callId: request.callId ?? request.id,
     };
     const promise = input.approvals.register(input.scope, cardRequest, input.ownerSessionId);
+    let messageId: string | undefined;
     try {
-      await input.channel.sendCard(
+      messageId = await input.channel.sendCard(
         input.chatId,
         renderApprovalCard({
           id: cardRequest.id,
@@ -915,11 +625,14 @@ export function approvalHandlerFor(
       return 'cancelled';
     }
     const cancelReminder = input.onApprovalWaiting?.(input.scope, cardRequest.toolName);
+    let outcome: ApprovalOutcome;
     try {
-      return await promise;
+      outcome = await promise;
     } finally {
       cancelReminder?.();
     }
+    await settleCard(input.channel, messageId, approvalSettledText(request.toolName, request.toolInput, outcome));
+    return outcome;
   };
 }
 
@@ -933,14 +646,14 @@ export function questionHandlerFor(
         card: object,
         options?: SendOptions,
       ) => Promise<string | undefined>;
-    };
+    } & CardUpdater;
     chatId: string;
     scope: string;
     ownerSessionId?: string;
     sendOptions?: SendOptions;
   },
-): (question: QuestionCardInput) => Promise<string | string[] | undefined> {
-  return async (question) => {
+): (question: QuestionCardInput, signal?: AbortSignal) => Promise<string | string[] | undefined> {
+  return async (question, signal) => {
     if (!input.questions || !input.channel.sendCard) return undefined;
     const { id, promise } = input.questions.register(input.scope, {
       kind: question.kind,
@@ -948,8 +661,9 @@ export function questionHandlerFor(
       ...(question.options === undefined ? {} : { options: question.options }),
       ...(question.placeholder === undefined ? {} : { placeholder: question.placeholder }),
     }, input.ownerSessionId);
+    let messageId: string | undefined;
     try {
-      const messageId = await input.channel.sendCard(
+      messageId = await input.channel.sendCard(
         input.chatId,
         renderQuestionCard({ ...question, id, actionScope: input.scope }),
         input.sendOptions,
@@ -960,7 +674,10 @@ export function questionHandlerFor(
       input.questions.cancel(input.scope, id);
       return undefined;
     }
-    return promise;
+    signal?.addEventListener('abort', () => input.questions!.cancel(input.scope, id), { once: true });
+    const answer = await promise;
+    await settleCard(input.channel, messageId, questionSettledText(question.question, answer));
+    return answer;
   };
 }
 
@@ -1002,7 +719,7 @@ function renderExecutionModePreamble(mode: ExecutionMode): string {
   return [
     `[Execution mode: ${mode}]`,
     guidance,
-    'Do not bypass safety, permission, or plan-approval requirements, and do not expand the user-requested scope.',
+    'The mode changes neither the permission rules nor the scope the user asked for.',
   ].join('\n');
 }
 
@@ -1035,21 +752,6 @@ function renderRolePreamble(role: RoleDefinition): string {
     'Stay in this role for the whole turn unless the user explicitly changes it.',
   );
   return lines.join('\n');
-}
-
-function applyEvent(
-  state: RunState,
-  event: AgentEvent,
-  stopRequested: { value: boolean },
-): RunState {
-  if (event.type === 'done' && event.terminationReason === 'interrupted') {
-    stopRequested.value = true;
-    return markInterrupted(state);
-  }
-  if (event.type === 'error' && event.terminationReason === 'timeout') {
-    return markIdleTimeout(state, 0);
-  }
-  return reduce(state, event);
 }
 
 function errorMessage(error: unknown): string {

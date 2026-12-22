@@ -1,7 +1,4 @@
-import type { SettingsScope } from '@deepseek-ai/dsh-client-runtime/client';
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client';
-import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client';
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client';
+import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 export const SETTINGS_NAMESPACE = 'dsh-lark-bot';
@@ -14,7 +11,8 @@ type SettingKey =
   | 'model'
   | 'scopeConcurrency'
   | 'adapter'
-  | 'notificationDefault';
+  | 'notificationDefault'
+  | 'permissionDefault';
 
 export interface SettingsField {
   key: SettingKey;
@@ -31,8 +29,9 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
   { key: 'workspace', label: '默认项目文件夹 / Workspace', help: '新会话默认打开的本机项目目录，例如 /Users/me/project。', timing: '新会话生效（保存后自动重连）' },
   { key: 'model', label: '默认模型 / Model', help: '新任务使用的 provider/model 路由。', timing: '保存后热更新，下一任务生效' },
   { key: 'scopeConcurrency', label: '并行任务数 / Parallel tasks', help: '每个飞书会话同时运行的任务数，建议 1–4。', timing: '保存后立即生效于新任务' },
-  { key: 'adapter', label: '运行方式 / Runtime mode', help: '一般选择 sdk；只有连接现有 dsh Web 会话时选择 web。', timing: '保存后自动重连生效' },
+  { key: 'adapter', label: '运行方式 / Runtime mode', help: '一般选择 sdk。', timing: '保存后自动重连生效' },
   { key: 'notificationDefault', label: '默认提醒 / Notifications', help: '会话未单独设置时，是否主动提醒完成、失败和审批。', timing: '保存后立即生效于新提醒' },
+  { key: 'permissionDefault', label: '默认权限 / Permissions', help: '全部放行：所有命令直接执行，不审批，也不受文件沙箱限制。飞书里的 /permission 设置优先于这里。', timing: '保存后自动重连生效' },
 ] as const;
 
 export const DIAGNOSTIC_SHORTCUTS = [
@@ -48,6 +47,7 @@ export interface BrowserSettings {
   scopeConcurrency?: number;
   adapter?: 'sdk' | 'acp' | 'headless' | 'web';
   notificationDefault?: 'off' | 'completed' | 'all';
+  permissionDefault?: 'ask' | 'allow' | 'deny' | 'bypass';
 }
 
 type SettingsDraft = Partial<Record<SettingKey, string>>;
@@ -81,6 +81,7 @@ export function draftFrom(value: BrowserSettings | undefined): SettingsDraft {
     scopeConcurrency: value?.scopeConcurrency === undefined ? '' : String(value.scopeConcurrency),
     adapter: value?.adapter ?? 'sdk',
     notificationDefault: value?.notificationDefault ?? 'off',
+    permissionDefault: value?.permissionDefault ?? 'ask',
   };
 }
 
@@ -88,7 +89,6 @@ export interface BrowserDiagnosticSnapshot {
   status: 'loading' | 'ready' | 'unavailable';
   value: BrowserSettings | undefined;
   writable: boolean;
-  mode: 'host' | 'memory';
 }
 
 /** A direct, secret-free Web diagnosis; Feishu commands remain the deep fallback. */
@@ -98,10 +98,10 @@ export function buildWebDiagnostic(snapshot: BrowserDiagnosticSnapshot): string 
   }
   const value = snapshot.value ?? {};
   const findings: string[] = [];
-  if (!value.appId) findings.push('未检测到 App ID，请先填写飞书/Lark 应用 ID。');
+  if (!value.appId) findings.push('这里没有填写 App ID；已扫码绑定时可以留空，否则请填写飞书/Lark 应用 ID。');
   if (!value.workspace) findings.push('未设置默认项目文件夹；新任务可能无法进入预期项目。');
   if (!value.model) findings.push('未设置默认模型；将继承 dsh/profile 默认值。');
-  if (snapshot.mode === 'memory' || !snapshot.writable) {
+  if (!snapshot.writable) {
     findings.push('当前是远端只读视图；修改设置需打开运行 dsh 的本机 Web。');
   }
   if (findings.length === 0) {
@@ -115,8 +115,8 @@ export function canSaveSnapshot(snapshot: Pick<BrowserDiagnosticSnapshot, 'statu
 }
 
 export async function saveSettingsDraft(
-  scope: Pick<SettingsScope<BrowserSettings>, 'set' | 'unset'>,
-  snapshot: Pick<ReturnType<SettingsScope<BrowserSettings>['getSnapshot']>, 'value' | 'user'>,
+  scope: Pick<ConfigForm<BrowserSettings>, 'mutate'>,
+  snapshot: Pick<ConfigFormSnapshot<BrowserSettings>, 'value' | 'user' | 'revision'>,
   draft: SettingsDraft,
 ): Promise<void> {
   const normalized = normalizeSettingsDraft(draft);
@@ -124,18 +124,22 @@ export async function saveSettingsDraft(
   const user = snapshot.user && typeof snapshot.user === 'object'
     ? snapshot.user as Record<string, unknown>
     : {};
+  const ops: Parameters<ConfigForm<BrowserSettings>['mutate']>[0][number][] = [];
   for (const field of SETTINGS_FIELDS) {
     if (field.secret && normalized[field.key] === undefined) continue;
     const next = normalized[field.key];
     if (next === undefined) {
-      if (field.key in user) await scope.unset(field.key);
+      if (field.key in user) ops.push({ op: 'unset', path: [field.key] });
     } else if (field.secret || current[field.key] !== next) {
-      await scope.set(field.key, next);
+      ops.push({ op: 'set', path: [field.key], value: next as string | number });
     }
+  }
+  if (ops.length > 0 && !await scope.mutate(ops, snapshot.revision)) {
+    throw new Error('dsh 没有接受这次修改：设置可能已在别处更新，请核对后重试。');
   }
 }
 
-function SettingsCard({ scope }: { scope: SettingsScope<BrowserSettings> }) {
+function SettingsCard({ scope, view }: { scope: ConfigForm<BrowserSettings>; view?: 'page' | 'summary' }) {
   const snapshot = useSyncExternalStore(scope.subscribe, scope.getSnapshot);
   const [draft, setDraft] = useState<SettingsDraft>(() => draftFrom(snapshot.value));
   const [message, setMessage] = useState('');
@@ -146,6 +150,7 @@ function SettingsCard({ scope }: { scope: SettingsScope<BrowserSettings> }) {
     setDraft(draftFrom(snapshot.value));
   }, [snapshot.value]);
 
+  if (view === 'summary') return <>飞书 / Lark 机器人的应用、工作目录、模型与提醒</>;
   if (snapshot.status !== 'ready') return null;
 
   const update = (key: SettingKey, value: string) => {
@@ -182,8 +187,9 @@ function SettingsCard({ scope }: { scope: SettingsScope<BrowserSettings> }) {
         <TextField field={SETTINGS_FIELDS[3]!} value={draft.workspace ?? ''} placeholder="/Users/me/project" onChange={update} />
         <TextField field={SETTINGS_FIELDS[4]!} value={draft.model ?? ''} placeholder="provider/model" onChange={update} />
         <TextField field={SETTINGS_FIELDS[5]!} value={draft.scopeConcurrency ?? ''} placeholder="2" inputMode="numeric" onChange={update} />
-        <SelectField field={SETTINGS_FIELDS[6]!} value={draft.adapter ?? 'sdk'} options={[['sdk', 'SDK（推荐）'], ['web', 'dsh Web 会话'], ['acp', 'ACP'], ['headless', '命令行兼容']]} onChange={update} />
+        <SelectField field={SETTINGS_FIELDS[6]!} value={draft.adapter ?? 'sdk'} options={[['sdk', 'SDK（推荐）'], ['acp', 'ACP'], ['headless', '命令行兼容']]} onChange={update} />
         <SelectField field={SETTINGS_FIELDS[7]!} value={draft.notificationDefault ?? 'off'} options={[['off', '关闭（默认）'], ['completed', '完成与失败'], ['all', '完成、失败和审批']]} onChange={update} />
+        <SelectField field={SETTINGS_FIELDS[8]!} value={draft.permissionDefault ?? 'ask'} options={[['ask', '每次询问（默认）'], ['allow', '自动放行工具'], ['deny', '直接拒绝'], ['bypass', '⚠️ 全部放行']]} onChange={update} />
       </div>
 
       <div style={styles.actions}>
@@ -286,14 +292,27 @@ const styles = {
   message: { fontSize: 13 },
 } as const;
 
-/** dsh browser-half entry: register one card under the matching Host namespace. */
-export const inject = ['slots', 'settingsScope'];
+interface BrowserContext {
+  configForms: {
+    get<T>(entryId: string): ConfigForm<T>;
+    whileServed(entryIds: readonly string[], register: () => () => void): () => void;
+  };
+  slots: {
+    inject(name: string, install: () => () => void): () => void;
+    register(options: object, component: typeof SettingsCard): () => void;
+  };
+  effect(install: () => () => void): void;
+}
 
-export function apply(ctx: ClientContext): void {
-  const scope = ctx.settingsScope.bind<BrowserSettings>({ namespace: SETTINGS_NAMESPACE });
-  ctx.slots.inject('settings.plugin.item', () => ctx.slots.register({
-    name: 'settings.plugin.item',
-    key: SETTINGS_NAMESPACE,
-    inject: () => ({ scope }),
-  }, SettingsCard));
+/** dsh browser-half entry: the bundle's configuration on the Plugins page. */
+export const inject = ['slots', 'configForms'];
+
+export function apply(ctx: BrowserContext): void {
+  const scope = ctx.configForms.get<BrowserSettings>(SETTINGS_NAMESPACE);
+  ctx.effect(() => ctx.configForms.whileServed([SETTINGS_NAMESPACE], () =>
+    ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+      name: 'plugins.bundle.config',
+      key: SETTINGS_NAMESPACE,
+      inject: () => ({ scope }),
+    }, SettingsCard))));
 }

@@ -10,7 +10,7 @@ import { resolveDshHome } from '../../config/dsh-runtime.js';
 import { loadRuntimeEnv } from '../../config/env.js';
 import { ConfigStore } from '../../config/profile-store.js';
 import { readGuardianUnit } from '../../guardian/install.js';
-import { channelHealthLabel, readHeartbeat } from '../../guardian/heartbeat.js';
+import { channelHealthLabel, heartbeatAgeMs, isHeartbeatFresh, readHeartbeat } from '../../guardian/heartbeat.js';
 import { readInstalledPackage } from '../../upgrade/detect.js';
 import { loadUpgradeState, upgradeStatePath } from '../../upgrade/state.js';
 import { compareVersions, fetchNpmLatestVersionOnce } from '../../upgrade/versions.js';
@@ -125,6 +125,7 @@ export async function runDoctorChecks(
   } catch (error) {
     lines.push(`service: ⚠️ 状态检查失败（${error instanceof Error ? error.message : String(error)}）`);
   }
+  let engineStartedAt: string | undefined;
   try {
     // Channel readiness snapshot (issue #108): the engine heartbeat now also
     // carries the WebSocket lifecycle, so doctor can tell "engine alive" apart
@@ -132,8 +133,14 @@ export async function runDoctorChecks(
     const heartbeat = await readHeartbeat(
       paths.profilePath(env.guardianBridgeProfile, 'guardian', 'heartbeat.json'),
     );
-    lines.push(`channel: ${channelHealthLabel(heartbeat?.channel)}`);
-    if (heartbeat?.channel && !heartbeat.channel.ready) {
+    engineStartedAt = heartbeat?.startedAt;
+    const running = isHeartbeatFresh(heartbeat, env.guardianStaleMs);
+    if (heartbeat && !running) {
+      lines.push(`channel: ⚠️ 引擎没有在运行（最后一次心跳在 ${String(Math.round(heartbeatAgeMs(heartbeat) / 60_000))} 分钟前）`);
+    } else {
+      lines.push(`channel: ${channelHealthLabel(heartbeat?.channel)}`);
+    }
+    if (running && heartbeat?.channel && !heartbeat.channel.ready) {
       lines.push(
         'channel: ⚠️ 引擎进程存活但通道未就绪（半开/重连/失败）；请检查网络路由或重启 managed engine',
       );
@@ -143,7 +150,9 @@ export async function runDoctorChecks(
   }
   try {
     const state = await loadUpgradeState(upgradeStatePath(env.home));
-    if (state?.lastUpgrade.pendingRestart === true) {
+    const restarted = engineStartedAt !== undefined && state !== undefined &&
+      Date.parse(engineStartedAt) > Date.parse(state.lastUpgrade.at);
+    if (state?.lastUpgrade.pendingRestart === true && !restarted) {
       lines.push(
         'upgrade: 上次升级未自动重启（如尚未重启，请重启 dsh profile 以加载新版本）。',
       );

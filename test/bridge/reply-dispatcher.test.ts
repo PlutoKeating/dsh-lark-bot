@@ -7,7 +7,7 @@ describe('ReplyDispatcher', () => {
   it('keeps compatibility mode immediate with the original reply anchor', async () => {
     const send = vi.fn().mockResolvedValue(undefined);
     const dispatcher = new ReplyDispatcher({
-      policies: { get: () => ({ mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 }) },
+      policies: { get: () => ({ whileBusy: 'steer', mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 }) },
       send,
     });
     await dispatcher.deliver('chat-a', 'chat-a', 'answer', { replyTo: 'm1' });
@@ -18,7 +18,7 @@ describe('ReplyDispatcher', () => {
     vi.useFakeTimers();
     const send = vi.fn().mockResolvedValue(undefined);
     const dispatcher = new ReplyDispatcher({
-      policies: { get: () => ({ mergeWindowMs: 1_000, maxBatchSize: 2, minIntervalMs: 5_000, dedupeWindowMs: 0 }) },
+      policies: { get: () => ({ whileBusy: 'steer', mergeWindowMs: 1_000, maxBatchSize: 2, minIntervalMs: 5_000, dedupeWindowMs: 0 }) },
       send,
     });
     const deliveries = [
@@ -41,7 +41,7 @@ describe('ReplyDispatcher', () => {
   it('rejects only the affected batch when delivery fails', async () => {
     vi.useFakeTimers();
     const dispatcher = new ReplyDispatcher({
-      policies: { get: () => ({ mergeWindowMs: 10, maxBatchSize: 2, minIntervalMs: 0, dedupeWindowMs: 0 }) },
+      policies: { get: () => ({ whileBusy: 'steer', mergeWindowMs: 10, maxBatchSize: 2, minIntervalMs: 0, dedupeWindowMs: 0 }) },
       send: vi.fn().mockRejectedValue(new Error('offline')),
     });
     const delivery = dispatcher.deliver('chat-a', 'chat-a', 'answer', { replyTo: 'm1' });
@@ -54,7 +54,7 @@ describe('ReplyDispatcher', () => {
     vi.useFakeTimers();
     const send = vi.fn().mockResolvedValue(undefined);
     const dispatcher = new ReplyDispatcher({
-      policies: { get: () => ({ mergeWindowMs: 10, maxBatchSize: 3, minIntervalMs: 20, dedupeWindowMs: 0 }) },
+      policies: { get: () => ({ whileBusy: 'steer', mergeWindowMs: 10, maxBatchSize: 3, minIntervalMs: 20, dedupeWindowMs: 0 }) },
       send,
     });
     const first = dispatcher.deliver('chat-a', 'chat-a', 'thread one', { replyTo: 'm1', threadId: 't1' });

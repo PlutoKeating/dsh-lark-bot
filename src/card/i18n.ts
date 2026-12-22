@@ -147,6 +147,10 @@ function localizeNode(
   for (const [key, zhValue] of Object.entries(zhRecord)) {
     const enValue = enRecord[key];
     if (key === 'content' && typeof zhValue === 'string' && typeof enValue === 'string') {
+      if (zhValue === enValue) {
+        merged.content = zhValue;
+        continue;
+      }
       merged.content = bilingualFallback ? bilingualMarkdown(zhValue, enValue) : zhValue;
       merged.i18n_content = { zh_cn: zhValue, en_us: enValue };
       continue;

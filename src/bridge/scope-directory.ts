@@ -9,6 +9,8 @@ export interface ScopeEntry {
   /** Latest inbound message that can anchor an outbound reply in this scope. */
   messageId?: string;
   chatMode?: 'p2p' | 'group' | 'topic';
+  /** The person behind a private chat; bot-menu events name only them. */
+  userId?: string;
   lastSeenAt: string;
 }
 
@@ -48,16 +50,19 @@ export class ScopeDirectory {
     threadId: string | undefined,
     chatMode?: 'p2p' | 'group' | 'topic',
     messageId?: string,
+    userId?: string,
   ): void {
     const existing = this.data.entries[scope];
     const resolvedChatMode = chatMode ?? existing?.chatMode;
     const anchorMessageId = messageId ?? existing?.messageId;
+    const privateUser = resolvedChatMode === 'p2p' ? userId ?? existing?.userId : undefined;
     this.data.entries[scope] = {
       scope,
       chatId,
       threadId: threadId ?? existing?.threadId,
       ...(anchorMessageId ? { messageId: anchorMessageId } : {}),
       ...(resolvedChatMode ? { chatMode: resolvedChatMode } : {}),
+      ...(privateUser ? { userId: privateUser } : {}),
       lastSeenAt: new Date().toISOString(),
     };
     this.schedulePersist();
@@ -103,6 +108,11 @@ export class ScopeDirectory {
   entry(scope: string): ScopeEntry | undefined {
     const value = this.data.entries[scope];
     return value ? structuredClone(value) : undefined;
+  }
+
+  privateChatOf(userId: string): ScopeEntry | undefined {
+    const entry = Object.values(this.data.entries).find((candidate) => candidate.userId === userId);
+    return entry ? { ...entry } : undefined;
   }
 
   /** Most recently active destination, used for narrowly scoped service notices. */

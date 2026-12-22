@@ -8,11 +8,11 @@ import {
   resolveOwnPackage,
 } from '../../../src/adapters/dsh/own-package.js';
 import {
-  isSdkProfileReady,
-  SDK_SERVER_PACKAGE,
-  SDK_SERVER_VERSION,
+  DEFAULT_SDK_PROFILE,
+  ensureSdkProfile,
+  isSdkManagedProfileCurrent,
+  sdkProfileRoot,
 } from '../../../src/adapters/dsh/sdk-runtime.js';
-import { sdkProfileRoot } from '../../../src/adapters/dsh/sdk-runtime.js';
 
 const tempDirs: string[] = [];
 
@@ -99,67 +99,33 @@ describe('ownPackageInfo', () => {
 });
 
 describe('runtime profile package link readiness', () => {
-  it('rejects a broken link target (the /home regression)', async () => {
+  /** A current profile whose bridge link is replaced by one to `target`. */
+  async function profileLinkedTo(target: string): Promise<string> {
     const home = await mkdtemp(join(tmpdir(), 'dsh-link-'));
     tempDirs.push(home);
-    const profileRoot = sdkProfileRoot(home, 'dsh-lark');
-    const nodeModules = join(profileRoot, 'node_modules');
-    await mkdir(nodeModules, { recursive: true });
-    // Simulate the bug: node_modules/dsh-lark-bot points at a directory
-    // without a matching package.json (e.g. the filesystem root).
-    await symlink('/home', join(nodeModules, 'dsh-lark-bot'), 'dir');
+    expect(await ensureSdkProfile({ home })).toEqual({ ok: true, created: true });
+    const profileRoot = sdkProfileRoot(home, DEFAULT_SDK_PROFILE);
+    const link = join(profileRoot, 'node_modules', ownPackageInfo().name);
+    await rm(link);
+    await symlink(target, link, 'dir');
+    return profileRoot;
+  }
 
-    expect(isSdkProfileReady(profileRoot)).toBe(false);
+  it('rejects a broken link target (the /home regression)', async () => {
+    expect(isSdkManagedProfileCurrent(await profileLinkedTo('/home'))).toBe(false);
   });
 
   it('accepts a link whose target is the real package', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'dsh-link-'));
-    tempDirs.push(home);
-    const profileRoot = sdkProfileRoot(home, 'dsh-lark');
-    const nodeModules = join(profileRoot, 'node_modules');
-    await mkdir(nodeModules, { recursive: true });
-    await symlink(ownPackageInfo().root, join(nodeModules, 'dsh-lark-bot'), 'dir');
-    await writeFile(join(profileRoot, 'package.json'), '{}', 'utf8');
-    await writeFile(join(profileRoot, 'cordis.yml'), '[]\n', 'utf8');
-    await writeFile(join(profileRoot, 'cordis.patch.yml'), '[]\n', 'utf8');
-    await mkdir(join(nodeModules, '@deepseek-ai', 'dsh-sdk-jsonrpc-server'), {
-      recursive: true,
-    });
-    await writeFile(
-      join(nodeModules, SDK_SERVER_PACKAGE, 'package.json'),
-      JSON.stringify({ name: SDK_SERVER_PACKAGE, version: SDK_SERVER_VERSION }),
-    );
-
-    expect(isSdkProfileReady(profileRoot)).toBe(true);
+    expect(isSdkManagedProfileCurrent(await profileLinkedTo(ownPackageInfo().root))).toBe(true);
   });
 
-  it('rejects a stale link to an older copy with the same name and patch', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'dsh-link-'));
+  it('rejects a stale link to an older copy with the same name', async () => {
     const staleRoot = await mkdtemp(join(tmpdir(), 'dsh-link-stale-'));
-    tempDirs.push(home, staleRoot);
+    tempDirs.push(staleRoot);
     await writeFile(
       join(staleRoot, 'package.json'),
-      JSON.stringify({
-        name: 'dsh-lark-bot',
-        version: '0.9.0',
-        dsh: { bundle: { patch: './cordis.patch.yml' } },
-      }),
+      JSON.stringify({ name: ownPackageInfo().name, version: '0.9.0' }),
     );
-    const profileRoot = sdkProfileRoot(home, 'dsh-lark');
-    const nodeModules = join(profileRoot, 'node_modules');
-    await mkdir(nodeModules, { recursive: true });
-    await symlink(staleRoot, join(nodeModules, 'dsh-lark-bot'), 'dir');
-    await writeFile(join(profileRoot, 'package.json'), '{}', 'utf8');
-    await writeFile(join(profileRoot, 'cordis.yml'), '[]\n', 'utf8');
-    await writeFile(join(profileRoot, 'cordis.patch.yml'), '[]\n', 'utf8');
-    await mkdir(join(nodeModules, '@deepseek-ai', 'dsh-sdk-jsonrpc-server'), {
-      recursive: true,
-    });
-    await writeFile(
-      join(nodeModules, SDK_SERVER_PACKAGE, 'package.json'),
-      JSON.stringify({ name: SDK_SERVER_PACKAGE, version: SDK_SERVER_VERSION }),
-    );
-
-    expect(isSdkProfileReady(profileRoot)).toBe(false);
+    expect(isSdkManagedProfileCurrent(await profileLinkedTo(staleRoot))).toBe(false);
   });
 });

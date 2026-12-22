@@ -34,7 +34,7 @@ function formatFromExtension(path: string): 'png' | 'jpeg' | 'webp' | 'gif' | un
  * admission simply keeps its own limit semantics.
  *
  * @param path - image file to inspect / rewrite (extension drives output format).
- * @param maxDimension - target long-edge bound in px; non-positive disables scaling.
+ * @param maxDimension - target long-edge bound in px.
  * @returns the path actually holding the image (unchanged when nothing scaled).
  */
 export async function downscaleImageIfNeeded(

@@ -6,6 +6,7 @@ export interface CommandDefinition {
 }
 
 export const COMMAND_CATALOG: readonly CommandDefinition[] = [
+  { names: ['/menu'], area: 'operations', zh: '打开控制台卡片（直接发「菜单」也可以）', en: 'open the console card (sending “menu” works too)' },
   { names: ['/new', '/reset'], area: 'session', zh: '开始新会话', en: 'start a new session' },
   { names: ['/newg'], area: 'session', zh: '`<群名>` — 新建群聊并开始独立会话', en: '`<name>` — create a group and start an independent session' },
   { names: ['/cd'], area: 'workspace', zh: '`<path>` — 切换到该目录的独立会话', en: '`<path>` — switch to that directory’s independent session' },
@@ -16,17 +17,16 @@ export const COMMAND_CATALOG: readonly CommandDefinition[] = [
   { names: ['/upgrade'], area: 'operations', zh: '检查并确认机器人自更新（管理员）', en: 'check and confirm a bot self-update (admin)' },
   { names: ['/doctor'], area: 'operations', zh: '生成脱敏诊断包（管理员）', en: 'generate a redacted diagnostic bundle (admin)' },
   { names: ['/resume'], area: 'session', zh: '查看当前会话最近上下文', en: 'show recent context for this session' },
-  { names: ['/session'], area: 'session', zh: '`[current|bind <sessionId>]` — 显式绑定 DSH session', en: '`[current|bind <sessionId>]` — explicitly bind a DSH session' },
   { names: ['/stop'], area: 'operations', zh: '终止当前 scope 的任务', en: 'stop tasks in the current scope' },
   { names: ['/timeout'], area: 'operations', zh: '`[N|off|default]` — 查看或设置空闲超时', en: '`[N|off|default]` — view or set idle timeout' },
   { names: ['/concurrency'], area: 'operations', zh: '`[N|default]` — 查看或设置 scope 并行数', en: '`[N|default]` — view or set scope concurrency' },
-  { names: ['/permission'], area: 'policy', zh: '`[ask|allow|deny] [scope]` — 工具权限策略', en: '`[ask|allow|deny] [scope]` — tool permission policy' },
+  { names: ['/permission'], area: 'policy', zh: '`[ask|allow|deny|bypass|default] [global|scope]` — 权限；`bypass` 全部放行（设置需管理员）', en: '`[ask|allow|deny|bypass|default] [global|scope]` — permissions; `bypass` turns every check off (admin to set)' },
   { names: ['/isolation'], area: 'policy', zh: '`[group|topic|member]` — 群会话隔离（设置需管理员）', en: '`[group|topic|member]` — group isolation (admin to set)' },
   { names: ['/role'], area: 'configuration', zh: '`list|show|set|clear|save|remove …` — 管理角色', en: '`list|show|set|clear|save|remove …` — manage roles' },
   { names: ['/notify'], area: 'communication', zh: '`<scope|chatId> <text>` / `list` — 跨会话通知（发送需管理员）', en: '`<scope|chatId> <text>` / `list` — cross-session notification (admin to send)' },
   { names: ['/notifications'], area: 'communication', zh: '`[show|off|on …]` — scope 提醒策略（支持 `sinks=`）', en: '`[show|off|on …]` — scope notification policy (supports `sinks=`)' },
   { names: ['/channels'], area: 'configuration', zh: '`list|show|add|remove|enable|disable …` — 管理出站通知渠道（管理员）', en: '`list|show|add|remove|enable|disable …` — manage outbound notification channels (admin)' },
-  { names: ['/replies'], area: 'communication', zh: '`[show|default|set …]` — 回复合并、频率与去重', en: '`[show|default|set …]` — reply batching, rate, and deduplication' },
+  { names: ['/replies'], area: 'communication', zh: '`[show|default|busy steer|queue|interrupt|set …]` — 任务进行中的消息如何处理，以及回复合并、频率与去重', en: '`[show|default|busy steer|queue|interrupt|set …]` — messages sent during a task, plus reply batching, rate, and deduplication' },
   { names: ['/retention'], area: 'session', zh: '`[N|default]` — 会话保留条数', en: '`[N|default]` — retained live-message count' },
   { names: ['/archive'], area: 'session', zh: '`[note]|send|list|clean …` — 管理归档', en: '`[note]|send|list|clean …` — manage archives' },
   { names: ['/density'], area: 'configuration', zh: '`[compact|standard|detailed]` — 卡片密度', en: '`[compact|standard|detailed]` — card density' },

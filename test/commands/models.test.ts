@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 import { describe, expect, it, vi } from 'vitest';
 import { ModelStore } from '../../src/bot/model-store.js';
 import { WizardStore } from '../../src/bot/wizard-store.js';
@@ -118,9 +119,11 @@ describe('model slash commands', () => {
       expect(lastReply(ctx)).toContain('agent-default-model');
       expect(preferenceSaved).toEqual(['deepseek-v4-pro']);
 
-      const settings = await readFile(join(root, '.dsh', 'settings.yaml'), 'utf8');
-      expect(settings).toContain('agent-default-model');
-      expect(settings).toContain('deepseek-v4-pro');
+      const settings = await readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8');
+      expect(parse(settings)).toEqual([{
+        id: 'agent-default-model',
+        config: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+      }]);
     });
   });
 
@@ -130,6 +133,8 @@ describe('model slash commands', () => {
       const text = lastReply(ctx);
       expect(text).toContain('deepseek-official');
       expect(text).toContain('deepseek-v4-flash');
+      // Nobody chose a default yet: this is the one dsh itself starts with.
+      expect(text).toContain('dsh 默认模型：`deepseek-flash`（provider `deepseek-official`）');
     });
   });
 
@@ -156,7 +161,7 @@ describe('model slash commands', () => {
       expect(lastReply(ctx)).toContain('--model');
 
       await handleModel('add deepseek-official deepseek-r1 --name DeepSeek-R1', ctx);
-      const settings = await readFile(join(root, '.dsh', 'settings.yaml'), 'utf8');
+      const settings = await readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8');
       expect(settings).toContain('deepseek-r1');
       expect(lastReply(ctx)).toContain('已添加模型');
 
@@ -164,7 +169,7 @@ describe('model slash commands', () => {
         'add deepseek-official custom-vision --input-modalities text,image',
         ctx,
       );
-      const updated = await readFile(join(root, '.dsh', 'settings.yaml'), 'utf8');
+      const updated = await readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8');
       expect(updated).toContain('inputModalities:');
       expect(updated).toContain('- image');
     });

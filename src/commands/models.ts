@@ -195,10 +195,10 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
     if (sub === 'add') {
       if (providerId === DEEPSEEK_PROVIDER) {
         await ctx.dshConfig.addDeepseekModel(deepseekModelInput({ id, flags }));
-        await reply(ctx, `已添加模型：\`${providerId}\` → \`${id}\`（settings.yaml 已更新，下一请求生效）。`, `Added model \`${providerId}\` → \`${id}\`. settings.yaml was updated; the next request will use it.`);
+        await reply(ctx, `已添加模型：\`${providerId}\` → \`${id}\`（dsh 配置已更新，下一请求生效）。`, `Added model \`${providerId}\` → \`${id}\`. The dsh configuration was updated; the next request will use it.`);
       } else {
         await ctx.dshConfig.addPiAiModel(providerId, deepseekModelInput({ id, flags }));
-        await reply(ctx, `已添加模型：\`${providerId}\` → \`${id}\`（settings.yaml 已更新，下一请求生效）。`, `Added model \`${providerId}\` → \`${id}\`. settings.yaml was updated; the next request will use it.`);
+        await reply(ctx, `已添加模型：\`${providerId}\` → \`${id}\`（dsh 配置已更新，下一请求生效）。`, `Added model \`${providerId}\` → \`${id}\`. The dsh configuration was updated; the next request will use it.`);
       }
     } else if (providerId === DEEPSEEK_PROVIDER) {
       const removed = await ctx.dshConfig.removeDeepseekModel(id);
@@ -353,7 +353,7 @@ export async function handleProvider(args: string, ctx: CommandContext): Promise
       return;
     }
     const removed = await ctx.dshConfig.removePiAiProvider(id);
-    await reply(ctx, removed ? `已删除 provider：\`${id}\`（settings.yaml 已更新）。` : `未找到 provider：\`${id}\`。`, removed ? `Removed provider \`${id}\`; settings.yaml was updated.` : `Provider not found: \`${id}\`.`);
+    await reply(ctx, removed ? `已删除 provider：\`${id}\`（dsh 配置已更新）。` : `未找到 provider：\`${id}\`。`, removed ? `Removed provider \`${id}\`; the dsh configuration was updated.` : `Provider not found: \`${id}\`.`);
     return;
   }
 

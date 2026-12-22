@@ -30,8 +30,8 @@ ${renderSkillCommandIndex()}
 ## Operational surfaces
 
 - Installation and lifecycle: \`setup\`, \`upgrade\`, \`doctor\`, \`service install|start|status|logs|restart|stop|uninstall\`, and \`guardian install|status|logs|restart|stop|uninstall\`.
-- Configuration: dsh Web settings for common bridge fields; official \`settings.yaml\` for providers/models/default route; owner-only \`.credentials.yaml\` through the secure secret seam for values.
-- Sessions/workspaces: /new, /cd, /ws, /session, /resume, /retention, /archive, /timeout, /concurrency, /stop.
+- Configuration: dsh Web settings for common bridge fields; official \`cordis.patch.yml\` for providers/models/default route; owner-only \`.credentials.yaml\` through the secure secret seam for values.
+- Sessions/workspaces: /new, /cd, /ws, /resume, /retention, /archive, /timeout, /concurrency, /stop.
 - Policy/collaboration: /permission, /isolation, /role, /invite, /notify, /notifications, /replies.
 `;
 

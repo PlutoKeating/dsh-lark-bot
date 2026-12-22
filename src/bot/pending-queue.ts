@@ -1,3 +1,5 @@
+import { log } from '../core/logger.js';
+
 export type PendingFlush<T> = (scope: string, batch: T[]) => void | Promise<void>;
 
 /**
@@ -87,7 +89,7 @@ export class PendingQueue<T> {
       scope,
       setTimeout(() => {
         this.timers.delete(scope);
-        void this.flushNow(scope);
+        void this.flushNow(scope).catch((error: unknown) => log.fail('pending-queue', error, { scope }));
       }, this.quietMs),
     );
   }

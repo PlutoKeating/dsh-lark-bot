@@ -262,7 +262,7 @@ describe('config wizard', () => {
       expect(content).toContain('provider-add');
       expect(content).toContain('key-set');
       expect(content).toContain('model-use');
-      expect(content).toContain('✅ flash');
+      expect(content).toContain('content":"✅ v4-flash"');
       expect(content).toContain('model-use-direct');
       expect(content).toContain('model-reset');
     });
@@ -270,16 +270,18 @@ describe('config wizard', () => {
 
   it('merges an absent dsh default into quick choices and uses compact distinguishing labels', async () => {
     await withContext(async (ctx, root, channel) => {
-      const settingsFile = join(root, '.dsh', 'settings.yaml');
-      await mkdir(join(root, '.dsh'), { recursive: true });
-      await writeFile(settingsFile, [
-        'llm-deepseek:',
-        '  models:',
-        '    - id: deepseek-v4-flash',
-        '    - id: deepseek-v4-pro',
-        'agent-default-model:',
-        '  provider: deepseek-official',
-        '  model: deepseek-v4-flash-vision-exp',
+      const profile = join(root, '.dsh', 'profiles', 'web');
+      await mkdir(profile, { recursive: true });
+      await writeFile(join(profile, 'cordis.patch.yml'), [
+        '- id: llm-deepseek',
+        '  config:',
+        '    models:',
+        '      - id: deepseek-v4-flash',
+        '      - id: deepseek-v4-pro',
+        '- id: agent-default-model',
+        '  config:',
+        '    provider: deepseek-official',
+        '    model: deepseek-v4-flash-vision-exp',
         '',
       ].join('\n'));
 
@@ -320,7 +322,7 @@ describe('config wizard', () => {
     await withContext(async (ctx, _root, channel) => {
       ctx.resolveDefaultModel = async () => 'deepseek-v4-pro';
       await handleConfigHubAction('refresh', ctx);
-      expect(JSON.stringify(lastCard(channel))).toContain('✅ pro');
+      expect(JSON.stringify(lastCard(channel))).toContain('content":"✅ v4-pro"');
 
       ctx.models.set(ctx.scope, 'deepseek-official/deepseek-v4-flash');
       await handleConfigHubAction('model-reset', ctx);
@@ -330,7 +332,7 @@ describe('config wizard', () => {
 
   it('keeps reset available without models and routes direct choices by provider', async () => {
     await withContext(async (ctx, _root, channel) => {
-      await ctx.dshConfig.removeDeepseekModel('deepseek-v4-flash');
+      await ctx.dshConfig.removeDeepseekModel('deepseek-flash');
       await ctx.dshConfig.removeDeepseekModel('deepseek-v4-pro');
       await handleConfigHubAction('refresh', ctx);
       expect(JSON.stringify(lastCard(channel))).toContain('model-reset');

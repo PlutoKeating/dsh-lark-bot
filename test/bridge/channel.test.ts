@@ -76,6 +76,7 @@ function makeChannel(): {
     on(next: Handlers) {
       Object.assign(handlers, next);
     },
+    updatePolicy: vi.fn(),
     connect: vi.fn().mockResolvedValue(undefined),
     disconnect: vi.fn().mockResolvedValue(undefined),
     send: vi.fn().mockImplementation(
@@ -144,6 +145,14 @@ function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage 
   };
 }
 
+/** Access rules of a bot whose owner configured no allowlist. */
+async function openAccess(): Promise<AccessManager> {
+  const config = new ConfigStore(':memory:');
+  await config.load();
+  await config.saveProfile('default', { tenant: 'feishu', appId: 'cli_test', appSecret: 'secret' });
+  return new AccessManager(config, 'default');
+}
+
 describe('startChannel', () => {
   it('lets only the bound profile admin confirm an update card and starts the guardian handoff', async () => {
     const fake = makeChannel();
@@ -161,7 +170,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-upgrade-home') }),
       defaultModel: 'deepseek-v4-flash', channelUpdates: { check: vi.fn(), decide } as never,
-      accessManager: { isAdmin: (id: string) => id === 'ou_admin', snapshot: () => ({ allowedUsers: [], allowedChats: [], admins: ['ou_admin'] }) } as never,
+      accessManager: { isAdmin: (id: string) => id === 'ou_admin', subscribe: vi.fn(), snapshot: () => ({ allowedUsers: [], allowedChats: [], admins: ['ou_admin'] }) } as never,
       pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
@@ -199,7 +208,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
       defaultModel: 'deepseek-v4-flash', executionModes,
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
     });
@@ -218,6 +227,63 @@ describe('startChannel', () => {
     });
     expect(rejected?.toast?.type).toBe('error');
     expect(executionModes.get('chat-1')).toBe('deep');
+  });
+
+  it('refuses every card action from someone removed from the allowlist', async () => {
+    const fake = makeChannel();
+    const executionModes = new ExecutionModeStore(':memory:');
+    await startChannel({
+      appId: 'cli_test', appSecret: 'secret', tenant: 'feishu', adapter: fakeAdapter(),
+      sessions: new SessionStore(':memory:'), workspaces: new WorkspaceStore(':memory:'),
+      activeRuns: new ActiveRuns(), runPolicies: new RunPolicyStore(),
+      concurrencyStore: new ConcurrencyStore(), defaultScopeConcurrency: 2,
+      retentionStore: new RetentionStore(), roleStore: new RoleStore(':memory:'),
+      archiver: { archive: vi.fn(), list: vi.fn().mockResolvedValue([]), prune: vi.fn().mockResolvedValue(0) } as never,
+      defaultRetention: 40, archiveMax: 50, archiveMaxAgeDays: 90,
+      defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
+      dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
+      defaultModel: 'deepseek-v4-flash', executionModes,
+      accessManager: { isAdmin: () => false, subscribe: vi.fn(), snapshot: () => ({ allowedUsers: ['ou_owner'], allowedChats: ['chat-other'], admins: [] }) } as never,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
+    });
+
+    const handle = fake.handlers.cardAction as (event: unknown) => Promise<{ toast?: { type: string } } | undefined>;
+    const rejected = await handle({
+      chatId: 'chat-1', messageId: 'mode-card', operator: { openId: 'user-1' },
+      action: { value: { cmd: 'execution-mode', mode: 'deep', scope: 'chat-1', actorId: 'user-1' } },
+    });
+    expect(rejected?.toast?.type).toBe('error');
+    expect(executionModes.get('chat-1')).toBe('balanced');
+  });
+
+  it('applies allowlist changes to the open connection', async () => {
+    const fake = makeChannel();
+    const executionModes = new ExecutionModeStore(':memory:');
+    const accessManager = await openAccess();
+    await startChannel({
+      appId: 'cli_test', appSecret: 'secret', tenant: 'feishu', adapter: fakeAdapter(),
+      sessions: new SessionStore(':memory:'), workspaces: new WorkspaceStore(':memory:'),
+      activeRuns: new ActiveRuns(), runPolicies: new RunPolicyStore(),
+      concurrencyStore: new ConcurrencyStore(), defaultScopeConcurrency: 2,
+      retentionStore: new RetentionStore(), roleStore: new RoleStore(':memory:'),
+      archiver: { archive: vi.fn(), list: vi.fn().mockResolvedValue([]), prune: vi.fn().mockResolvedValue(0) } as never,
+      defaultRetention: 40, archiveMax: 50, archiveMaxAgeDays: 90,
+      defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
+      dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-mode-home') }),
+      defaultModel: 'deepseek-v4-flash', executionModes,
+      accessManager,
+      pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
+      defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
+    });
+
+    expect(fake.createOptions).toMatchObject({ policy: { dmMode: 'open' } });
+    await accessManager.addUser('ou_new');
+    expect(fake.channel.updatePolicy).toHaveBeenLastCalledWith({
+      dmMode: 'allowlist', dmAllowlist: ['ou_new'], groupAllowlist: [],
+    });
+    await accessManager.addChat('oc_new');
+    expect(fake.channel.updatePolicy).toHaveBeenLastCalledWith(expect.objectContaining({ groupAllowlist: ['oc_new'] }));
   });
 
   it('authorizes reply policy changes from the current Feishu group manager list', async () => {
@@ -241,7 +307,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-group-admin-home') }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: { isAdmin: () => false } as never,
+      accessManager: { isAdmin: () => false, subscribe: vi.fn(), snapshot: () => ({ allowedUsers: [], allowedChats: [], admins: [] }) } as never,
       pending: { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false), isBlocked: vi.fn().mockReturnValue(false) } as never,
       replyPolicies: replyPolicies as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
@@ -287,7 +353,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-test-home') }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never, defaultWorkspace: '/tmp/project',
       isolationStore: { get: () => 'member' } as never,
       botHandoffMax: 4,
@@ -369,7 +435,7 @@ describe('startChannel', () => {
         home: join(tmpdir(), 'dsh-lark-bot-test-home'),
       }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
@@ -395,7 +461,7 @@ describe('startChannel', () => {
     expect(fake.sent).toHaveLength(0);
   });
 
-  it('confirms and recalls an approval card after resolving the permission request', async () => {
+  it('resolves a permission request from its approval card', async () => {
     const fake = makeChannel();
     const approvals = new ApprovalRegistry();
     const outcome = approvals.register('chat-1:member:user-1', {
@@ -434,7 +500,7 @@ describe('startChannel', () => {
         home: join(tmpdir(), 'dsh-lark-bot-test-home'),
       }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
@@ -465,57 +531,9 @@ describe('startChannel', () => {
     expect(response).toEqual({
       toast: { type: 'success', content: '已允许 / Allowed' },
     });
-    await vi.waitFor(() => {
-      expect(JSON.stringify(fake.sent.at(-1)?.input)).toContain('已允许');
-      expect(fake.sent.at(-1)?.options).toEqual({
-        replyTo: 'approval-card-message',
-        replyInThread: true,
-      });
-      expect(fake.recalled).toEqual(['approval-card-message']);
-    });
-
-    const confirmFailureOutcome = approvals.register('chat-1:thread-1', {
-      id: 'approval-2',
-      sessionId: 'session-1',
-      toolName: 'write_file',
-      reason: undefined,
-      options: [],
-    });
-    vi.mocked(fake.channel.send).mockRejectedValueOnce(new Error('confirm unavailable'));
-    await (fake.handlers.cardAction as (event: unknown) => Promise<unknown>)({
-      chatId: 'chat-1',
-      messageId: 'approval-card-confirm-failure',
-      operator: { openId: 'user-1' },
-      action: { value: { cmd: 'approve', id: 'approval-2', outcome: 'allow' } },
-      raw: { message: { thread_id: 'thread-1' } },
-    });
-    await expect(confirmFailureOutcome).resolves.toBe('allowed-once');
-    await vi.waitFor(() => {
-      expect(fake.recalled).toContain('approval-card-confirm-failure');
-    });
-
-    const recallFailureOutcome = approvals.register('chat-1:thread-1', {
-      id: 'approval-3',
-      sessionId: 'session-1',
-      toolName: 'write_file',
-      reason: undefined,
-      options: [],
-    });
-    vi.mocked(fake.channel.recallMessage).mockRejectedValueOnce(new Error('recall unavailable'));
-    await (fake.handlers.cardAction as (event: unknown) => Promise<unknown>)({
-      chatId: 'chat-1',
-      messageId: 'approval-card-recall-failure',
-      operator: { openId: 'user-1' },
-      action: { value: { cmd: 'approve', id: 'approval-3', outcome: 'reject' } },
-      raw: { message: { thread_id: 'thread-1' } },
-    });
-    await expect(recallFailureOutcome).resolves.toBe('rejected');
-    await vi.waitFor(() => {
-      expect(JSON.stringify(fake.sent.at(-1)?.input)).toContain('已拒绝');
-    });
   });
 
-  it('confirms and recalls a question card after recording the submitted answer', async () => {
+  it('records submitted question answers and plan decisions', async () => {
     const fake = makeChannel();
     const questions = new QuestionRegistry();
     const plans = new PlanApprovalRegistry();
@@ -553,7 +571,7 @@ describe('startChannel', () => {
         home: join(tmpdir(), 'dsh-lark-bot-test-home'),
       }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: {
         push: vi.fn(),
         size: vi.fn().mockReturnValue(0),
@@ -584,12 +602,6 @@ describe('startChannel', () => {
     expect(response).toEqual({
       toast: { type: 'success', content: '回答已提交 / Answer submitted' },
     });
-    await vi.waitFor(() => {
-      expect(JSON.stringify(fake.sent.at(-1)?.input)).toContain('已提交');
-      expect(fake.sent.at(-1)?.options).toEqual({ replyTo: 'question-card-message' });
-      expect(fake.recalled).toEqual(['question-card-message']);
-    });
-
     const pendingPlan = plans.register('chat-1', 'session-plan');
     const planResponse = await (fake.handlers.cardAction as (event: unknown) => Promise<unknown>)({
       chatId: 'chat-1',
@@ -661,7 +673,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-test-home') }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never, questions, defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
     });
@@ -690,10 +702,6 @@ describe('startChannel', () => {
 
     await expect(pendingQuestion.promise).resolves.toBe('都不合适，换个思路');
     expect(pending.push).not.toHaveBeenCalled();
-    await vi.waitFor(() => {
-      expect(JSON.stringify(fake.sent.at(-1)?.input)).toContain('文字回答已记录');
-      expect(fake.recalled).toContain('question-card-message');
-    });
   });
 
   it('anchors a topic /ask card so a direct reply resumes the command', async () => {
@@ -715,7 +723,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-test-home') }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never, questions, defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
     });
@@ -767,7 +775,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-test-home') }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never, questions, defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
     });
@@ -840,7 +848,7 @@ describe('startChannel', () => {
         home: join(tmpdir(), 'dsh-lark-bot-test-home'),
       }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never,
       defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
@@ -968,7 +976,7 @@ describe('startChannel', () => {
         home: join(tmpdir(), 'dsh-lark-bot-test-home'),
       }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never,
       defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
@@ -1081,7 +1089,7 @@ describe('startChannel', () => {
         home: join(tmpdir(), 'dsh-lark-bot-test-home'),
       }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never,
       defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
@@ -1091,7 +1099,7 @@ describe('startChannel', () => {
       message({ messageId: 'm2', content: 'another task' }),
     );
     const ack = fake.sent.at(-1);
-    expect(JSON.stringify(ack?.input)).toContain('排队中');
+    expect(JSON.stringify(ack?.input)).toContain('已排队');
     expect(ack?.options).toEqual({ replyTo: 'm2' });
     expect(pending.push).toHaveBeenCalledWith(
       'chat-1',
@@ -1203,6 +1211,7 @@ describe('startChannel', () => {
         }),
         defaultModel: 'deepseek-v4-flash',
         accessManager: {
+          subscribe: vi.fn(),
           snapshot: () => ({
             allowedUsers: ['ou-allowed'],
             allowedChats: [],
@@ -1231,6 +1240,7 @@ describe('startChannel', () => {
         undefined,
         'group',
         'om-event',
+        'ou-allowed',
       );
     } finally {
       await bridge?.disconnect();
@@ -1369,7 +1379,7 @@ describe('startChannel', () => {
       wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never,
       defaultWorkspace: '/tmp/project',
       createChannel: fake.createChannel,
@@ -1402,7 +1412,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-ledger-home') }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never, jobs, defaultWorkspace: '/tmp/project',
       replyPolicies: { get: () => ({ mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 60_000 }) } as never,
       createChannel: fake.createChannel,
@@ -1438,7 +1448,7 @@ describe('startChannel', () => {
       defaultRunTimeoutMs: 300_000, models: new ModelStore(), wizardStore: new WizardStore(),
       dshConfig: new DshProviderManager({ home: join(tmpdir(), 'dsh-lark-bot-ledger-fail-home') }),
       defaultModel: 'deepseek-v4-flash',
-      accessManager: new AccessManager(new ConfigStore(':memory:'), 'default'),
+      accessManager: await openAccess(),
       pending: pending as never,
       jobs: { enqueue: vi.fn().mockRejectedValue(new Error('disk full')) } as never,
       defaultWorkspace: '/tmp/project', createChannel: fake.createChannel,
