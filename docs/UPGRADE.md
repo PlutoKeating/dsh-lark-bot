@@ -2,6 +2,14 @@
 
 > 前半部分是面向用户的版本迁移说明，后半部分是更新链路的架构（组件、路径、执行顺序与已知边界）。
 
+## 从 0.21 升级到 0.22
+
+`npx dsh-lark-bot@latest upgrade --profile <name> --yes --restart`，所有数据保留，没有需要手动处理的设置。
+
+- 飞书里的 agent 会带上你在其他 dsh profile 安装的插件和 MCP 服务器。不想带上某个插件时，在原 profile 里停用或卸载它。
+- agent 可以自己改设置。默认权限 `ask` 下每次都先发卡片问你；`bypass` 会话里不再询问。
+- `/model default` 改完立即生效，不用重启。
+
 ## 从 0.20 升级到 0.21
 
 `npx dsh-lark-bot@latest upgrade --profile <name> --yes --restart`，配置、会话、归档、角色、权限和白名单保留。

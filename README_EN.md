@@ -51,6 +51,8 @@ app → once bound, message the bot directly; groups / threads default to `@bot`
 - **Interject at any time**: a message sent during a task reaches the agent before its next step. The emoji on your message shows whether it is waiting, being worked on, or read. The console lets you queue or interrupt instead.
 - **No commands to remember**: send “menu” for the console card. Stop, new session, switch project and switch model are one tap away; everything else is under More. There is one button per row, so it works one-handed on a phone.
 - **Your permission level**: ask every time, auto-allow tools, always deny, or **bypass all permissions**. Bypass skips plan approval, tool approval and the dsh file sandbox, for one conversation or globally. Admins set it.
+- **Change settings by asking**: say “use a stronger model” or “bypass permissions in this chat” and the agent changes it itself, effective in the running task. The permission level above decides whether it asks first, on a card with Approve and Decline.
+- **Your dsh plugins come along**: plugins and MCP servers installed in your other dsh profiles also work for the agent in Feishu.
 - **Answer by typing**: reply to a question card with text, approve a plan with “ok”, or type what should change.
 
 ---

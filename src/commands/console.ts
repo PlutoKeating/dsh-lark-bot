@@ -1,4 +1,4 @@
-import { CONSOLE_PAGES, renderConsoleCard, type ConsolePage } from '../card/console-card.js';
+import { CONSOLE_PAGES, renderConsoleCard, type ConsoleCardInput, type ConsolePage } from '../card/console-card.js';
 import { log } from '../core/logger.js';
 import { tryHandleCommand, type CommandContext } from './index.js';
 
@@ -9,12 +9,12 @@ export function isConsoleRequest(text: string): boolean {
   return CONSOLE_WORDS.has(text.trim().toLowerCase());
 }
 
-export async function consoleCard(ctx: CommandContext, page: ConsolePage = 'home'): Promise<object> {
+/** Every setting in force in one conversation. */
+export async function consoleSettings(ctx: CommandContext): Promise<Omit<ConsoleCardInput, 'page'>> {
   const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
   const timeoutMs = ctx.runPolicies.get(ctx.scope) ?? ctx.defaultRunTimeoutMs;
   const role = ctx.roleStore.roleForScope(ctx.scope);
-  return renderConsoleCard({
-    page,
+  return {
     scope: ctx.scope,
     group: ctx.chatMode !== 'p2p',
     cwd,
@@ -36,7 +36,11 @@ export async function consoleCard(ctx: CommandContext, page: ConsolePage = 'home
     workspaces: ctx.workspaces.listIndex().map(({ name, cwd: path }) => ({ name, cwd: path })),
     roles: ctx.roleStore.list().map(({ id, name }) => ({ id, name })),
     ...(role ? { role: role.name } : {}),
-  });
+  };
+}
+
+export async function consoleCard(ctx: CommandContext, page: ConsolePage = 'home'): Promise<object> {
+  return renderConsoleCard({ page, ...await consoleSettings(ctx) });
 }
 
 export async function handleMenu(args: string, ctx: CommandContext): Promise<void> {

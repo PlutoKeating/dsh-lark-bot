@@ -23,6 +23,7 @@ const runDoctor = (options: DoctorOptions): Promise<void> => runDoctorCommand({
   buildAdapterFn: async () => ({
     checkAvailability: async () => ({ ok: true, error: undefined, version: 'test' }),
   }) as unknown as AgentAdapter,
+  describePluginsFn: async () => ['plugin: ok example-plugin@1.0.0'],
   ...options,
 });
 
@@ -52,6 +53,7 @@ describe('runDoctor', () => {
     expect(output).toContain('config: ok');
     expect(output).toContain('app_secret=present');
     expect(output).toContain('dsh: ok');
+    expect(output).toContain('plugin: ok example-plugin@1.0.0');
     expect(process.exitCode ?? 0).toBe(0);
   });
 

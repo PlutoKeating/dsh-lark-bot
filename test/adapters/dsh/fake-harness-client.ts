@@ -3,6 +3,7 @@ import type { AgentEvent, AgentRun } from '../../../src/adapters/types.js';
 import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
+  LARK_MODEL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
@@ -79,6 +80,7 @@ export class FakeHarnessClient {
     this.requests.push({ method, params });
     const sessionId = String(params.sessionId);
     if (method === LARK_PERMISSION || method === LARK_WITHDRAW) return Promise.resolve({});
+    if (method === LARK_MODEL) return Promise.resolve({ selected: true });
     if (method === LARK_STEER) return this.onSteer(sessionId);
     if (method === LARK_INTERRUPT) return this.onInterrupt(sessionId);
     return Promise.reject(new Error(`unknown method: ${method}`));

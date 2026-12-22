@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
+  LARK_MODEL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
@@ -23,6 +24,7 @@ function fakeAgent(id: string, options: { status?: string; preset?: string; pare
     },
     steer: vi.fn(),
     cancel: vi.fn(),
+    model: { select: vi.fn() },
     inbox: { nextStep: [] as unknown[], nextTurn: [] as unknown[], remove: vi.fn() },
   };
 }
@@ -137,6 +139,18 @@ describe('LarkSdkJsonRpcServer interrupt', () => {
     expect(await server.handleRequest(LARK_INTERRUPT, { sessionId: 'missing' })).toEqual({ interrupted: false });
     expect(other.cancel).not.toHaveBeenCalled();
     expect(idle.cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe('LarkSdkJsonRpcServer model', () => {
+  it('selects a served model for one session', async () => {
+    const agent = fakeAgent('s1');
+    const { server } = setup([agent], { llm: { listProviders: () => [{ id: 'p' }] } });
+    expect(await server.handleRequest(LARK_MODEL, { sessionId: 's1', provider: 'p', model: 'm' })).toEqual({ selected: true });
+    expect(agent.model.select).toHaveBeenCalledWith({ provider: 'p', model: 'm' });
+    expect(await server.handleRequest(LARK_MODEL, { sessionId: 's1', provider: 'new', model: 'm' })).toEqual({ selected: false });
+    expect(await server.handleRequest(LARK_MODEL, { sessionId: 's2', provider: 'p', model: 'm' })).toEqual({ selected: false });
+    expect(agent.model.select).toHaveBeenCalledOnce();
   });
 });
 

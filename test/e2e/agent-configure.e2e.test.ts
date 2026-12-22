@@ -1,0 +1,132 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { startBridgeEngine, type BridgeEngine } from '../../src/cli/commands/run.js';
+import { DshProviderManager } from '../../src/config/dsh-config.js';
+import { loadRuntimeEnv } from '../../src/config/env.js';
+
+/**
+ * A real dsh process behind the real engine, with a scripted local model and an
+ * in-memory chat. Needs a dsh installation and a fresh `pnpm build`, no
+ * account and no network.
+ */
+const enabled = process.env.DSH_LARK_E2E === '1';
+
+interface ModelRequest {
+  model: string;
+  tools?: Array<{ function: { name: string } }>;
+  messages: Array<{ role: string; content: unknown }>;
+}
+
+describe.skipIf(!enabled)('agent changes its own settings (DSH_LARK_E2E=1)', () => {
+  const requests: ModelRequest[] = [];
+  let calls: Array<{ name: string; arguments: object }> = [];
+  let root: string;
+  let model: Server;
+  let engine: BridgeEngine;
+  const handlers: Record<string, (event: never) => unknown> = {};
+  const cards: Array<{ messageId: string; json: string }> = [];
+  const texts: string[] = [];
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-lark-e2e-'));
+    model = createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk: Buffer) => { body += chunk.toString(); });
+      request.on('end', () => {
+        const parsed = JSON.parse(body) as ModelRequest;
+        const hasTools = parsed.tools?.some(({ function: { name } }) => name === 'lark_configure');
+        if (hasTools) requests.push(parsed);
+        const call = hasTools ? calls.shift() : undefined;
+        const delta = call
+          ? { role: 'assistant', tool_calls: [{ index: 0, id: `call-${String(requests.length)}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) } }] }
+          : { role: 'assistant', content: 'finished' };
+        const chunk = (choice: object) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: parsed.model, choices: [{ index: 0, ...choice }] })}\n\n`;
+        response.writeHead(200, { 'content-type': 'text/event-stream' });
+        response.end(`${chunk({ delta, finish_reason: null })}${chunk({ delta: {}, finish_reason: call ? 'tool_calls' : 'stop' })}data: [DONE]\n\n`);
+      });
+    });
+    await new Promise<void>((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+    // test/setup.ts clears DSH_HOME, so the default below HOME has to be the temporary one too.
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('DSH_HOME', join(root, '.dsh'));
+    vi.stubEnv('DSH_LARK_HOME', join(root, 'bridge'));
+    vi.stubEnv('DSH_LARK_MODEL_CATALOG_URL', 'http://127.0.0.1:9/catalog.json');
+    vi.stubEnv('LOCAL_E2E_KEY', 'local');
+    await new DshProviderManager({ home: root }).upsertPiAiProvider({
+      id: 'local', api: 'openai-completions', apiKeyEnv: 'LOCAL_E2E_KEY',
+      baseURL: `http://127.0.0.1:${String((model.address() as AddressInfo).port)}/v1`,
+      models: ['small', 'large'].map((id) => ({ id, name: id, contextWindow: 100_000, maxTokens: 1_000 })),
+    });
+    let sent = 0;
+    const next = () => ({ messageId: `out-${String(++sent)}` });
+    const channel = {
+      on: (more: typeof handlers) => { Object.assign(handlers, more); },
+      connect: async () => {}, disconnect: async () => {}, updatePolicy: () => {},
+      getBotIdentity: () => ({ openId: 'ou_bot', name: 'Bot' }),
+      getConnectionStatus: () => ({ state: 'connected' }),
+      send: async (_chat: string, content: { card?: object; markdown?: string }) => {
+        const message = next();
+        if (content.card) cards.push({ ...message, json: JSON.stringify(content.card) });
+        else texts.push(content.markdown ?? JSON.stringify(content));
+        return message;
+      },
+      updateCard: async (messageId: string, card: object) => { cards.push({ messageId, json: JSON.stringify(card) }); },
+      addReaction: async () => 'reaction', removeReaction: async () => {},
+    };
+    engine = await startBridgeEngine({
+      env: loadRuntimeEnv({
+        ...process.env, DSH_LARK_APP_ID: 'cli_test', DSH_LARK_APP_SECRET: 'test',
+        DSH_LARK_MODEL: 'local/small', DSH_LARK_WORKSPACE: root, DSH_LARK_PLAN_GATE: 'off',
+      }),
+      profileName: 'default', allowOnboarding: false,
+      createChannel: (() => channel) as never,
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await engine?.stop();
+    model?.closeAllConnections();
+    model?.close();
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const say = (id: string, content: string) => handlers.message!({
+    messageId: id, chatId: 'oc_chat', chatType: 'p2p', chatMode: 'p2p', senderId: 'ou_user', senderType: 'user',
+    content, rawContentType: 'text', resources: [], mentions: [], mentionAll: false, mentionedBot: false,
+    createTime: Date.now(),
+  } as never);
+
+  it('switches the model in the middle of a turn once the user approves', async () => {
+    calls = [
+      { name: 'lark_settings', arguments: {} },
+      { name: 'lark_configure', arguments: { commands: ['/model use local/large', '/mode deep'], description: '换大模型' } },
+    ];
+    void say('in-1', 'use the large model');
+    let request: string | undefined;
+    await vi.waitFor(() => {
+      request = cards.find(({ json }) => json.includes('"id":"configure-'))?.json;
+      expect(request, JSON.stringify([texts, requests.map((r) => r.messages.at(-1))]).slice(0, 3_000)).toBeDefined();
+    }, { timeout: 25_000, interval: 100 });
+    expect(requests.map((r) => r.model)).toEqual(['small', 'small']);
+    expect(JSON.stringify(requests[1]!.messages.at(-1))).toContain('local/small, local/large');
+    const id = /"id":"(configure-[^"]+)"/u.exec(request!)![1];
+    await handlers.cardAction!({
+      messageId: 'out-card', chatId: 'oc_chat', operator: { openId: 'ou_user' },
+      action: { value: { cmd: 'approve', id, outcome: 'allow', scope: 'oc_chat' }, tag: 'button' }, raw: {},
+    } as never);
+    await vi.waitFor(() => expect(texts.join()).toContain('finished'), { timeout: 20_000 });
+    expect(requests.map((r) => r.model)).toEqual(['small', 'small', 'large']);
+    expect(JSON.stringify(requests[2]!.messages.filter(({ role }) => role === 'tool'))).toContain('[Execution mode: deep]');
+  }, 70_000);
+
+  it('keeps the model for the next message', async () => {
+    void say('in-2', 'next');
+    await vi.waitFor(() => expect(requests).toHaveLength(4), { timeout: 25_000 });
+    expect(requests[3]!.model).toBe('large');
+  }, 60_000);
+});

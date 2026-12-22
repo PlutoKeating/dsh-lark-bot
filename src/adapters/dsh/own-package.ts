@@ -76,7 +76,7 @@ function readOwnPackageAt(pkgPath: string): OwnPackageInfo | undefined {
   return undefined;
 }
 
-function isOwnPackageName(name: string): boolean {
+export function isOwnPackageName(name: string): boolean {
   return (
     name === 'dsh-lark-bot' ||
     name === 'dsh-feishu-bot' ||

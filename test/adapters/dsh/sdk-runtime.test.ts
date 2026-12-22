@@ -43,6 +43,7 @@ describe('patchYamlFor', () => {
       'lark-notify': 'dsh-lark-bot/notify',
       'lark-file': 'dsh-lark-bot/file',
       'lark-secret': 'dsh-lark-bot/secret',
+      'lark-configure': 'dsh-lark-bot/configure',
       'lark-ask': 'dsh-lark-bot/ask',
       'lark-plan-approval': 'dsh-lark-bot/plan',
       'lark-approval-answerer': 'dsh-lark-bot/approval',

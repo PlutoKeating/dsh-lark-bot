@@ -5,6 +5,8 @@ import { renderApprovalCard } from '../../src/card/approval-card.js';
 import {
   renderConfigHubCard, renderWizardConfirmStepCard, renderWizardOptionsCard, renderWizardTextStepCard,
 } from '../../src/card/config-cards.js';
+import { renderConfigureCard } from '../../src/card/configure-card.js';
+import { agentCommand } from '../../src/commands/catalog.js';
 import { renderExecutionModeCard } from '../../src/card/execution-mode-card.js';
 import { renderPlanApprovalCard } from '../../src/card/plan-approval-card.js';
 import { renderProcessCard } from '../../src/card/process-card.js';
@@ -42,6 +44,9 @@ const cards: Record<string, object> = {
     `question ${kind} ${count}`,
     renderQuestionCard({ id: 'q', kind, question: 'Which?', options: options(count).map(({ label }) => label) }),
   ]))),
+  configure: renderConfigureCard({
+    id: 'c', scope: 'oc', description: 'why', commands: [agentCommand('/permission bypass')!, agentCommand('/mode deep')!],
+  }),
   plan: renderPlanApprovalCard({ id: 'p', actionScope: 'oc' }),
   mode: renderExecutionModeCard({ scope: 'oc', actorId: 'ou', current: 'deep' }),
   update: renderUpdateCard({ scope: 'oc', actorId: 'ou', offerId: 'o', current: '1.0.0', latest: '1.1.0' }),

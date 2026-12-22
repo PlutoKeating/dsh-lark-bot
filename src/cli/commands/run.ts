@@ -14,7 +14,7 @@ import { WizardStore } from '../../bot/wizard-store.js';
 import { PendingQueue } from '../../bot/pending-queue.js';
 import { QuestionRegistry } from '../../bot/questions.js';
 import { RetentionStore } from '../../bot/retention-store.js';
-import { RoleStore, type RoleDefinition } from '../../bot/role-store.js';
+import { RoleStore } from '../../bot/role-store.js';
 import { RunPolicyStore } from '../../bot/run-policy.js';
 import { IsolationStore } from '../../bot/isolation-store.js';
 import { PermissionControl } from '../../bot/permission-control.js';
@@ -27,7 +27,7 @@ import {
 import { ReplyPolicyStore } from '../../bot/reply-policy-store.js';
 import { ExecutionModeStore } from '../../bot/execution-mode-store.js';
 import { defaultLanguagePolicy, LanguagePolicyStore } from '../../bot/language-policy-store.js';
-import { startChannel, type QueuedMessage } from '../../bridge/channel.js';
+import { startChannel, type BridgeChannel, type QueuedMessage } from '../../bridge/channel.js';
 import { adaptLarkChannel } from '../../bridge/lark-channel.js';
 import { presentFollowUp, runAgentBatch, type RunFlowInput } from '../../bridge/run-flow.js';
 import { ChatBubbles } from '../../bridge/chat-bubbles.js';
@@ -80,6 +80,7 @@ import {
 import { ServiceManager } from '../../service/manager.js';
 import { SecretRequestRegistry } from '../../secret/registry.js';
 import { SecretTargetManager } from '../../secret/targets.js';
+import { buildConfigureHandler } from '../../notify/configure-handler.js';
 import { buildSecretHandler } from '../../notify/secret-handler.js';
 import { ownPackageInfo } from '../../adapters/dsh/own-package.js';
 import {
@@ -308,9 +309,12 @@ export async function startBridgeEngine(
     dsh: dshConfig, profiles: configStore, profileName,
   }));
   const accessManager = new AccessManager(configStore, profileName);
-  const sessionActors = new Map<string, string>();
+  /** Everyone whose messages the latest turn of a session worked on, its starter first. */
+  const sessionSpeakers = new Map<string, Set<string>>();
   let defaultModel = env.model;
   let liveSettingsModel: string | undefined;
+  /** Read from the store each time: `/model default` replaces the stored profile. */
+  const profileModel = (): string | undefined => configStore.getProfile(profileName)?.preferences.model;
   let defaultScopeConcurrency = env.scopeConcurrency;
   let defaultNotificationPreference = notificationPreferenceFor(env.notificationDefault);
   let streaming: StreamingChannel | undefined;
@@ -319,6 +323,7 @@ export async function startBridgeEngine(
     return streaming;
   };
   let larkChannel: LarkChannel | undefined;
+  let commandContextFor: BridgeChannel['commandContextFor'] = () => undefined;
   const notificationDispatcher = new NotificationDispatcher({
     preferences: notificationPreferences,
     ...(defaultNotificationPreference
@@ -411,10 +416,34 @@ export async function startBridgeEngine(
       sessions,
       scopes: scopeDirectory,
       requests: secretRequests,
-      actorForSession: (sessionId) => sessionActors.get(sessionId),
+      actorForSession: (sessionId) => sessionSpeakers.get(sessionId)?.values().next().value,
       isAdmin: (actor) => accessManager.isAdmin(actor),
       sendCard: async (chatId, card, options) => {
         return liveChannel().sendCard(chatId, card, options);
+      },
+    }),
+    configure: buildConfigureHandler({
+      sessions,
+      scopeDirectory,
+      approvals,
+      permissionPolicies,
+      activeRuns,
+      onApprovalWaiting: (scope, toolName) => notificationDispatcher.scheduleApprovalReminder(scope, toolName),
+      actorForSession: (sessionId) => {
+        const speakers = [...sessionSpeakers.get(sessionId) ?? []];
+        return speakers.find((speaker) => !accessManager.isAdmin(speaker)) ?? speakers[0];
+      },
+      commandContext: (scope, senderId) => commandContextFor(scope, senderId),
+      applyModel: async (scope, sessionId) => {
+        const model = models.get(scope) ?? await defaultModelFor(scope);
+        const route = model ? await runtimeRoute(model) : undefined;
+        return route && await adapter.selectModel?.(sessionId, { provider: route.provider, model: route.model })
+          ? `${route.provider}/${route.model}`
+          : undefined;
+      },
+      channel: {
+        sendCard: async (chatId, card, options) => liveChannel().sendCard(chatId, card, options),
+        updateCard: async (messageId, card) => liveChannel().updateCard(messageId, card),
       },
     }),
   });
@@ -433,20 +462,29 @@ export async function startBridgeEngine(
     };
   };
 
+  /** The model a scope uses when none was chosen in it. */
+  const defaultModelFor = async (scope: string): Promise<string | undefined> => {
+    const chosen = roleStore.roleForScope(scope)?.model ?? liveSettingsModel ?? profileModel();
+    if (chosen) return chosen;
+    const dshDefault = await dshConfig.defaultModelSelection().catch(() => undefined);
+    return dshDefault ? `${dshDefault.provider}/${dshDefault.model}` : defaultModel;
+  };
+
+  const runtimeRoute = async (model: string) => {
+    const route = await dshConfig.resolveRuntimeModelRoute(model);
+    // `/key set <provider>` stores a credential the provider entry may not reference yet.
+    if (route && route.provider !== DEEPSEEK_PROVIDER) {
+      await dshConfig.linkCredentialRefIfMissing(route.provider).catch(() => undefined);
+    }
+    return route;
+  };
+
   /** The configured model of a scope; undefined after telling the user why there is none. */
   const resolveModelRoute = async (
     scope: string,
-    role: RoleDefinition | undefined,
     first: Pick<QueuedMessage, 'chatId' | 'messageId'>,
   ): Promise<{ provider?: string; model?: string } | undefined> => {
-    const dshDefault = await dshConfig.defaultModelSelection().catch(() => undefined);
-    const model =
-      models.get(scope) ??
-      role?.model ??
-      liveSettingsModel ??
-      activeProfile.preferences.model ??
-      (dshDefault ? `${dshDefault.provider}/${dshDefault.model}` : undefined) ??
-      defaultModel;
+    const model = models.get(scope) ?? await defaultModelFor(scope);
     if (!model) return {};
     const explain = async (zh: string, en: string): Promise<undefined> => {
       await streaming?.sendMarkdown(first.chatId, bilingualMarkdown(zh, en), { replyTo: first.messageId });
@@ -454,7 +492,7 @@ export async function startBridgeEngine(
     };
     let route: Awaited<ReturnType<DshProviderManager['resolveRuntimeModelRoute']>>;
     try {
-      route = await dshConfig.resolveRuntimeModelRoute(model);
+      route = await runtimeRoute(model);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return explain(
@@ -467,10 +505,6 @@ export async function startBridgeEngine(
         `⚠️ 没有任何已配置的服务商提供模型 \`${model}\`。发「菜单」打开控制台，在「模型」里换一个。`,
         `⚠️ No configured provider offers model \`${model}\`. Send “menu” to open the console and pick another model.`,
       );
-    }
-    // `/key set <provider>` stores a credential the provider entry may not reference yet.
-    if (route.provider !== DEEPSEEK_PROVIDER) {
-      await dshConfig.linkCredentialRefIfMissing(route.provider).catch(() => undefined);
     }
     return { provider: route.provider, model: route.model };
   };
@@ -526,7 +560,7 @@ export async function startBridgeEngine(
         scope,
         bridgeProfile: profileName,
         adapter: adapter.id,
-        tools: ['lark_notify', 'lark_send_file', 'lark_ask_user', 'lark_request_plan_approval', 'lark_request_secret'],
+        tools: ['lark_notify', 'lark_send_file', 'lark_ask_user', 'lark_request_plan_approval', 'lark_request_secret', 'lark_settings', 'lark_configure'],
         language: languagePolicies.get(),
         secretCollection: 'available',
       },
@@ -564,11 +598,9 @@ export async function startBridgeEngine(
         if (!ledgerClaimed) return;
         for (const message of selected) void reactions.set(message.messageId, 'Typing');
         const prepared = await Promise.all(selected.map(prepareMessage));
-        const role = roleStore.roleForScope(scope);
-        const resumedSessionId = sessions.resumeFor(scope, first.workspaceCwd);
-        if (first.senderId && resumedSessionId) sessionActors.set(resumedSessionId, first.senderId);
+        const speakers = new Set(selected.map(({ senderId }) => senderId ?? ''));
         const collaborationPeers = await fleet.peersFor(profileName);
-        const modelRoute = await resolveModelRoute(scope, role, first);
+        const modelRoute = await resolveModelRoute(scope, first);
         if (modelRoute === undefined) return;
         const runInput: RunFlowInput = {
           ...runInputFor(scope, { ...first, workspaceCwd: first.workspaceCwd }),
@@ -576,9 +608,10 @@ export async function startBridgeEngine(
           images: prepared.flatMap(({ images }) => images),
           ...(collaborationPeers.length > 0 ? { collaborationPeers } : {}),
           ...modelRoute,
+          speakers,
           onStarted: task.started,
           onCheckpoint: (checkpoint) => {
-            if (first.senderId && checkpoint.nativeSessionId) sessionActors.set(checkpoint.nativeSessionId, first.senderId);
+            if (checkpoint.nativeSessionId) sessionSpeakers.set(checkpoint.nativeSessionId, speakers);
             return jobs.checkpoint(
               ledgerMessageIds,
               {
@@ -642,8 +675,10 @@ export async function startBridgeEngine(
       log.warn('follow-up', 'no-destination', { sessionId: followUp.sessionId });
       return;
     }
+    const speakers = sessionSpeakers.get(followUp.sessionId);
     void presentFollowUp({
       ...runInputFor(scope, { ...target, workspaceCwd }),
+      ...(speakers ? { speakers } : {}),
       provider: followUp.provider,
       model: followUp.model,
     }, { run: followUp.run, sessionId: followUp.sessionId, workspaceCwd })
@@ -693,15 +728,8 @@ export async function startBridgeEngine(
     dshConfig,
     secretRequests,
     defaultRunTimeoutMs: activeProfile.preferences.runTimeoutMs ?? env.runTimeoutMs,
-    defaultModel: effectiveProfileModel(liveSettingsModel, activeProfile.preferences.model, defaultModel),
-    resolveDefaultModel: async (scope: string) => {
-      const higherPriority = roleStore.roleForScope(scope)?.model ?? liveSettingsModel ?? activeProfile.preferences.model;
-      if (higherPriority) return higherPriority;
-      const dshDefault = await dshConfig.defaultModelSelection().catch(() => undefined);
-      return dshDefault
-        ? `${dshDefault.provider}/${dshDefault.model}`
-        : defaultModel;
-    },
+    defaultModel: effectiveProfileModel(liveSettingsModel, profileModel(), defaultModel),
+    resolveDefaultModel: defaultModelFor,
     setDefaultModelPreference: async (model: string) => {
       await configStore.saveProfile(profileName, {
         tenant: activeProfile.tenant,
@@ -709,6 +737,8 @@ export async function startBridgeEngine(
         appSecret: activeProfile.accounts.appSecret,
         model,
       });
+      // The latest choice wins over an earlier one from the Web settings.
+      liveSettingsModel = undefined;
     },
     accessManager,
     pending,
@@ -793,6 +823,7 @@ export async function startBridgeEngine(
   });
   streaming = chatBubbles.watch(adaptLarkChannel(bridge.channel));
   larkChannel = bridge.channel;
+  commandContextFor = bridge.commandContextFor;
   if (typeof bridge.channel.getBotIdentity === 'function') {
     const identity = bridge.channel.getBotIdentity();
     try {
@@ -850,6 +881,7 @@ export async function startBridgeEngine(
   process.env.DSH_LARK_APPROVAL_URL = notifyServer.approvalUrl ?? '';
   process.env.DSH_LARK_FILE_URL = notifyServer.fileUrl ?? '';
   process.env.DSH_LARK_SECRET_URL = notifyServer.secretUrl ?? '';
+  process.env.DSH_LARK_CONFIGURE_URL = notifyServer.configureUrl ?? '';
   const heartbeat = startHeartbeat(
     paths.profilePath(profileName, 'guardian', 'heartbeat.json'),
     process.pid,
@@ -903,15 +935,16 @@ export async function startBridgeEngine(
       notifyUrl: notifyServer.url,
     }),
     updateSafeSettings: (settings) => {
+      // An unrelated Web edit must not undo a later `/model default`.
+      if (settings.model !== defaultModel) liveSettingsModel = settings.model;
       defaultModel = settings.model;
-      liveSettingsModel = settings.model;
       defaultScopeConcurrency = settings.scopeConcurrency;
       defaultNotificationPreference = notificationPreferenceFor(settings.notificationDefault);
       notificationDispatcher.setDefaultPreference(defaultNotificationPreference);
       channelInput.defaultScopeConcurrency = defaultScopeConcurrency;
       channelInput.defaultModel = effectiveProfileModel(
         liveSettingsModel,
-        activeProfile.preferences.model,
+        profileModel(),
         defaultModel,
       );
       if (defaultNotificationPreference) {

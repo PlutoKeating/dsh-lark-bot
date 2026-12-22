@@ -132,6 +132,9 @@ runtime 自报 cwd 不能扩大边界。
 
 ## 11. 权限策略与逐操作审批
 
+agent 可以用 `lark_configure` 自己改会话或全局设置，等同于执行对应命令，遵循下面的权限策略；规则见
+[`MANUAL.md`](MANUAL.md)。
+
 管理员用 `/permission [ask|allow|deny|bypass|default] [global|scope]` 或控制台设置，写入 profile 的
 `permission-policies.json`（0600）成功后才确认，并对运行中的任务立即生效。优先级为会话设置 > 全局设置 > 部署默认
 （`DSH_LARK_PERMISSION_DEFAULT` 或 Web 设置）> `ask`。

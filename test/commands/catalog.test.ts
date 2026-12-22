@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  agentCommand,
   COMMAND_CATALOG,
   assertCommandCatalogMatches,
   renderCommandHelp,
@@ -23,5 +24,28 @@ describe('command catalog', () => {
     expect(() => assertCommandCatalogMatches(names)).not.toThrow();
     expect(() => assertCommandCatalogMatches(names.slice(1))).toThrow('command catalog drift');
     expect(() => assertCommandCatalogMatches([...names, '/ghost'])).toThrow('command catalog drift');
+  });
+
+  it('decides what the agent may run, and what a person approves first', () => {
+    const rule = (line: string) => {
+      const command = agentCommand(line);
+      return command && [command.needsApproval, command.guarded, command.afterTurn];
+    };
+    expect(rule('/stop')).toBeUndefined();
+    expect(rule('/ask why')).toBeUndefined();
+    expect(rule('/nothing')).toBeUndefined();
+    expect(rule('model use x')).toBeUndefined();
+    expect(rule('/status')).toEqual([false, false, false]);
+    expect(rule('/model')).toEqual([false, false, false]);
+    expect(rule('/model use x')).toEqual([true, false, false]);
+    expect(rule('/permission')).toEqual([false, true, false]);
+    expect(rule('/permission bypass global')).toEqual([true, true, false]);
+    expect(rule('/invite list')).toEqual([false, true, false]);
+    expect(rule('/provider add x')).toEqual([true, true, false]);
+    expect(rule('/ws use x')).toEqual([true, false, true]);
+    expect(rule('/archive list')).toEqual([false, false, false]);
+    expect(rule('/archive LIST')).toEqual([true, false, false]);
+    expect(rule('/reset')).toEqual([true, false, true]);
+    expect(agentCommand('  /mode\n deep ')?.line).toBe('/mode deep');
   });
 });

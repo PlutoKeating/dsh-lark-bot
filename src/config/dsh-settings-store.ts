@@ -9,8 +9,10 @@ export const MODEL_ROWS = ['llm-deepseek', 'llm-pi-ai', 'agent-default-model'] a
 export type ModelRow = (typeof MODEL_ROWS)[number];
 export type ModelSettings = Partial<Record<ModelRow, Record<string, unknown>>>;
 
-/** Profiles the bridge generates; they only ever consume these settings. */
-/** `dsh-lark-acp` is no longer created; an existing one still holds generated rows. */
+/**
+ * Profiles the bridge generates; they only ever consume these settings.
+ * `dsh-lark-acp` is no longer created; an existing one still holds generated rows.
+ */
 export const MANAGED_PROFILES: readonly string[] = ['dsh-lark-sdk', 'dsh-lark-safe-sdk', 'dsh-lark-acp'];
 
 /** A `!!js` value, which dsh evaluates when it loads the row; the bridge only carries it. */
@@ -31,9 +33,16 @@ const jsTag: ScalarTag = {
 };
 const YAML_OPTIONS = { customTags: [jsTag] };
 
-/** Serialize model rows as a dsh patch list, `!!js` values included. */
+/** One item of a dsh patch list. */
+export type PatchRow = Record<string, unknown>;
+
+/** Serialize a dsh patch list, `!!js` values included. */
+export function stringifyRows(rows: readonly PatchRow[]): string {
+  return stringify(rows, YAML_OPTIONS);
+}
+
 export function stringifyModelRows(settings: ModelSettings): string {
-  return stringify(Object.entries(settings).map(([id, config]) => ({ id, config })), YAML_OPTIONS);
+  return stringifyRows(Object.entries(settings).map(([id, config]) => ({ id, config })));
 }
 
 const PATCH_FILE = 'cordis.patch.yml';
@@ -58,6 +67,12 @@ function parse(text: string | undefined, path: string): Document | undefined {
     throw new Error(`invalid dsh config at ${path}: ${document.errors.map((e) => e.message).join('; ')}`);
   }
   return document.contents === null ? undefined : document;
+}
+
+/** Items of a dsh patch file; `!!js` values survive `stringifyRows`. */
+export function readPatchRows(path: string): PatchRow[] {
+  const rows: unknown = parse(readText(path), path)?.toJS();
+  return Array.isArray(rows) ? rows.filter(isRecord) : [];
 }
 
 /** Override rows of one patch list, i.e. top-level items that name an existing entry. */
