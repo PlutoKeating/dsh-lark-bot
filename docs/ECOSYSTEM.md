@@ -30,7 +30,8 @@ DeepSeek Harness 生态有一个社区维护的**目录与兼容性雷达**（`a
   bundle patch 装配 `dsh-lark-bot/plugin`（在 dsh 进程内运行完整桥接引擎，首次启动扫码绑定）
   与 `lark-notify`、`lark-file`、`lark-secret`、`lark-ask`、`lark-plan-approval`、`lark-approval-answerer`（标准插件行）。
 - 随包发布的子路径导出：`./plugin`（bundle 行对应的 cordis 插件）、`./client`（dsh Web 配置卡）、`./notify`
-  （`lark_notify`）、`./file`（当前会话定向的 `lark_send_file`）、`./secret`（`lark_request_secret`）、`./ask`
+  （`lark_notify`）、`./file`（当前会话定向的 `lark_send_file`）、`./secret`（`lark_request_secret`）、`./configure`（`lark_settings` 与
+  `lark_configure`，只装进受管 SDK profile）、`./ask`
   （`lark_ask_user`）、`./plan`（`lark_request_plan_approval`）、`./approval`（dsh `approval/request` answerer）、
   `./sdk-server`（受管 SDK profile 的 SDK server）、`./skill`（runtime Skill）。SDK runtime profile 自动装配工具行与
   approval；plan 插件还通过宿主 `tools/pre-execute` 在当前

@@ -74,6 +74,16 @@ Press Switch project in the console and enter a folder path, or send `/cd ~/proj
 
 Each folder keeps its own context, so you can switch back and carry on. Switching stops any task still running in the previous folder.
 
+## Let the agent change settings
+
+Just say it: “use a stronger model”, “think harder about this one”, “make this the default model”. The agent can change whatever commands and cards can, and may suggest a change when the task needs one. Model, permissions, effort, role and timeout apply to the task that is running; starting a new session or switching projects waits until the turn ends.
+
+Your [permission setting](/en/guide/security) decides whether it asks first. When it does, a “Change these settings?” card shows the reason and the exact changes, with Approve and Decline.
+
+## Use your dsh plugins
+
+Plugins and MCP servers installed in your other dsh profiles, such as dsh Web, also work for the agent in Feishu. New ones apply from the next message. `npx dsh-lark-bot@latest doctor` shows whether each plugin loaded, and why not.
+
 ## Give it a role
 
 A role is a fixed set of instructions, such as “review code, don’t change files”. An admin saves it first:
