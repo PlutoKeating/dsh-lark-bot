@@ -183,6 +183,8 @@ export interface AgentAdapter {
    * under the given id; turns the command starts arrive through `onFollowUp`.
    */
   nativeCommand?(options: AgentRunOptions & { sessionId: string }, line: string, fresh: boolean): Promise<NativeCommandResult>;
+  /** Keep the goals of matching open sessions from continuing by themselves; resolves to how many did. */
+  pauseGoals?(matches: (sessionId: string) => boolean): Promise<number>;
   /** Map a subagent session to the conversation it works for. */
   rootSessionId?(sessionId: string): string;
   /** Observe turns that start without a bridge prompt so their output is not lost. */

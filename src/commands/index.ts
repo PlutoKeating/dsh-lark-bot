@@ -1,3 +1,4 @@
+import { log } from '../core/logger.js';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -161,7 +162,9 @@ export interface CommandContext {
     remove(target: SecretTargetType, reference: string): Promise<boolean>;
   };
   channelUpdates?: Pick<ChannelUpdateController, 'check'>;
-  restarts?: Pick<ChannelRestart, 'installed' | 'offer' | 'start'>;
+  restarts?: Pick<ChannelRestart, 'profile' | 'installed' | 'offer' | 'start'>;
+  /** Pause the goals of these scopes, also between two of their turns. */
+  pauseGoals?: (scopes: readonly string[]) => Promise<number>;
   /**
    * Run one of dsh's own slash commands in this conversation's session. Undefined when the
    * user already heard why it cannot run.
@@ -594,23 +597,25 @@ async function handleUpgrade(_args: string, ctx: CommandContext): Promise<void> 
 
 async function handleRestart(args: string, ctx: CommandContext): Promise<void> {
   if (!requireAdmin(ctx)) return;
-  if (!ctx.senderId || !await ctx.restarts?.installed()) {
+  if (!ctx.senderId || !ctx.restarts) return;
+  if (!await ctx.restarts.installed()) {
+    const { profile } = ctx.restarts;
     await reply(
       ctx,
-      '机器人没有装成后台服务，重启后没有人能把它拉起来。请在电脑上运行 `npx dsh-lark-bot@latest service install --profile dsh-lark`。',
-      'The bot is not installed as a background service, so nothing would start it again. Run `npx dsh-lark-bot@latest service install --profile dsh-lark` on the computer.',
+      `机器人没有装成后台服务，重启后没有人能把它拉起来。请在电脑上运行 \`npx dsh-lark-bot@latest service install --profile ${profile}\`。`,
+      `The bot is not installed as a background service, so nothing would start it again. Run \`npx dsh-lark-bot@latest service install --profile ${profile}\` on the computer.`,
     );
     return;
   }
   if (args.trim() === 'now') {
     await reply(ctx, '🔄 正在重启，好了告诉你。', '🔄 Restarting; you will hear back when it is done.');
-    await ctx.restarts!.start({ chatId: ctx.chatId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}) });
+    await ctx.restarts.start({ chatId: ctx.chatId, messageId: ctx.messageId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}) });
     return;
   }
   await ctx.channel.sendCard(ctx.chatId, renderRestartCard({
     scope: ctx.scope,
     actorId: ctx.senderId,
-    offerId: ctx.restarts!.offer(ctx.scope, ctx.senderId),
+    offerId: ctx.restarts.offer(ctx.scope, ctx.senderId),
     running: ctx.activeRuns.entries().length,
   }), {
     ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
@@ -788,8 +793,17 @@ async function handleStop(_args: string, ctx: CommandContext): Promise<void> {
     ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
     ...(ctx.senderId ? { senderId: ctx.senderId } : {}),
   });
+  // Side by side: a dsh that no longer answers must not keep the tasks from being stopped.
+  const pausing = ctx.pauseGoals?.(scopes).catch((error: unknown) => {
+    log.warn('goal', 'pause-failed', { reason: error instanceof Error ? error.message : String(error) });
+    return 0;
+  });
   let stopped = 0;
   for (const scope of scopes) stopped += await ctx.activeRuns.interrupt(scope);
+  if (await pausing) {
+    await reply(ctx, '已停止，目标已暂停。发 `/goal resume` 继续。', 'Stopped, and the goal is paused. Send `/goal resume` to continue.');
+    return;
+  }
   await reply(
     ctx,
     stopped > 0

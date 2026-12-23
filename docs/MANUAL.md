@@ -133,7 +133,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 - `/restart`：重启后台服务，进行中的任务会中断，会话和设置保留；重启完成后在原会话回报版本。机器人没有装成后台服务时
   不执行，并提示安装命令；
 - `/compact`：在当前会话里执行 dsh 的 `/compact`，要等任务结束；压缩期间发来的消息在压缩完成后处理；
-- `/goal`：执行 dsh 的 `/goal`。目标进行时每一轮都有自己的过程卡，`/stop` 会停下当前一轮并暂停目标，之后用 `/goal resume` 继续；
+- `/goal`：执行 dsh 的 `/goal`。目标进行时每一轮都有自己的过程卡，`/stop` 会停下当前一轮并暂停目标（两轮之间也有效），之后用 `/goal resume` 继续；
 - `/jobs list`：等同裸 `/jobs`；`/notifications default`：恢复默认提醒策略；
 - `/invite list`、`/invite remove user|group <id>`：查看、移除白名单；
 - `/channels add --qr <wechat|qq>`、`/channels accept …`：扫码绑定与手动补录通知渠道；

@@ -625,7 +625,7 @@ export async function buildAgentAdapter(
 翻译与 runtime 管理模块：
 
 - `src/adapters/dsh/sdk-translate.ts`：SDK 通知 → `AgentEvent`，含每段文字的 `text_end` 与失败重试的 `attempt_discarded`。
-- `src/adapters/dsh/sdk-extension.ts`：协议扩展的方法名与类型，`lark/steer`、`lark/interrupt`、`lark/permission` 请求和
+- `src/adapters/dsh/sdk-extension.ts`：协议扩展的方法名与类型，`lark/steer`、`lark/interrupt`、`lark/permission`、`lark/model`、`lark/pause-goal` 请求和
   `lark.assistant-stream` 通知。
 - `src/adapters/dsh/sdk-server.ts`：继承官方 SDK server 并实现上述扩展，经 `dsh-lark-bot/sdk-server` 导出。
 - `src/adapters/dsh/managed-profile.ts`、`src/adapters/dsh/sdk-runtime.ts`：受管 profile。

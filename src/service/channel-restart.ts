@@ -9,12 +9,16 @@ import { writeFileAtomic } from '../platform/atomic-write.js';
 /** Where to say that the bot is back. */
 export interface RestartRoute {
   chatId: string;
+  /** Anchors the report in its topic. */
+  messageId: string;
   threadId?: string;
 }
 
 export type RestartDecision = 'cancelled' | 'stale' | 'started';
 
 export interface ChannelRestartOptions {
+  /** The dsh profile that runs the bot. */
+  profile: string;
   /** Remembers across the restart who has to hear about it. */
   file: string;
   /** Whether an operating-system service owns this bot and can start it again. */
@@ -29,8 +33,13 @@ export interface ChannelRestartOptions {
 /** Restarts the whole bot from chat and reports back once it is running again. */
 export class ChannelRestart {
   private readonly offers = new Map<string, { scope: string; actorId: string }>();
+  private restarting = false;
 
   constructor(private readonly options: ChannelRestartOptions) {}
+
+  get profile(): string {
+    return this.options.profile;
+  }
 
   installed(): Promise<boolean> {
     return this.options.installed();
@@ -58,10 +67,14 @@ export class ChannelRestart {
   }
 
   async start(route: RestartRoute): Promise<void> {
+    // A second restart would fail on the service lock and take back the report of the first.
+    if (this.restarting) return;
+    this.restarting = true;
     await mkdir(dirname(this.options.file), { recursive: true });
     await writeFileAtomic(this.options.file, `${JSON.stringify(route)}\n`, { mode: 0o600 });
     setTimeout(() => {
       this.options.restart().catch(async (error: unknown) => {
+        this.restarting = false;
         await rm(this.options.file, { force: true });
         await this.options.onFailed(route, error instanceof Error ? error.message : String(error));
       }).catch((error: unknown) => log.fail('restart', error, { step: 'report-failure' }));

@@ -6,6 +6,7 @@ import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
   LARK_MODEL,
+  LARK_PAUSE_GOAL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
@@ -151,6 +152,19 @@ describe('LarkSdkJsonRpcServer model', () => {
     expect(await server.handleRequest(LARK_MODEL, { sessionId: 's1', provider: 'new', model: 'm' })).toEqual({ selected: false });
     expect(await server.handleRequest(LARK_MODEL, { sessionId: 's2', provider: 'p', model: 'm' })).toEqual({ selected: false });
     expect(agent.model.select).toHaveBeenCalledOnce();
+  });
+});
+
+describe('LarkSdkJsonRpcServer goals', () => {
+  it('pauses only a goal in progress', async () => {
+    const goal = { id: 'g', revision: 2, phase: 'active' };
+    const goals = { get: () => goal, pause: vi.fn(() => { goal.phase = 'paused'; }) };
+    const agent = fakeAgent('s1', { status: 'idle' });
+    const { server } = setup([agent], { goals });
+    expect(await server.handleRequest(LARK_PAUSE_GOAL, { sessionId: 's1' })).toEqual({ paused: true });
+    expect(goals.pause).toHaveBeenCalledWith(agent, { id: 'g', revision: 2 });
+    expect(await server.handleRequest(LARK_PAUSE_GOAL, { sessionId: 's1' })).toEqual({ paused: false });
+    expect(await server.handleRequest(LARK_PAUSE_GOAL, { sessionId: 's2' })).toEqual({ paused: false });
   });
 });
 

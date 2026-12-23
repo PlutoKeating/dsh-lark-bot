@@ -45,7 +45,7 @@ const GOAL_USAGE: Text = [
 export async function handleGoal(args: string, ctx: CommandContext): Promise<void> {
   const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
   const input = args.trim();
-  const creates = input !== '' && !/^(?:clear|pause|resume|edit)(?:\s|$)/iu.test(input);
+  const creates = input !== '' && !/^(?:(?:clear|pause|resume)$|edit(?:\s|$))/iu.test(input);
   if (!creates && ctx.sessions.resumeFor(ctx.scope, cwd) === undefined) return say(ctx, GOAL_USAGE);
   const result = await ctx.nativeCommand?.(`/goal ${input}`.trim(), { create: creates });
   if (result) await say(ctx, goalText(result));

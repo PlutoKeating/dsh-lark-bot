@@ -120,7 +120,8 @@ export interface StartChannelDeps {
   languagePolicies?: LanguagePolicyStore;
   secretRequests?: SecretRequestRegistry;
   channelUpdates?: Pick<ChannelUpdateController, 'check' | 'decide'>;
-  restarts?: Pick<ChannelRestart, 'installed' | 'offer' | 'start' | 'decide'>;
+  restarts?: Pick<ChannelRestart, 'profile' | 'installed' | 'offer' | 'start' | 'decide'>;
+  pauseGoals?: (scopes: readonly string[]) => Promise<number>;
   nativeCommand?: (
     target: Pick<CommandContext, 'scope' | 'chatId' | 'messageId' | 'chatMode' | 'senderId'>,
     line: string,
@@ -358,6 +359,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         : {}),
       ...(deps.channelUpdates ? { channelUpdates: deps.channelUpdates } : {}),
       ...(deps.restarts ? { restarts: deps.restarts } : {}),
+      ...(deps.pauseGoals ? { pauseGoals: deps.pauseGoals } : {}),
       ...(deps.nativeCommand
         ? { nativeCommand: (line: string, options: { create: boolean }) => deps.nativeCommand!(target, line, options) }
         : {}),
@@ -708,7 +710,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           scope,
           actorId,
           decision: value.decision === 'confirm' ? 'confirm' : 'cancel',
-          route: { chatId: event.chatId, ...(threadId ? { threadId } : {}) },
+          route: { chatId: event.chatId, messageId: event.messageId, ...(threadId ? { threadId } : {}) },
         });
         if (outcome === 'stale') return toast('error', '此卡已失效，请重新发送 /restart', 'This card is stale; send /restart again');
         void settleCard(channel, event.messageId, outcome === 'started'

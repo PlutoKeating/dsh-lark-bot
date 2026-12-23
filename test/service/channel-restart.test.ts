@@ -11,14 +11,14 @@ async function setup(overrides: Partial<ChannelRestartOptions> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'channel-restart-'));
   roots.push(root);
   const options = {
-    file: join(root, 'state', 'restart.json'), delayMs: 0,
+    profile: 'dsh-lark', file: join(root, 'state', 'restart.json'), delayMs: 0,
     installed: async () => true, restart: vi.fn(async () => {}), onFailed: vi.fn(async () => {}), ...overrides,
   };
   return { options, restarts: new ChannelRestart(options), nextProcess: () => new ChannelRestart(options) };
 }
 
 describe('ChannelRestart', () => {
-  const route = { chatId: 'oc_chat', threadId: 'omt_thread' };
+  const route = { chatId: 'oc_chat', messageId: 'om_1', threadId: 'omt_thread' };
 
   it('restarts once per offer, for the admin and conversation it was made for', async () => {
     const { restarts, options } = await setup();
@@ -49,6 +49,14 @@ describe('ChannelRestart', () => {
     await nextProcess().deliver(send);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(route);
+  });
+
+  it('takes a second request while restarting as the same one', async () => {
+    const { restarts, options } = await setup();
+    await restarts.start(route);
+    await restarts.start(route);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(options.restart).toHaveBeenCalledTimes(1);
   });
 
   it('reports a failed restart from the process that survived it', async () => {

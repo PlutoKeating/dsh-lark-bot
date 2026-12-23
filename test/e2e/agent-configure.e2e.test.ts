@@ -131,6 +131,9 @@ describe.skipIf(!enabled)('real dsh behind the bridge (DSH_LARK_E2E=1)', () => {
     void say('in-2', 'next');
     await vi.waitFor(() => expect(requests).toHaveLength(4), { timeout: 25_000 });
     expect(requests[3]!.model).toBe('large');
+    await vi.waitFor(() => expect(texts.filter((text) => text.includes('finished'))).toHaveLength(2), { timeout: 10_000 });
+    // The reply goes out just before the task is over.
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
   }, 60_000);
 
   it('compacts the session and continues it', async () => {
@@ -158,7 +161,19 @@ describe.skipIf(!enabled)('real dsh behind the bridge (DSH_LARK_E2E=1)', () => {
     void say('in-8', '/goal');
     await vi.waitFor(() => expect(texts.join('\n')).toContain('已暂停'), { timeout: 25_000 });
     expect(requests).toHaveLength(stopped);
+    expect(texts.join('\n')).toContain('目标已暂停');
     void say('in-9', '/goal clear');
     await vi.waitFor(() => expect(texts.join('\n')).toContain('已清除目标'), { timeout: 25_000 });
   }, 90_000);
+
+  it('ends a goal whose conversation started over', async () => {
+    thinkingMs = 300;
+    void say('in-10', '/goal write another report');
+    await vi.waitFor(() => expect(texts.join('\n')).toContain('🎯 write another report'), { timeout: 25_000 });
+    void say('in-11', '/new');
+    await new Promise((resolve) => { setTimeout(resolve, 1_500); });
+    const after = requests.length;
+    await new Promise((resolve) => { setTimeout(resolve, 2_000); });
+    expect(requests).toHaveLength(after);
+  }, 60_000);
 });

@@ -14,11 +14,13 @@ import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
   LARK_MODEL,
+  LARK_PAUSE_GOAL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
   type LarkInterruptResult,
   type LarkModelResult,
+  type LarkPauseGoalResult,
   type LarkSteerResult,
 } from './sdk-extension.js';
 
@@ -29,11 +31,17 @@ export const inject = ['agents'];
 const FULL_ACCESS = 'danger-full-access';
 export const Config = OfficialConfig;
 
+/** The part of dsh's goal service used here; its package is not a dependency of the bridge. */
+interface Goals {
+  get(agent: Agent): { id: string; revision: number; phase: string } | undefined;
+  pause(agent: Agent, ref: { id: string; revision: number }): unknown;
+}
+
 /**
- * Official SDK stdio server plus the five things an IM surface needs and the
+ * Official SDK stdio server plus the things an IM surface needs and the
  * official wire protocol does not carry yet: steering a running turn at its
  * next step boundary, cancelling one turn without killing the runtime,
- * switching one session's permissions or model, and live assistant-stream frames.
+ * switching one session's permissions or model, pausing its goal, and live assistant-stream frames.
  *
  * The `@deepseek-ai/dsh-*` imports are peer dependencies: dsh resolves them to
  * the copies it ships, so this server always matches the user's dsh version.
@@ -76,6 +84,7 @@ export class LarkSdkJsonRpcServer extends HarnessSdkJsonRpcServer {
     if (method === LARK_INTERRUPT) return this.interrupt(params);
     if (method === LARK_PERMISSION) return this.setPermission(params);
     if (method === LARK_MODEL) return this.selectModel(params);
+    if (method === LARK_PAUSE_GOAL) return this.pauseGoal(params);
     return super.handleRequest(method, params);
   }
 
@@ -137,6 +146,15 @@ export class LarkSdkJsonRpcServer extends HarnessSdkJsonRpcServer {
     if (!agent || !served) return { selected: false };
     agent.model.select({ provider, model: String(params?.model) });
     return { selected: true };
+  }
+
+  private pauseGoal(params: Record<string, unknown> | undefined): LarkPauseGoalResult {
+    const agent = this.agentFor(params);
+    const goals = this.larkContext.get('goals') as Goals | undefined;
+    const goal = agent && goals?.get(agent);
+    if (goal?.phase !== 'active') return { paused: false };
+    goals!.pause(agent!, { id: goal.id, revision: goal.revision });
+    return { paused: true };
   }
 
   private isSubagent(agent: Agent): boolean {

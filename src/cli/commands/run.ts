@@ -259,6 +259,7 @@ export async function startBridgeEngine(
   });
   const channelUpdates = new ChannelUpdateController({ handoff: updateHandoff });
   const restarts = new ChannelRestart({
+    profile: dshProfileName,
     file: paths.profilePath(profileName, 'restart.json'),
     installed: async () => await new ServiceManager({
       profile: dshProfileName, env: process.env, home: homedir(), paths,
@@ -269,7 +270,7 @@ export async function startBridgeEngine(
       await liveChannel().sendMarkdown(
         route.chatId,
         bilingualMarkdown(`⚠️ 没能重启：${redactSecrets(reason)}`, `⚠️ Could not restart: ${redactSecrets(reason)}`),
-        route.threadId ? { threadId: route.threadId } : {},
+        { replyTo: route.messageId, ...(route.threadId ? { threadId: route.threadId } : {}) },
       );
     },
   });
@@ -689,6 +690,8 @@ export async function startBridgeEngine(
     const target = scope === undefined ? undefined : scopeDirectory.entry(scope);
     if (scope === undefined || workspaceCwd === undefined || target === undefined) {
       log.warn('follow-up', 'no-destination', { sessionId: followUp.sessionId });
+      // Nobody could see or stop it, and a goal would go on for many rounds.
+      void followUp.run.stop();
       return;
     }
     const speakers = sessionSpeakers.get(followUp.sessionId);
@@ -768,6 +771,7 @@ export async function startBridgeEngine(
     handoffGuard,
     channelUpdates,
     restarts,
+    pauseGoals: async (scopes) => await adapter.pauseGoals?.((sessionId) => scopes.includes(sessions.scopeForSession(sessionId) ?? '')) ?? 0,
     nativeCommand: async (target, line, { create }) => {
       const route = await resolveModelRoute(target.scope, target);
       if (route === undefined) return undefined;
@@ -930,7 +934,7 @@ export async function startBridgeEngine(
     await liveChannel().sendMarkdown(
       route.chatId,
       bilingualMarkdown(`✅ 已重启，当前版本 \`${currentVersion()}\`。`, `✅ Restarted, running version \`${currentVersion()}\`.`),
-      route.threadId ? { threadId: route.threadId } : {},
+      { replyTo: route.messageId, ...(route.threadId ? { threadId: route.threadId } : {}) },
     );
   }).catch((error: unknown) => log.fail('restart', error, { step: 'deliver-result' }));
   // Periodic new-version detection (issue #15): logs by default; pushes a

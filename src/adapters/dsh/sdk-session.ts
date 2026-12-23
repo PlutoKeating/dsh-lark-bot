@@ -24,11 +24,13 @@ import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
   LARK_MODEL,
+  LARK_PAUSE_GOAL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
   type LarkInterruptResult,
   type LarkModelResult,
+  type LarkPauseGoalResult,
   type LarkSteerResult,
 } from './sdk-extension.js';
 import { SdkEventTranslator } from './sdk-translate.js';
@@ -293,6 +295,14 @@ export class SdkRuntime {
     else this.moved.set(sessionId, route);
     this.activities.get(sessionId)?.events.push({ type: 'model', ...route });
     return true;
+  }
+
+  /** How many of the matching sessions had a goal in progress. */
+  async pauseGoals(matches: (sessionId: string) => boolean): Promise<number> {
+    if (!this.options.bridgeServer) return 0;
+    const results = await Promise.all([...this.opened].filter(matches).map((sessionId) =>
+      this.client.request(LARK_PAUSE_GOAL, { sessionId }) as Promise<LarkPauseGoalResult>));
+    return results.filter(({ paused }) => paused).length;
   }
 
   async command(options: AgentRunOptions & { sessionId: string }, line: string, fresh: boolean): Promise<NativeCommandResult> {
