@@ -15,11 +15,10 @@ describe('quick-commands', () => {
     };
   }
 
-  it('offers only commands the bridge handles, each with both languages', () => {
-    const handled = COMMAND_CATALOG.flatMap((command) => command.names).map((name) => name.replace(/^\//u, ''));
-    expect(QUICK_COMMANDS.map((command) => command.name)).toContain('menu');
+  it('offers every command the bridge handles, each with both languages', () => {
+    expect(QUICK_COMMANDS.map(({ name }) => `/${name}`)).toEqual(COMMAND_CATALOG.map(({ names }) => names[0]));
+    expect(QUICK_COMMANDS.length).toBeLessThanOrEqual(100);
     for (const command of QUICK_COMMANDS) {
-      expect(handled).toContain(command.name);
       expect(command.zh).toMatch(/\p{Script=Han}/u);
       expect(command.en).toMatch(/^[A-Z]/u);
     }
@@ -40,7 +39,7 @@ describe('quick-commands', () => {
         command: 'new',
         description: {
           default_value: '开始新会话',
-          i18n: { zh_cn: '开始新会话', en_us: 'Start a new session' },
+          i18n: { zh_cn: '开始新会话', en_us: 'New session' },
         },
       },
     });
@@ -53,6 +52,13 @@ describe('quick-commands', () => {
     }));
     expect(await registerQuickCommands(client)).toEqual({ registered: [] });
     expect(created()).toEqual([]);
+  });
+
+  it('goes on after a command the platform refuses', async () => {
+    let posts = 0;
+    const { client } = fakeClient((method) => method === 'GET' ? { code: 0, data: {} } : { code: ++posts === 2 ? 1 : 0 });
+    const names = QUICK_COMMANDS.map(({ name }) => name);
+    expect(await registerQuickCommands(client)).toEqual({ registered: names.filter((_, index) => index !== 1) });
   });
 
   it('reports the API as unavailable instead of throwing', async () => {

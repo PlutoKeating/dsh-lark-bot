@@ -141,6 +141,12 @@ export interface AgentRun {
   waitForExit(timeoutMs: number): Promise<boolean>;
 }
 
+/** Answer of a slash command that the runtime itself implements. */
+export interface NativeCommandResult {
+  kind: 'success' | 'error';
+  text: string;
+}
+
 export interface AgentAvailability {
   ok: boolean;
   error: string | undefined;
@@ -172,6 +178,13 @@ export interface AgentAdapter {
   refreshPermissions?(): Promise<void>;
   /** Move an open session to another model from its next step on. False when it stays as it is. */
   selectModel?(sessionId: string, route: { provider: string; model: string }): Promise<boolean>;
+  /**
+   * Run one of the runtime's own slash commands without a model turn. `fresh` opens a new session
+   * under the given id; turns the command starts arrive through `onFollowUp`.
+   */
+  nativeCommand?(options: AgentRunOptions & { sessionId: string }, line: string, fresh: boolean): Promise<NativeCommandResult>;
+  /** Keep the goals of matching open sessions from continuing by themselves; resolves to how many did. */
+  pauseGoals?(matches: (sessionId: string) => boolean): Promise<number>;
   /** Map a subagent session to the conversation it works for. */
   rootSessionId?(sessionId: string): string;
   /** Observe turns that start without a bridge prompt so their output is not lost. */

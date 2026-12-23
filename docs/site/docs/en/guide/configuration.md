@@ -64,7 +64,7 @@ Two more sets of permissions in the same console are optional. Publish a new ver
 | Permission | What it is for |
 | --- | --- |
 | `im:message.reactions:write_only` | Reactions that show whether your message is waiting, in progress or read |
-| `application:app_slash_command:read`<br>`application:app_slash_command:write` | A list of common commands when you type `/` |
+| `application:app_slash_command:read`<br>`application:app_slash_command:write` | A list of all commands when you type `/` |
 
 ## Environment variables
 

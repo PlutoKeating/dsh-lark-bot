@@ -64,6 +64,8 @@ import type { ExecutionModeStore } from '../bot/execution-mode-store.js';
 import type { LanguagePolicyStore } from '../bot/language-policy-store.js';
 import type { SecretRequestRegistry } from '../secret/registry.js';
 import { renderSecretCard } from '../card/secret-card.js';
+import type { NativeCommandResult } from '../adapters/types.js';
+import type { ChannelRestart } from '../service/channel-restart.js';
 import type { ChannelUpdateController } from '../upgrade/channel-update.js';
 
 export type QueuedMessage = NormalizedMessage & { workspaceCwd: string };
@@ -118,6 +120,13 @@ export interface StartChannelDeps {
   languagePolicies?: LanguagePolicyStore;
   secretRequests?: SecretRequestRegistry;
   channelUpdates?: Pick<ChannelUpdateController, 'check' | 'decide'>;
+  restarts?: Pick<ChannelRestart, 'profile' | 'installed' | 'offer' | 'start' | 'decide'>;
+  pauseGoals?: (scopes: readonly string[]) => Promise<number>;
+  nativeCommand?: (
+    target: Pick<CommandContext, 'scope' | 'chatId' | 'messageId' | 'chatMode' | 'senderId'>,
+    line: string,
+    options: { create: boolean },
+  ) => Promise<NativeCommandResult | undefined>;
   models: ModelStore;
   wizardStore: WizardStore;
   dshConfig: DshProviderManager;
@@ -349,6 +358,11 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           } }
         : {}),
       ...(deps.channelUpdates ? { channelUpdates: deps.channelUpdates } : {}),
+      ...(deps.restarts ? { restarts: deps.restarts } : {}),
+      ...(deps.pauseGoals ? { pauseGoals: deps.pauseGoals } : {}),
+      ...(deps.nativeCommand
+        ? { nativeCommand: (line: string, options: { create: boolean }) => deps.nativeCommand!(target, line, options) }
+        : {}),
     };
   };
 
@@ -685,6 +699,24 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         return outcome.kind === 'cancelled'
           ? toast('info', '已取消', 'Cancelled')
           : toast('success', '已开始更新', 'Update started');
+      }
+      if (value?.cmd === 'restart') {
+        const actorId = event.operator?.openId;
+        if (!deps.restarts || !actorId || actorId !== value.actorId || !deps.accessManager.isAdmin(actorId)) {
+          return toast('error', '只有发起重启的管理员能点', 'Only the admin who asked can use this card');
+        }
+        const outcome = await deps.restarts.decide({
+          offerId: String(value.offerId),
+          scope,
+          actorId,
+          decision: value.decision === 'confirm' ? 'confirm' : 'cancel',
+          route: { chatId: event.chatId, messageId: event.messageId, ...(threadId ? { threadId } : {}) },
+        });
+        if (outcome === 'stale') return toast('error', '此卡已失效，请重新发送 /restart', 'This card is stale; send /restart again');
+        void settleCard(channel, event.messageId, outcome === 'started'
+          ? { zh: '🔄 正在重启，好了告诉你', en: '🔄 Restarting; you will hear back when it is done' }
+          : { zh: '已取消重启', en: 'Restart cancelled' });
+        return outcome === 'started' ? toast('success', '开始重启', 'Restarting') : toast('info', '已取消', 'Cancelled');
       }
       if ((value?.cmd === 'secret-submit' || value?.cmd === 'secret-cancel') && deps.secretRequests) {
         const id = typeof value.id === 'string' ? value.id : '';

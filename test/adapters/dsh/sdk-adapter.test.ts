@@ -214,6 +214,35 @@ describe('SdkDshAdapter', () => {
     await adapter.dispose();
   });
 
+  it('runs a dsh command in a reopened session, and a message sent meanwhile shares that session', async () => {
+    const { adapter, created } = setup();
+    const target = { ...options({ runtimeKey: 'a', sessionId: 's1' }), sessionId: 's1' };
+    const answer = adapter.nativeCommand(target, '/compact', false);
+    const run = adapter.run(target);
+    expect(await answer).toEqual({ kind: 'success', text: 'done' });
+    const { client } = created[0]!;
+    await finish(run, client);
+    expect(created).toHaveLength(1);
+    expect(client.resumed).toEqual(['s1']);
+    expect(client.prompts[0]!.sessionId).toBe('s1');
+  });
+
+  it('starts a session for a dsh command and announces the turns it causes', async () => {
+    const { adapter, created } = setup();
+    const followUps: FollowUpRun[] = [];
+    adapter.onFollowUp((followUp) => followUps.push(followUp));
+    await adapter.nativeCommand({ ...options({ runtimeKey: 'a' }), sessionId: 'new' }, '/goal ship it', true);
+    const { client } = created[0]!;
+    expect(client.resumed).toEqual([]);
+    client.answer('new', 'round one');
+    await vi.waitFor(() => expect(followUps).toMatchObject([{ sessionId: 'new', runtimeKey: 'a' }]));
+  });
+
+  it('says so when this dsh does not know the command', async () => {
+    const { adapter } = setup({}, (client) => { client.onQuery = async () => ({ kind: 'prompt', messageId: 'm' }); });
+    await expect(adapter.nativeCommand({ ...options(), sessionId: 's1' }, '/goal x', true)).rejects.toThrow('no /goal command');
+  });
+
   it('retries the initialize handshake on the provider registration race', async () => {
     let failures = 1;
     const { adapter, created } = setup({}, (client) => {

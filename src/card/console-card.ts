@@ -219,6 +219,7 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
       session: {
         title: t('会话与归档', 'Sessions and archives'),
         elements: () => [
+          button(t('压缩上下文', 'Compact context'), run({ line: '/compact' })),
           button(t('最近聊了什么', 'Recent context'), run({ line: '/resume' })),
           button(t('归档并导出', 'Archive and export'), run({ line: '/archive' })),
           button(t('归档列表', 'Archives'), run({ line: '/archive list' })),
@@ -242,6 +243,7 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
         title: t('更新与诊断', 'Updates and diagnostics'),
         elements: () => [
           button(t('检查更新', 'Check for updates'), run({ line: '/upgrade' })),
+          button(t('重启机器人', 'Restart the bot'), run({ line: '/restart' })),
           button(t('导出诊断包', 'Export diagnostics'), run({ line: '/doctor' })),
           button(t('通知渠道', 'Notification channels'), run({ line: '/channels list' })),
           button(t('全部命令', 'All commands'), run({ line: '/help' })),

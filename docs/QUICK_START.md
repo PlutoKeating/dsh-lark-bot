@@ -121,12 +121,14 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | --- | --- |
 | `/menu` | 打开控制台卡片 |
 | `/new` | 开始新会话 |
+| `/compact` | 把较早的对话压缩成摘要，腾出上下文 |
 | `/stop` | 终止当前 scope 的任务 |
 | `/cd <path>` | 切换到该目录的独立会话（切回可继续） |
 | `/status` | 查看状态、上下文 / token 与待处理卡 |
 | `/config` | 模型 / Provider / 凭据管理卡片 |
 | `/permission [ask\|allow\|deny\|bypass\|default] [global\|scope]` | 查看或设置权限（设置需管理员） |
 | `/replies busy steer\|queue\|interrupt` | 任务进行中的消息如何处理 |
+| `/restart` | 重启机器人（管理员） |
 | `/help` | 查看当前版本的完整命令清单 |
 
 完整命令表见 [`MANUAL.md`](MANUAL.md) §4。

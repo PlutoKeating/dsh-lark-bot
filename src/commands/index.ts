@@ -1,3 +1,4 @@
+import { log } from '../core/logger.js';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -70,6 +71,10 @@ import type { LanguagePolicyStore } from '../bot/language-policy-store.js';
 import type { SecretTargetType } from '../secret/registry.js';
 import { handleMenu } from './console.js';
 import { assertCommandCatalogMatches, renderCommandHelp } from './catalog.js';
+import type { NativeCommandResult } from '../adapters/types.js';
+import { renderRestartCard } from '../card/restart-card.js';
+import type { ChannelRestart } from '../service/channel-restart.js';
+import { handleCompact, handleGoal } from './native.js';
 import type { ChannelUpdateController } from '../upgrade/channel-update.js';
 
 export interface CommandChannel {
@@ -157,6 +162,14 @@ export interface CommandContext {
     remove(target: SecretTargetType, reference: string): Promise<boolean>;
   };
   channelUpdates?: Pick<ChannelUpdateController, 'check'>;
+  restarts?: Pick<ChannelRestart, 'profile' | 'installed' | 'offer' | 'start'>;
+  /** Pause the goals of these scopes, also between two of their turns. */
+  pauseGoals?: (scopes: readonly string[]) => Promise<number>;
+  /**
+   * Run one of dsh's own slash commands in this conversation's session. Undefined when the
+   * user already heard why it cannot run.
+   */
+  nativeCommand?: (line: string, options: { create: boolean }) => Promise<NativeCommandResult | undefined>;
 }
 
 type Handler = (args: string, ctx: CommandContext) => Promise<void>;
@@ -582,6 +595,34 @@ async function handleUpgrade(_args: string, ctx: CommandContext): Promise<void> 
   });
 }
 
+async function handleRestart(args: string, ctx: CommandContext): Promise<void> {
+  if (!requireAdmin(ctx)) return;
+  if (!ctx.senderId || !ctx.restarts) return;
+  if (!await ctx.restarts.installed()) {
+    const { profile } = ctx.restarts;
+    await reply(
+      ctx,
+      `机器人没有装成后台服务，重启后没有人能把它拉起来。请在电脑上运行 \`npx dsh-lark-bot@latest service install --profile ${profile}\`。`,
+      `The bot is not installed as a background service, so nothing would start it again. Run \`npx dsh-lark-bot@latest service install --profile ${profile}\` on the computer.`,
+    );
+    return;
+  }
+  if (args.trim() === 'now') {
+    await reply(ctx, '🔄 正在重启，好了告诉你。', '🔄 Restarting; you will hear back when it is done.');
+    await ctx.restarts.start({ chatId: ctx.chatId, messageId: ctx.messageId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}) });
+    return;
+  }
+  await ctx.channel.sendCard(ctx.chatId, renderRestartCard({
+    scope: ctx.scope,
+    actorId: ctx.senderId,
+    offerId: ctx.restarts.offer(ctx.scope, ctx.senderId),
+    running: ctx.activeRuns.entries().length,
+  }), {
+    ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
+    replyTo: ctx.messageId,
+  });
+}
+
 async function handleDoctor(_args: string, ctx: CommandContext): Promise<void> {
   if (!requireAdmin(ctx)) return;
   if (!ctx.createDiagnosticBundle) {
@@ -752,8 +793,17 @@ async function handleStop(_args: string, ctx: CommandContext): Promise<void> {
     ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
     ...(ctx.senderId ? { senderId: ctx.senderId } : {}),
   });
+  // Side by side: a dsh that no longer answers must not keep the tasks from being stopped.
+  const pausing = ctx.pauseGoals?.(scopes).catch((error: unknown) => {
+    log.warn('goal', 'pause-failed', { reason: error instanceof Error ? error.message : String(error) });
+    return 0;
+  });
   let stopped = 0;
   for (const scope of scopes) stopped += await ctx.activeRuns.interrupt(scope);
+  if (await pausing) {
+    await reply(ctx, '已停止，目标已暂停。发 `/goal resume` 继续。', 'Stopped, and the goal is paused. Send `/goal resume` to continue.');
+    return;
+  }
   await reply(
     ctx,
     stopped > 0
@@ -1227,6 +1277,7 @@ async function handleSecret(args: string, ctx: CommandContext): Promise<void> {
 const handlers: Record<string, Handler> = {
   '/new': handleNew,
   '/reset': handleNew,
+  '/clear': handleNew,
   '/newg': handleNewGroup,
   '/cd': handleCd,
   '/ws': handleWs,
@@ -1234,8 +1285,11 @@ const handlers: Record<string, Handler> = {
   '/jobs': handleJobs,
   '/version': handleVersion,
   '/upgrade': handleUpgrade,
+  '/restart': handleRestart,
   '/doctor': handleDoctor,
   '/resume': handleResume,
+  '/compact': handleCompact,
+  '/goal': handleGoal,
   '/stop': handleStop,
   '/timeout': handleTimeout,
   '/concurrency': handleConcurrency,
@@ -1269,9 +1323,9 @@ assertCommandCatalogMatches(Object.keys(handlers));
 export async function tryHandleCommand(text: string, ctx: CommandContext): Promise<boolean> {
   const trimmed = text.trim();
   if (!trimmed.startsWith('/')) return false;
-  const [command, ...rest] = trimmed.split(/\s+/);
-  const handler = handlers[command ?? ''];
+  const command = trimmed.split(/\s/u, 1)[0]!;
+  const handler = handlers[command];
   if (!handler) return false;
-  await handler(rest.join(' '), ctx);
+  await handler(trimmed.slice(command.length).trim(), ctx);
   return true;
 }
