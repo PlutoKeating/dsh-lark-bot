@@ -625,7 +625,7 @@ export async function buildAgentAdapter(
 翻译与 runtime 管理模块：
 
 - `src/adapters/dsh/sdk-translate.ts`：SDK 通知 → `AgentEvent`，含每段文字的 `text_end` 与失败重试的 `attempt_discarded`。
-- `src/adapters/dsh/sdk-extension.ts`：协议扩展的方法名与类型，`lark/steer`、`lark/interrupt`、`lark/permission` 请求和
+- `src/adapters/dsh/sdk-extension.ts`：协议扩展的方法名与类型，`lark/steer`、`lark/interrupt`、`lark/permission`、`lark/model`、`lark/pause-goal` 请求和
   `lark.assistant-stream` 通知。
 - `src/adapters/dsh/sdk-server.ts`：继承官方 SDK server 并实现上述扩展，经 `dsh-lark-bot/sdk-server` 导出。
 - `src/adapters/dsh/managed-profile.ts`、`src/adapters/dsh/sdk-runtime.ts`：受管 profile。
@@ -851,7 +851,7 @@ export interface Logger {
   该卡片的更新随应答返回（`card.type=raw`），之后的更新等应答发出 500 ms 再执行；处理超过 2.5 秒先应答。
 - `src/bridge/chat-bubbles.ts`：`ChatBubbles` 包装出站发送，让正在展示的 run 知道卡片下方出现了新消息。
 - `src/bridge/message-reactions.ts`：在用户消息上维护 `OneSecond` / `Typing` / `Get` 表情回执，缺少权限时跳过。
-- `src/onboard/quick-commands.ts`：启动时通过 `/open-apis/application/v7/app_slash_commands` 注册 `/` 面板命令，只补缺少的。
+- `src/onboard/quick-commands.ts`：启动时通过 `/open-apis/application/v7/app_slash_commands` 把命令目录里的全部命令注册到 `/` 面板，只补缺少的；单条被拒时记录 `quick-commands/refused` 并继续。
 
 `src/bridge/send-options.ts` 定义出站 `SendOptions { replyTo?, mentions?, threadId? }` 与
 `MentionTarget { userId, name? }`：`sendMarkdown` / `sendCard` / `openCard` 均接受该选项，
@@ -1002,6 +1002,13 @@ export function heartbeatAgeMs(payload: HeartbeatPayload, now?: number): number;
 桥接引擎（`startBridgeEngine`，§3）启动后以 `DSH_LARK_HEARTBEAT_MS`（默认 5000）周期写入
 `~/.dsh-lark/profiles/<bridge-profile>/guardian/heartbeat.json`（0600 原子写），引擎停止时
 停止心跳。
+
+飞书内 `/restart` 由 `src/service/channel-restart.ts` 处理：确认后把回报用的 chat/thread 写入
+`profiles/<bridge-profile>/restart.json`（0600），再由独立进程执行 `service restart`；新进程在通道、callback server 和
+heartbeat 就绪后读取并删除该文件，向原会话回报一次。重启失败时由仍在运行的旧进程回报原因，输出在同目录 `restart.log`。
+
+`AgentAdapter.nativeCommand(options, line, fresh)` 用官方协议的 `session/query` 执行 dsh 自带的斜杠命令，不产生模型轮；
+`/compact` 与 `/goal` 使用它。命令引发的后续轮次经 `onFollowUp` 展示。
 
 飞书内 `/upgrade` 使用 `profiles/<bridge-profile>/guardian/update.json`（0600）保存精确目标版本、
 请求者与 chat/thread 回复路由、执行状态和终态是否已交付。卡片 offer 只在内存保存十分钟并绑定

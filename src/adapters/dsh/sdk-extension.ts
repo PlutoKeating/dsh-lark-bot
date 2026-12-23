@@ -10,6 +10,8 @@ export const LARK_INTERRUPT = 'lark/interrupt';
 export const LARK_PERMISSION = 'lark/permission';
 /** Move one session to another model from its next step on. */
 export const LARK_MODEL = 'lark/model';
+/** Keep a goal from starting its next round, also while no turn is running. */
+export const LARK_PAUSE_GOAL = 'lark/pause-goal';
 export const LARK_ASSISTANT_STREAM = 'lark.assistant-stream';
 
 export interface LarkSteerResult {
@@ -19,6 +21,10 @@ export interface LarkSteerResult {
 
 export interface LarkInterruptResult {
   interrupted: boolean;
+}
+
+export interface LarkPauseGoalResult {
+  paused: boolean;
 }
 
 export interface LarkModelResult {

@@ -3,6 +3,7 @@ import type {
   AgentAdapter,
   AgentRun,
   AgentRunOptions,
+  NativeCommandResult,
   UserQuestionAnswer,
   UserQuestionRequest,
 } from '../adapters/types.js';
@@ -194,7 +195,54 @@ async function runAttempt(
   const history = sessionId !== undefined ? [] : input.sessions.historyFor(input.scope, workspaceCwd);
   const prompt = buildPrompt(history, input.messages, input.role, input.collaborationPeers, input.executionMode ?? 'balanced', input.channelContext);
   const runId = randomUUID();
-  const run = input.adapter.run({
+  const run = input.adapter.run(runOptions(input, { runId, cwd, workspaceCwd, sessionId, prompt, replyOptions }));
+  return followRun(input, run, { runId, workspaceCwd, sessionId, replyOptions });
+}
+
+/**
+ * Run one of dsh's own slash commands in the session of this workspace. Undefined when there is no
+ * session yet and the command does not start one.
+ */
+export async function runNativeCommand(
+  input: RunFlowInput,
+  line: string,
+  create: boolean,
+  onSession: (sessionId: string) => void,
+): Promise<NativeCommandResult | undefined> {
+  if (!input.adapter.nativeCommand) throw new Error('this runtime has no commands of its own');
+  const workspaceCwd = input.workspaceCwd ?? input.workspaces.cwdFor(input.scope) ?? input.defaultWorkspace;
+  const stored = input.sessions.resumeFor(input.scope, workspaceCwd);
+  if (stored === undefined && !create) return undefined;
+  const cwd = (await input.workspaceManager?.ensure(input.scope, workspaceCwd))?.cwd ?? workspaceCwd;
+  const sessionId = stored ?? `session-${randomUUID().replaceAll('-', '')}`;
+  // Before the command runs: the turns it starts find their conversation through this binding.
+  if (stored === undefined) input.sessions.set(input.scope, sessionId, workspaceCwd);
+  onSession(sessionId);
+  const replyOptions = input.replyTo ? { replyTo: input.replyTo } : {};
+  try {
+    return await input.adapter.nativeCommand(
+      { ...runOptions(input, { runId: randomUUID(), cwd, workspaceCwd, sessionId, prompt: '', replyOptions }), sessionId },
+      line,
+      stored === undefined,
+    );
+  } catch (error) {
+    if (stored === undefined) input.sessions.clearSession(input.scope, workspaceCwd);
+    throw error;
+  }
+}
+
+function runOptions(
+  input: RunFlowInput,
+  { runId, cwd, workspaceCwd, sessionId, prompt, replyOptions }: {
+    runId: string;
+    cwd: string;
+    workspaceCwd: string;
+    sessionId: string | undefined;
+    prompt: string;
+    replyOptions: SendOptions;
+  },
+): AgentRunOptions {
+  return {
     runId,
     runtimeKey: `${input.scope}\0${workspaceCwd}`,
     prompt,
@@ -216,8 +264,7 @@ async function runAttempt(
         }
       : {}),
     ...humanInputHandlers(input, runId, replyOptions),
-  });
-  return followRun(input, run, { runId, workspaceCwd, sessionId, replyOptions });
+  };
 }
 
 /** Show a turn that dsh started by itself, such as after a background job finished. */

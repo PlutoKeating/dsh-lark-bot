@@ -87,6 +87,8 @@ dsh --profile dsh-lark                              # ② 启动
 | `/permission [ask\|allow\|deny\|bypass\|default] [global]` | 查看 / 设置权限（设置需管理员） |
 | `/config` | 模型 / Provider / 凭据管理卡片（`/model`、`/provider(s)`、`/key` 为同一张卡的别名） |
 | `/new` `/reset` | 开始新会话 |
+| `/compact` | 压缩较早的对话，腾出上下文 |
+| `/goal <目标>` | 让 agent 持续推进到目标完成 |
 | `/status` | 查看状态卡（工作区 / 模型 / session / run / token / 任务账本） |
 | `/mode`（`/effort`） | 选择快速 / 均衡 / 深入任务强度 |
 | `/cd <path>` | 切到该目录的独立会话 |
@@ -98,6 +100,7 @@ dsh --profile dsh-lark                              # ② 启动
 | `/channels [list\|show\|add\|accept\|remove\|enable\|disable …]` | 管理出站通知渠道（管理员）；`add --qr <wechat\|qq>` 扫码即建 |
 | `/stop` | 终止当前任务 |
 | `/upgrade` | 自更新（管理员） |
+| `/restart` | 重启机器人（管理员） |
 | `/doctor` | 生成脱敏诊断包（管理员） |
 | `/help` | 查看命令清单 |
 

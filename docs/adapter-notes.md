@@ -39,7 +39,7 @@
 | `src/adapters/dsh/sdk-session.ts` | 单个会话的轮次、插话、中断与事件归属 |
 | `src/adapters/dsh/sdk-translate.ts` | SDK 通知 → `AgentEvent`；图片组成原生 image block |
 | `src/adapters/dsh/sdk-extension.ts` | 协议扩展的方法名与类型 |
-| `src/adapters/dsh/sdk-server.ts` | 继承官方 SDK server，实现 `lark/steer`、`lark/interrupt`、`lark/permission` 与流式通知 |
+| `src/adapters/dsh/sdk-server.ts` | 继承官方 SDK server，实现 `lark/steer`、`lark/interrupt`、`lark/permission`、`lark/model`、`lark/pause-goal` 与流式通知 |
 | `src/adapters/dsh/managed-profile.ts` | 受管 profile 的内容、校验与重写 |
 | `src/adapters/dsh/sdk-runtime.ts` | `ensureSdkProfile` / `resolveSdkLaunch`（`dsh-lark-sdk` profile） |
 | `src/adapters/dsh/event-channel.ts` | 有序事件队列（流式事件中转） |

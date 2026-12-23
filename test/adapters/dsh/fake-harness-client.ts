@@ -28,6 +28,8 @@ export class FakeHarnessClient {
 
   onInitialize: () => Promise<void> = () => Promise.resolve();
   onResume: (sessionId: string) => Promise<void> = () => Promise.resolve();
+  onQuery: (line: string) => Promise<unknown> = () =>
+    Promise.resolve({ kind: 'command', execution: { commandId: 'c1', result: { kind: 'success', text: 'done' } } });
   onSteer: (sessionId: string) => Promise<unknown> = () =>
     Promise.resolve({ accepted: true, messageId: 'steer-1' });
   onInterrupt: (sessionId: string) => Promise<unknown> = (sessionId) => {
@@ -81,6 +83,7 @@ export class FakeHarnessClient {
     const sessionId = String(params.sessionId);
     if (method === LARK_PERMISSION || method === LARK_WITHDRAW) return Promise.resolve({});
     if (method === LARK_MODEL) return Promise.resolve({ selected: true });
+    if (method === 'session/query') return this.onQuery((params.contentBlocks as Array<{ text: string }>)[0]!.text);
     if (method === LARK_STEER) return this.onSteer(sessionId);
     if (method === LARK_INTERRUPT) return this.onInterrupt(sessionId);
     return Promise.reject(new Error(`unknown method: ${method}`));

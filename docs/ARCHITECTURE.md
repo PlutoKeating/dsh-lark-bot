@@ -92,7 +92,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
      旧进程跑完手头任务再关闭。持久化会话可跨 bridge 重启续接；dsh 拒绝续接时，run-flow 提示用户并带着聊天记录
      开新会话。零活动阶段的模型、provider 或传输错误按普通失败处理，不清除会话绑定。
    - **协议扩展**：受管 profile 用 `dsh-lark-bot/sdk-server`（`src/adapters/dsh/sdk-server.ts`）替换官方 SDK server 行。
-     它继承官方实现，增加 `lark/steer`、`lark/interrupt`、`lark/permission` 三个请求和 `lark.assistant-stream` 通知
+     它继承官方实现，增加 `lark/steer`、`lark/interrupt`、`lark/permission`、`lark/model`、`lark/pause-goal` 等请求和 `lark.assistant-stream` 通知
      （`src/adapters/dsh/sdk-extension.ts`）。
    - **子代理与后续轮次**：子代理 session 由 `rootSessionId` 映射到所属会话，其审批和提问回到同一聊天。dsh 在后台
      任务完成后自行开始的轮次经 `onFollowUp` 展示。

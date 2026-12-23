@@ -23,6 +23,7 @@ Send commands in the chat. In a group, mention the bot first. Parts in square br
 
 | Command | What it does |
 | --- | --- |
+| `/compact` | Summarize the older conversation to free up context |
 | `/newg <name>` | Create a group with its own session |
 | `/resume` | Show recent context |
 | `/retention [N\|default]` | Set how many messages a session keeps |
@@ -45,6 +46,10 @@ Send commands in the chat. In a group, mention the bot first. Parts in square br
 
 | Command | What it does |
 | --- | --- |
+| `/goal <objective>` | Keep the agent going, turn after turn, until the objective is reached |
+| `/goal` | Show progress |
+| `/goal pause\|resume\|clear` | Pause, continue or clear the goal |
+| `/goal edit <objective>` | Change the goal |
 | `/replies busy steer\|queue\|interrupt` | Messages during a task: join, wait or interrupt |
 | `/replies [show\|default\|set …]` | View or set how replies are combined, spaced out and deduplicated |
 | `/mode [quick\|balanced\|deep]` | Set effort. `/effort` is the same |
@@ -98,6 +103,7 @@ Everything here except viewing needs an admin. See [Security and permissions](/e
 | --- | --- |
 | `/version` | Show the installed and latest versions |
 | `/upgrade` | Check for an update and confirm it (admin) |
+| `/restart` | Restart the bot. It reports back when it is done (admin) |
 | `/doctor` | Export diagnostics with sensitive details removed (admin) |
 | `/language …` | Set the language of notices and answers. Changes need an admin |
 

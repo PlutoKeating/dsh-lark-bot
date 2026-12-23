@@ -2,6 +2,12 @@
 
 > 前半部分是面向用户的版本迁移说明，后半部分是更新链路的架构（组件、路径、执行顺序与已知边界）。
 
+## 从 0.22 升级到 0.23
+
+`npx dsh-lark-bot@latest upgrade --profile <name> --yes --restart`，或由管理员在飞书发 `/upgrade`。所有数据保留，没有需要手动处理的设置。
+
+- 输入 `/` 时的指令列表在升级后的首次启动里补全，飞书客户端可能要过一会儿才刷新。
+
 ## 从 0.21 升级到 0.22
 
 `npx dsh-lark-bot@latest upgrade --profile <name> --yes --restart`，所有数据保留，没有需要手动处理的设置。

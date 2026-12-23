@@ -5,6 +5,7 @@ import type {
   AgentRun,
   AgentRunOptions,
   FollowUpRun,
+  NativeCommandResult,
 } from '../types.js';
 import type { SdkLaunchSpec } from './sdk-runtime.js';
 import { initializeRuntime, SdkRuntime, type ModelRoute } from './sdk-session.js';
@@ -144,6 +145,21 @@ export class SdkDshAdapter implements AgentAdapter {
 
   async selectModel(sessionId: string, route: ModelRoute): Promise<boolean> {
     return await this.liveRuntimes().find((runtime) => runtime.owns(sessionId))?.selectModel(sessionId, route) ?? false;
+  }
+
+  async pauseGoals(matches: (sessionId: string) => boolean): Promise<number> {
+    const counts = await Promise.all(this.liveRuntimes().map((runtime) => runtime.pauseGoals(matches)));
+    return counts.reduce((sum, count) => sum + count, 0);
+  }
+
+  async nativeCommand(options: AgentRunOptions & { sessionId: string }, line: string, fresh: boolean): Promise<NativeCommandResult> {
+    const cwd = options.cwd ?? process.cwd();
+    const runtime = this.liveRuntimes().find((candidate) => candidate.isActive(options.sessionId)) ??
+      this.runtimeFor(options.runtimeKey ?? cwd, cwd, {
+        provider: options.provider ?? this.route.provider,
+        model: options.model ?? this.route.model,
+      });
+    return runtime.command(options, line, fresh);
   }
 
   /** Any persisted session can be reopened unless a turn is using it right now. */

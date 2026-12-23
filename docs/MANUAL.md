@@ -91,7 +91,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | 命令 | 作用 |
 | --- | --- |
 | `/menu` | 打开控制台卡片（直接发「菜单」也可以） |
-| `/new` `/reset` | 开始新会话 |
+| `/new` `/reset` `/clear` | 开始新会话 |
 | `/newg` | `<群名>` — 新建群聊并开始独立会话 |
 | `/cd` | `<path>` — 切换到该目录的独立会话 |
 | `/ws` | `list\|save <name>\|use <name>\|remove <name>` — 管理工作空间 |
@@ -99,8 +99,11 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | `/jobs` | `[show <消息ID>\|retry <消息ID>]` — 对账并重试任务 |
 | `/version` | 查看当前与最新版本 |
 | `/upgrade` | 检查并确认机器人自更新（管理员） |
+| `/restart` | `[now]` — 重启机器人，`now` 跳过确认（管理员） |
 | `/doctor` | 生成脱敏诊断包（管理员） |
 | `/resume` | 查看当前会话最近上下文 |
+| `/compact` | 把较早的对话压缩成摘要，腾出上下文 |
+| `/goal` | `[<目标>\|edit <目标>\|pause\|resume\|clear]` — 让 agent 持续推进到目标完成 |
 | `/stop` | 终止当前 scope 的任务 |
 | `/timeout` | `[N\|off\|default]` — 查看或设置空闲超时 |
 | `/concurrency` | `[N\|default]` — 查看或设置 scope 并行数 |
@@ -127,6 +130,10 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 
 命令表与 bot 的 `/help` 同源（`src/commands/catalog.ts`）。几个命令还有表中未列的写法：
 
+- `/restart`：重启后台服务，进行中的任务会中断，会话和设置保留；重启完成后在原会话回报版本。机器人没有装成后台服务时
+  不执行，并提示安装命令；
+- `/compact`：在当前会话里执行 dsh 的 `/compact`，要等任务结束；压缩期间发来的消息在压缩完成后处理；
+- `/goal`：执行 dsh 的 `/goal`。目标进行时每一轮都有自己的过程卡，`/stop` 会停下当前一轮并暂停目标（两轮之间也有效），之后用 `/goal resume` 继续；
 - `/jobs list`：等同裸 `/jobs`；`/notifications default`：恢复默认提醒策略；
 - `/invite list`、`/invite remove user|group <id>`：查看、移除白名单；
 - `/channels add --qr <wechat|qq>`、`/channels accept …`：扫码绑定与手动补录通知渠道；
@@ -151,8 +158,8 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 `/menu <页名>` 可直达某一页（`home|permission|settings|workspace|session|role|maintenance`）。每个按钮和下拉框都等于
 执行一条普通命令，权限检查与直接发命令一致；「全部放行」会先弹确认。选项改完后卡片原地更新，结果用顶部提示显示。
 
-**`/` 面板**：bot 启动时把 `menu`、`stop`、`new`、`status`、`config`、`permission` 注册到飞书输入框的 `/`
-面板，只补缺少的项。需要应用权限 `application:app_slash_command:read` 与
+**`/` 面板**：bot 启动时把命令表里的全部命令（别名除外）注册到飞书输入框的 `/`
+面板，只补缺少的项；升级后新增的命令在重启时自动补上。需要应用权限 `application:app_slash_command:read` 与
 `application:app_slash_command:write`；没有权限时跳过，其他功能不受影响。
 
 **机器人菜单**（私聊输入框旁的菜单，需在飞书开放平台配置一次）：
