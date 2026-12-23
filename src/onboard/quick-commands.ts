@@ -1,4 +1,5 @@
 import type { LarkChannel } from '@larksuite/channel';
+import { COMMAND_CATALOG } from '../commands/catalog.js';
 import { log } from '../core/logger.js';
 
 export interface QuickCommand {
@@ -8,15 +9,9 @@ export interface QuickCommand {
   en: string;
 }
 
-/** The commands offered when a user types `/` in Feishu; everything else is in the console. */
-export const QUICK_COMMANDS: readonly QuickCommand[] = [
-  { name: 'menu', zh: '打开控制台', en: 'Open the console' },
-  { name: 'stop', zh: '停止当前任务', en: 'Stop the running task' },
-  { name: 'new', zh: '开始新会话', en: 'Start a new session' },
-  { name: 'status', zh: '查看状态', en: 'Show status' },
-  { name: 'config', zh: '模型和密钥', en: 'Models and credentials' },
-  { name: 'permission', zh: '查看权限', en: 'Show permissions' },
-];
+/** Offered when a user types `/` in Feishu: every command, under its first name. Feishu takes up to 100. */
+export const QUICK_COMMANDS: readonly QuickCommand[] = COMMAND_CATALOG
+  .map(({ names, title }) => ({ name: names[0]!.slice(1), ...title }));
 
 const ENDPOINT = '/open-apis/application/v7/app_slash_commands';
 
@@ -38,14 +33,21 @@ export async function registerQuickCommands(
     const known = new Set((listed.data?.items ?? listed.data?.commands ?? [])
       .map(({ command }) => command?.replace(/^\//u, '')));
     const missing = QUICK_COMMANDS.filter(({ name }) => !known.has(name));
+    const registered: string[] = [];
     for (const { name, zh, en } of missing) {
-      expectOk(await client.request<SlashCommandsResponse>({
-        method: 'POST',
-        url: ENDPOINT,
-        data: { command: name, description: { default_value: zh, i18n: { zh_cn: zh, en_us: en } } },
-      }));
+      try {
+        expectOk(await client.request<SlashCommandsResponse>({
+          method: 'POST',
+          url: ENDPOINT,
+          data: { command: name, description: { default_value: zh, i18n: { zh_cn: zh, en_us: en } } },
+        }));
+        registered.push(name);
+      } catch (error) {
+        // One refused name must not hide the commands after it; the next start tries again.
+        log.warn('quick-commands', 'refused', { name, reason: error instanceof Error ? error.message : String(error) });
+      }
     }
-    return { registered: missing.map(({ name }) => name) };
+    return { registered };
   } catch (error) {
     const unavailable = error instanceof Error ? error.message : String(error);
     log.info('quick-commands', 'unavailable', { reason: unavailable });
