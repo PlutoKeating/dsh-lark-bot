@@ -23,6 +23,7 @@ description: dsh-lark-bot 在聊天和终端里可以使用的命令。
 
 | 命令 | 作用 |
 | --- | --- |
+| `/compact` | 把较早的对话压缩成摘要，腾出上下文 |
 | `/newg <群名>` | 新建群聊，在里面开始独立会话 |
 | `/resume` | 查看最近的上下文 |
 | `/retention [N\|default]` | 设置会话保留多少条消息 |
@@ -45,6 +46,10 @@ description: dsh-lark-bot 在聊天和终端里可以使用的命令。
 
 | 命令 | 作用 |
 | --- | --- |
+| `/goal <目标>` | 让 agent 一轮接一轮推进，直到目标完成 |
+| `/goal` | 查看目标进度 |
+| `/goal pause\|resume\|clear` | 暂停、继续或清除目标 |
+| `/goal edit <目标>` | 修改目标 |
 | `/replies busy steer\|queue\|interrupt` | 任务进行中的消息：插入、排队或打断 |
 | `/replies [show\|default\|set …]` | 查看或设置回复的合并、频率和去重 |
 | `/mode [quick\|balanced\|deep]` | 任务强度：快速、均衡、深入，`/effort` 相同 |
@@ -98,6 +103,7 @@ description: dsh-lark-bot 在聊天和终端里可以使用的命令。
 | --- | --- |
 | `/version` | 查看当前版本和最新版本 |
 | `/upgrade` | 检查并确认更新（管理员） |
+| `/restart` | 重启机器人，完成后会告诉你（管理员） |
 | `/doctor` | 导出去除敏感信息的诊断包（管理员） |
 | `/language …` | 设置提示语言和回答语言，修改需要管理员 |
 

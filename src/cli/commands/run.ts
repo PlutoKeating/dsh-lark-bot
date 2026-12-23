@@ -29,7 +29,7 @@ import { ExecutionModeStore } from '../../bot/execution-mode-store.js';
 import { defaultLanguagePolicy, LanguagePolicyStore } from '../../bot/language-policy-store.js';
 import { startChannel, type BridgeChannel, type QueuedMessage } from '../../bridge/channel.js';
 import { adaptLarkChannel } from '../../bridge/lark-channel.js';
-import { presentFollowUp, runAgentBatch, type RunFlowInput } from '../../bridge/run-flow.js';
+import { presentFollowUp, runAgentBatch, runNativeCommand, type RunFlowInput } from '../../bridge/run-flow.js';
 import { ChatBubbles } from '../../bridge/chat-bubbles.js';
 import { MessageReactions } from '../../bridge/message-reactions.js';
 import { Steering } from '../../bridge/steering.js';
@@ -87,6 +87,7 @@ import {
   GuardianUpdateHandoff,
   guardianUpdateFailureHint,
 } from '../../guardian/update-handoff.js';
+import { ChannelRestart, restartServiceDetached } from '../../service/channel-restart.js';
 import { ChannelUpdateController } from '../../upgrade/channel-update.js';
 
 const DEBOUNCE_MS = 600;
@@ -257,6 +258,21 @@ export async function startBridgeEngine(
     dshProfile: dshProfileName,
   });
   const channelUpdates = new ChannelUpdateController({ handoff: updateHandoff });
+  const restarts = new ChannelRestart({
+    file: paths.profilePath(profileName, 'restart.json'),
+    installed: async () => await new ServiceManager({
+      profile: dshProfileName, env: process.env, home: homedir(), paths,
+    }).readMetadata() !== undefined,
+    restart: () => restartServiceDetached(dshProfileName, paths.profilePath(profileName, 'restart.log')),
+    onFailed: async (route, reason) => {
+      log.warn('restart', 'failed', { reason });
+      await liveChannel().sendMarkdown(
+        route.chatId,
+        bilingualMarkdown(`⚠️ 没能重启：${redactSecrets(reason)}`, `⚠️ Could not restart: ${redactSecrets(reason)}`),
+        route.threadId ? { threadId: route.threadId } : {},
+      );
+    },
+  });
   const worktreeManager = new GitWorktreeManager({
     worktreesRoot: paths.profilePath(profileName, 'worktrees'),
   });
@@ -751,6 +767,23 @@ export async function startBridgeEngine(
     botHandoffMax: env.botHandoffMax,
     handoffGuard,
     channelUpdates,
+    restarts,
+    nativeCommand: async (target, line, { create }) => {
+      const route = await resolveModelRoute(target.scope, target);
+      if (route === undefined) return undefined;
+      return runNativeCommand(
+        {
+          ...runInputFor(target.scope, { ...target, workspaceCwd: workspaces.cwdFor(target.scope) ?? defaultWorkspace }),
+          ...route,
+        },
+        line,
+        create,
+        (sessionId) => {
+          const speakers = sessionSpeakers.get(sessionId) ?? new Set();
+          sessionSpeakers.set(sessionId, speakers.add(target.senderId ?? ''));
+        },
+      );
+    },
     jobs,
     createDiagnosticBundle: async (request) => {
       const service = new ServiceManager({
@@ -893,6 +926,13 @@ export async function startBridgeEngine(
   // all ready so a bridge that fails during startup cannot report success.
   await updateHandoff.reconcile(currentVersion());
   void deliverUpdateResult().catch((error) => log.fail('upgrade', error, { step: 'deliver-result' }));
+  void restarts.deliver(async (route) => {
+    await liveChannel().sendMarkdown(
+      route.chatId,
+      bilingualMarkdown(`✅ 已重启，当前版本 \`${currentVersion()}\`。`, `✅ Restarted, running version \`${currentVersion()}\`.`),
+      route.threadId ? { threadId: route.threadId } : {},
+    );
+  }).catch((error: unknown) => log.fail('restart', error, { step: 'deliver-result' }));
   // Periodic new-version detection (issue #15): logs by default; pushes a
   // Feishu notification when DSH_LARK_UPGRADE_NOTIFY=1 and a target chat is
   // configured.

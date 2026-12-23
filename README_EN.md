@@ -87,6 +87,8 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 | `/permission [ask\|allow\|deny\|bypass\|default] [global]` | Show / set permissions (admin to set) |
 | `/config` | Model / provider / credential management card (`/model`, `/provider(s)`, `/key` are aliases of the same card) |
 | `/new` `/reset` | Start a new session |
+| `/compact` | Summarize the older conversation to free up context |
+| `/goal <objective>` | Keep the agent going until the objective is reached |
 | `/status` | Status card (workspace / model / session / run / token / job ledger) |
 | `/mode` (`/effort`) | Pick quick / balanced / deep strength |
 | `/cd <path>` | Switch to an independent session in that directory |
@@ -98,6 +100,7 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 | `/channels [list\|show\|add\|accept\|remove\|enable\|disable …]` | Manage outbound notification channels (admin); `add --qr <wechat\|qq>` is scan-to-bind |
 | `/stop` | Stop current tasks |
 | `/upgrade` | Self-update (admin) |
+| `/restart` | Restart the bot (admin) |
 | `/doctor` | Generate a redacted diagnostic bundle (admin) |
 | `/help` | Show the command list |
 

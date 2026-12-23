@@ -168,6 +168,71 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
   };
 }
 
+describe('commands that dsh runs itself', () => {
+  const sent = (ctx: CommandContext) => vi.mocked(ctx.channel.sendMarkdown).mock.calls.map(([, text]) => text).join('\n');
+
+  it('compacts the current session and reports the size', async () => {
+    const nativeCommand = vi.fn(async () => ({ kind: 'success' as const, text: 'Compacted 12 history items (~3400 tokens).' }));
+    const ctx = makeContext({ nativeCommand });
+    await tryHandleCommand('/compact', ctx);
+    expect(nativeCommand).not.toHaveBeenCalled();
+    ctx.sessions.set('chat-a', 's1', '/tmp/default');
+    await tryHandleCommand('/compact', ctx);
+    expect(nativeCommand).toHaveBeenCalledWith('/compact', { create: false });
+    expect(sent(ctx)).toContain('约 3400 tokens');
+  });
+
+  it('starts a goal without a session but needs one to change it', async () => {
+    const nativeCommand = vi.fn(async () => ({
+      kind: 'success' as const,
+      text: 'Goal created\nStatus: active\nObjective: ship\nit\nRounds: 0/50\nActivation: armed\n\nCommands: /goal pause',
+    }));
+    const ctx = makeContext({ nativeCommand });
+    await tryHandleCommand('/goal pause', ctx);
+    expect(nativeCommand).not.toHaveBeenCalled();
+    await tryHandleCommand('/goal ship\nit', ctx);
+    expect(nativeCommand).toHaveBeenCalledWith('/goal ship\nit', { create: true });
+    expect(sent(ctx)).toContain('🎯 ship\nit\n进行中 · 第 0/50 轮');
+  });
+});
+
+describe('/restart', () => {
+  const restarts = (installed: boolean) => ({ installed: async () => installed, offer: vi.fn(() => 'offer-1'), start: vi.fn(async () => {}) });
+  const admin = (installed = true) => {
+    const control = restarts(installed);
+    const sendCard = vi.fn(async (_chat: string, _card: object) => ({ messageId: 'card' }));
+    const sendMarkdown = vi.fn(async () => {});
+    return {
+      control, sendCard, sendMarkdown,
+      ctx: makeContext({
+        senderId: 'ou_admin', accessManager: makeAccessManager({ admins: ['ou_admin'] }),
+        restarts: control, channel: { sendMarkdown, sendCard } as unknown as CommandChannel,
+      }),
+    };
+  };
+
+  it('asks first, and skips the question with now', async () => {
+    const { ctx, control, sendCard } = admin();
+    await tryHandleCommand('/restart', ctx);
+    expect(JSON.stringify(sendCard.mock.calls[0]![1])).toContain('offer-1');
+    expect(control.start).not.toHaveBeenCalled();
+    await tryHandleCommand('/restart now', ctx);
+    expect(control.start).toHaveBeenCalledWith({ chatId: 'chat-a' });
+  });
+
+  it('refuses non-admins and bots that nothing would start again', async () => {
+    const other = admin();
+    await tryHandleCommand('/restart now', { ...other.ctx, senderId: 'ou_other' });
+    const unmanaged = admin(false);
+    await tryHandleCommand('/restart now', unmanaged.ctx);
+    for (const { control, sendCard, sendMarkdown } of [other, unmanaged]) {
+      expect(control.start).not.toHaveBeenCalled();
+      expect(sendCard).not.toHaveBeenCalled();
+      expect(sendMarkdown).toHaveBeenCalledTimes(1);
+    }
+  });
+});
+
 describe('command router', () => {
   it('lets everyone inspect reply flow control and only admins persist changes', async () => {
     let policy: ReplyPolicy = { whileBusy: 'steer', mergeWindowMs: 0, maxBatchSize: 1, minIntervalMs: 0, dedupeWindowMs: 0 };

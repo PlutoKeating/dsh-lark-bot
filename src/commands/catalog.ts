@@ -26,7 +26,7 @@ export const COMMAND_CATALOG: readonly CommandDefinition[] = [
     agent: { direct: 'all' },
   },
   {
-    names: ['/new', '/reset'],
+    names: ['/new', '/reset', '/clear'],
     area: 'session', zh: '开始新会话', en: 'start a new session',
     title: { zh: '开始新会话', en: 'New session' },
     agent: { direct: [], afterTurn: 'all' },
@@ -74,6 +74,12 @@ export const COMMAND_CATALOG: readonly CommandDefinition[] = [
     agent: { direct: 'all' },
   },
   {
+    names: ['/restart'],
+    area: 'operations', zh: '`[now]` — 重启机器人，`now` 跳过确认（管理员）', en: '`[now]` — restart the bot; `now` skips the confirmation (admin)',
+    title: { zh: '重启机器人', en: 'Restart the bot' },
+    agent: { direct: [''], guarded: true, afterTurn: ['now'] },
+  },
+  {
     names: ['/doctor'],
     area: 'operations', zh: '生成脱敏诊断包（管理员）', en: 'generate a redacted diagnostic bundle (admin)',
     title: { zh: '导出诊断包', en: 'Export diagnostics' },
@@ -84,6 +90,18 @@ export const COMMAND_CATALOG: readonly CommandDefinition[] = [
     area: 'session', zh: '查看当前会话最近上下文', en: 'show recent context for this session',
     title: { zh: '最近上下文', en: 'Recent context' },
     agent: { direct: 'all' },
+  },
+  {
+    names: ['/compact'],
+    area: 'session', zh: '把较早的对话压缩成摘要，腾出上下文', en: 'summarize the older conversation to free up context',
+    title: { zh: '压缩上下文', en: 'Compact context' },
+    agent: { direct: [], afterTurn: 'all' },
+  },
+  {
+    names: ['/goal'],
+    area: 'session', zh: '`[<目标>|edit <目标>|pause|resume|clear]` — 让 agent 持续推进到目标完成', en: '`[<objective>|edit <objective>|pause|resume|clear]` — keep the agent going until the objective is reached',
+    title: { zh: '持续推进目标', en: 'Goal' },
+    agent: false,
   },
   {
     names: ['/stop'],

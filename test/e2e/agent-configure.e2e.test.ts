@@ -21,8 +21,10 @@ interface ModelRequest {
   messages: Array<{ role: string; content: unknown }>;
 }
 
-describe.skipIf(!enabled)('agent changes its own settings (DSH_LARK_E2E=1)', () => {
+describe.skipIf(!enabled)('real dsh behind the bridge (DSH_LARK_E2E=1)', () => {
   const requests: ModelRequest[] = [];
+  /** Delays the model so that a turn can be stopped while it runs. */
+  let thinkingMs = 0;
   let calls: Array<{ name: string; arguments: object }> = [];
   let root: string;
   let model: Server;
@@ -46,7 +48,8 @@ describe.skipIf(!enabled)('agent changes its own settings (DSH_LARK_E2E=1)', () 
           : { role: 'assistant', content: 'finished' };
         const chunk = (choice: object) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: parsed.model, choices: [{ index: 0, ...choice }] })}\n\n`;
         response.writeHead(200, { 'content-type': 'text/event-stream' });
-        response.end(`${chunk({ delta, finish_reason: null })}${chunk({ delta: {}, finish_reason: call ? 'tool_calls' : 'stop' })}data: [DONE]\n\n`);
+        const answer = `${chunk({ delta, finish_reason: null })}${chunk({ delta: {}, finish_reason: call ? 'tool_calls' : 'stop' })}data: [DONE]\n\n`;
+        setTimeout(() => response.end(answer), thinkingMs);
       });
     });
     await new Promise<void>((resolve) => { model.listen(0, '127.0.0.1', resolve); });
@@ -129,4 +132,33 @@ describe.skipIf(!enabled)('agent changes its own settings (DSH_LARK_E2E=1)', () 
     await vi.waitFor(() => expect(requests).toHaveLength(4), { timeout: 25_000 });
     expect(requests[3]!.model).toBe('large');
   }, 60_000);
+
+  it('compacts the session and continues it', async () => {
+    void say('in-3', '/compact');
+    await vi.waitFor(() => expect(texts.join('\n')).toMatch(/已压缩上下文：约 \d+ tokens/u), { timeout: 25_000 });
+    const before = requests.length;
+    void say('in-4', 'after compaction');
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThan(before), { timeout: 25_000 });
+    expect(JSON.stringify(requests.at(-1)!.messages)).not.toContain('use the large model');
+  }, 60_000);
+
+  it('works on a goal turn after turn until someone stops it', async () => {
+    void say('in-5', '/new');
+    await vi.waitFor(() => expect(texts.join('\n')).toContain('新会话'));
+    const before = requests.length;
+    void say('in-6', '/goal write the report');
+    await vi.waitFor(() => expect(texts.join('\n')).toContain('🎯 write the report'), { timeout: 25_000 });
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThan(before + 2), { timeout: 25_000 });
+    thinkingMs = 5_000;
+    const running = requests.length;
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThan(running), { timeout: 10_000 });
+    void say('in-7', '/stop');
+    await new Promise((resolve) => { setTimeout(resolve, 1_500); });
+    const stopped = requests.length;
+    void say('in-8', '/goal');
+    await vi.waitFor(() => expect(texts.join('\n')).toContain('已暂停'), { timeout: 25_000 });
+    expect(requests).toHaveLength(stopped);
+    void say('in-9', '/goal clear');
+    await vi.waitFor(() => expect(texts.join('\n')).toContain('已清除目标'), { timeout: 25_000 });
+  }, 90_000);
 });

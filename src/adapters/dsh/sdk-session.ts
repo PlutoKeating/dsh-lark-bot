@@ -6,12 +6,14 @@ import type {
   HarnessNotification,
   SdkPromptContentBlock,
 } from '@deepseek-ai/dsh-sdk-client';
+import type { SessionQueryResult } from '@deepseek-ai/dsh-sdk-protocol';
 import { detectImageType } from '../../media/image-file.js';
 import type {
   AgentEvent,
   AgentRun,
   AgentRunOptions,
   ApprovalOutcome,
+  NativeCommandResult,
   SteerInput,
   SteerReceipt,
   UserQuestion,
@@ -225,6 +227,9 @@ export class SdkRuntime {
   private readonly parents = new Map<string, string>();
   /** Sessions moved off this process's own route in the middle of a turn. */
   private readonly moved = new Map<string, ModelRoute>();
+  private readonly resuming = new Map<string, Promise<unknown>>();
+  /** Slash commands of dsh that have not answered yet. */
+  private readonly commands = new Set<Promise<unknown>>();
   private ready: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
 
@@ -236,7 +241,7 @@ export class SdkRuntime {
   }
 
   get busy(): boolean {
-    return this.activities.size > 0;
+    return this.activities.size > 0 || this.commands.size > 0;
   }
 
   isActive(sessionId: string): boolean {
@@ -290,12 +295,53 @@ export class SdkRuntime {
     return true;
   }
 
+  async command(options: AgentRunOptions & { sessionId: string }, line: string, fresh: boolean): Promise<NativeCommandResult> {
+    const work = this.runCommand(options, line, fresh);
+    this.commands.add(work);
+    try {
+      return await work;
+    } finally {
+      this.commands.delete(work);
+    }
+  }
+
+  private async runCommand(
+    options: AgentRunOptions & { sessionId: string },
+    line: string,
+    fresh: boolean,
+  ): Promise<NativeCommandResult> {
+    const { sessionId } = options;
+    this.lastOptions.set(sessionId, options);
+    await this.ensureReady();
+    await this.open(sessionId, fresh);
+    await this.applyPermissions(sessionId);
+    if (!this.isActive(sessionId)) await this.selectModel(sessionId, this.route);
+    const result = await this.client.request('session/query', {
+      sessionId, contentBlocks: [{ type: 'text', text: line }],
+    }) as SessionQueryResult;
+    if (result.kind !== 'command') throw new Error(`this dsh version has no ${line.split(' ')[0]!} command`);
+    const { kind, text } = result.execution.result;
+    return { kind, text: text ?? '' };
+  }
+
+  /** A command and a message can need the same session at once; dsh resumes it only one time. */
+  private async open(sessionId: string, fresh: boolean): Promise<void> {
+    if (this.opened.has(sessionId)) return;
+    if (!fresh) {
+      const resuming = this.resuming.get(sessionId) ?? this.client.resumeSession(sessionId)
+        .finally(() => this.resuming.delete(sessionId));
+      this.resuming.set(sessionId, resuming);
+      await resuming;
+    }
+    this.opened.add(sessionId);
+  }
+
   private async withdraw(sessionId: string, messageId: string): Promise<void> {
     await this.client.request(LARK_WITHDRAW, { sessionId, messageId });
   }
 
   whenIdle(): Promise<unknown> {
-    return Promise.all([...this.activities.values()].map((activity) => activity.settled));
+    return Promise.allSettled([...this.commands, ...[...this.activities.values()].map((activity) => activity.settled)]);
   }
 
   private async start(
@@ -306,14 +352,11 @@ export class SdkRuntime {
     const blocks = await contentBlocks(options.prompt, options.images);
     await this.ensureReady();
     if (activity.stopRequested) return activity.complete('interrupted');
-    if (!fresh && !this.opened.has(activity.sessionId)) {
-      try {
-        await this.client.resumeSession(activity.sessionId);
-      } catch (error) {
-        return activity.rejectResume(errorMessage(error));
-      }
+    try {
+      await this.open(activity.sessionId, fresh);
+    } catch (error) {
+      return activity.rejectResume(errorMessage(error));
     }
-    this.opened.add(activity.sessionId);
     await this.applyPermissions(activity.sessionId);
     await this.selectModel(activity.sessionId, this.route);
     if (activity.stopRequested) return activity.complete('interrupted');
