@@ -264,6 +264,7 @@ dsh 正常运行时守护保持静默（不占用飞书通道）；dsh 下线或
 - 角色定义：`~/.dsh-lark/profiles/<profile>/roles.json`
 - scope 目录（chat/thread 与 topic reply anchor messageId）：`~/.dsh-lark/profiles/<profile>/scopes.json`
 - 群聊隔离策略：`~/.dsh-lark/profiles/<profile>/isolation.json`
+- `/` 面板中由 bot 注册的指令 ID：`~/.dsh-lark/profiles/<profile>/quick-commands.json`
 - 工具权限策略：`~/.dsh-lark/profiles/<profile>/permission-policies.json`（全局与按 scope 的 `ask/allow/deny/bypass`，0600）
 - 通知偏好：`~/.dsh-lark/profiles/<profile>/notification-preferences.json`（按 scope 保存事件/目标/@/审批提醒延迟，0600）
 - 回复策略：`~/.dsh-lark/profiles/<profile>/reply-policies.json`（按 scope 保存进行中消息的处理方式、合并窗口、批量/频率限制和近似去重窗口，0600）
