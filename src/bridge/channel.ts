@@ -39,7 +39,8 @@ import type { WorkspaceStore } from '../workspace/store.js';
 import type { ChatBubbles } from './chat-bubbles.js';
 import type { MessageReactions } from './message-reactions.js';
 import { handleConsoleAction, isConsoleRequest } from '../commands/console.js';
-import { QUICK_COMMANDS, registerQuickCommands } from '../onboard/quick-commands.js';
+import { COMMAND_CATALOG } from '../commands/catalog.js';
+import { syncQuickCommands } from '../onboard/quick-commands.js';
 import { configEnglish } from '../card/config-cards.js';
 import { EXECUTION_MODE_NAMES } from '../card/execution-mode-card.js';
 import { settleCard } from '../card/settled-card.js';
@@ -960,7 +961,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
         return;
       }
       const name = event.event_key?.replace(/^\//u, '') ?? 'menu';
-      const line = QUICK_COMMANDS.some((command) => command.name === name) ? `/${name}` : '/menu';
+      const line = COMMAND_CATALOG.some(({ names }) => names[0] === `/${name}`) ? `/${name}` : '/menu';
       void openConsole({ scope: entry.scope, chatId: entry.chatId, chatMode: 'p2p', senderId }, line);
     });
   }
@@ -969,7 +970,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     await channel.disconnect();
     throw error;
   });
-  if (channel.rawClient) void registerQuickCommands(channel.rawClient);
+  if (channel.rawClient) void syncQuickCommands(channel.rawClient);
   channelHealth.start();
   if (groupPoller) {
     groupPoller.start();

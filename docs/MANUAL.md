@@ -158,8 +158,10 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 `/menu <页名>` 可直达某一页（`home|permission|settings|workspace|session|role|maintenance`）。每个按钮和下拉框都等于
 执行一条普通命令，权限检查与直接发命令一致；「全部放行」会先弹确认。选项改完后卡片原地更新，结果用顶部提示显示。
 
-**`/` 面板**：bot 启动时把命令表里的全部命令（别名除外）注册到飞书输入框的 `/`
-面板，只补缺少的项；升级后新增的命令在重启时自动补上。需要应用权限 `application:app_slash_command:read` 与
+**`/` 面板**：在飞书输入框输入 `/` 会列出常用的 9 条：`/menu`、`/new`、`/stop`、`/status`、`/compact`、
+`/permission`、`/config`、`/upgrade`、`/restart`；其他命令直接输入即可。列表只放常用命令，因为注册太多时飞书电脑端
+不会弹出面板。bot 启动时自动补齐缺少的，并删除旧版本注册的多余项，你自己添加的指令会保留；飞书客户端约 5 分钟后
+刷新，完全退出再打开会更快。需要飞书电脑端 7.70、手机端 7.71 以上，以及应用权限 `application:app_slash_command:read` 与
 `application:app_slash_command:write`；没有权限时跳过，其他功能不受影响。
 
 **机器人菜单**（私聊输入框旁的菜单，需在飞书开放平台配置一次）：
