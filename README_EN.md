@@ -89,7 +89,7 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 | `/new` `/reset` | Start a new session |
 | `/compact` | Summarize the older conversation to free up context |
 | `/goal <objective>` | Keep the agent going until the objective is reached |
-| `/status` | Status card (workspace / model / session / run / token / job ledger) |
+| `/status` | Current state at a glance (activity / project directory / model / context used) |
 | `/mode` (`/effort`) | Pick quick / balanced / deep strength |
 | `/cd <path>` | Switch to an independent session in that directory |
 | `/ws list\|save\|use\|remove` | Manage named workspaces |

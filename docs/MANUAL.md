@@ -95,7 +95,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | `/newg` | `<群名>` — 新建群聊并开始独立会话 |
 | `/cd` | `<path>` — 切换到该目录的独立会话 |
 | `/ws` | `list\|save <name>\|use <name>\|remove <name>` — 管理工作空间 |
-| `/status` | 查看状态、上下文/token 与待处理卡 |
+| `/status` | 看一眼当前状态：在忙什么、项目目录、模型、上下文用量 |
 | `/jobs` | `[show <消息ID>\|retry <消息ID>]` — 对账并重试任务 |
 | `/version` | 查看当前与最新版本 |
 | `/upgrade` | 检查并确认机器人自更新（管理员） |
@@ -248,7 +248,7 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
 
 - `/mode` 打开 Card JSON 2.0 双语选择器；也可用 `/mode quick|balanced|deep`，`/effort` 等价。
 - 卡片上的名称是快速、均衡、深入：`quick` 直接回答并只做必要检查；`balanced` 兼顾速度与可靠性（默认）；`deep` 充分调查并验证假设与结果。
-- 选择按 scope 原子持久化到 `execution-modes.json`（0600），重启保留，`/status` 展示当前值。
+- 选择按 scope 原子持久化到 `execution-modes.json`（0600），重启保留，控制台「设置」展示当前值。
 - run 创建时固化模式，切换只影响下一轮；正在运行的任务、会话、工具权限与计划门禁均不改变。
 
 ### 多角色 Agent
@@ -298,7 +298,7 @@ npx dsh-lark-bot@latest bot remove reviewer
 - `/notifications on [current|scope|chatId] [events=completed,failed,approval,urgent] [mentions=self,ou_x|none] [sinks=channelId1,channelId2] [remind=10]`
   显式开启当前 scope 的主动提醒；默认事件全选、@ 操作者、审批等待 10 分钟提醒一次。普通用户只能
   使用当前会话，管理员可选已登记的跨会话目标；`show` 查看，`off` 关闭。偏好以 0600 原子持久化，
-  `/status` 同步显示开关、事件、目标和审批延迟。通知失败只记日志，不改变任务终态。
+  通知失败只记日志，不改变任务终态。
 - **通知转发到其他 IM（纯通知，issue #113）**：把完成 / 失败 / 审批与突发 / 故障通知，作为飞书
   之外的**额外出站投递目标**。先由管理员配置渠道：
   - `/channels list`：查看已配置渠道（不显示凭据）。
@@ -311,19 +311,19 @@ npx dsh-lark-bot@latest bot remove reviewer
     token；`wecom` 的 `--destination` 是群机器人 webhook key（与 `--secret` 相同）；`wechat` 的
     `--destination` 是 `<to_user_id>|<context_token>`，`--secret` 是 iLink Bot token；`qq` 的
     `--destination` 是目标群 `openid`，`--secret` 是 `<app_id>:<client_secret>`。凭据写入
-    `<profile>/notification-channels.json`（0600），只被 bridge 读取，命令回显与 `/status` 一律只显示
+    `<profile>/notification-channels.json`（0600），只被 bridge 读取，命令回显一律只显示
     打码值。
   - `/channels accept <type> <id> <label> <destination> <secret>`：扫码超时后手动补录一个渠道。
   - `/channels show <id>` / `enable <id>` / `disable <id>` / `remove <id>`。
   - 在 `/notifications on … sinks=<id1,id2>` 里把某 channel 加入 scope 的通知目标；也可
     `events=…,urgent` 让 scope 接收突发 / 故障级飞书提醒。
-  - `/status` 会列出已启用渠道 id。未配置任何渠道时行为与现状完全一致；这些渠道只推送、
+  - `/channels list` 列出已配置的渠道。未配置任何渠道时行为与现状完全一致；这些渠道只推送、
     **不做任何入站交互**（命令、卡片、问答、审批、文件）。
 - `/replies set merge=5 batch=3 interval=10 dedupe=60`：当前 scope 的最终回答在 5 秒内合并，每条最多
   3 个任务，两批至少间隔 10 秒；超出部分继续排队。60 秒内同一发送者、同 workspace 的高度近似任务
   在入队前被明确提示并跳过。取值范围：merge 0–300、batch 1–20、interval 与 dedupe 0–3600。默认即时逐条回复。
   `/replies busy steer|queue|interrupt` 设置任务进行中的消息如何处理，见 §5。查看对所有成员开放，修改限 profile 管理员或
-  当前群的群主 / 群管理员；策略 0600 持久化并在 `/status` 展示。
+  当前群的群主 / 群管理员；策略 0600 持久化，`/replies` 查看当前值。
 - agent 侧工具 `lark_send_file`：SDK runtime 与 dsh 宿主自动装配；参数 `path` 与可选
   `file_name`。文件总是发回当前 native session 对应的原聊天 / 话题，不能指定其他目标。bridge
   仅允许当前 workspace、当前 scope 的实际执行 worktree、当前 scope 归档目录与实例日志目录；
@@ -448,19 +448,17 @@ npx dsh-lark-bot@latest guardian uninstall
   任务，不影响其他群。同一工作区的后续消息默认插话，因此并行主要出现在 `queue` 模式。
 - bridge 或 dsh 重启、任务停止、模型切换后仍续接原 dsh 会话；dsh 拒绝续接时会提示，并带着聊天
   记录开新会话。
-- `/status` 状态卡还显示有效模型、版本、待审批 / 提问 / 计划数，以及当前 session 的累计
-  input / output / cache token；pending 数仅统计当前 workspace 的 session/run。dsh SDK 当前只提供
-  模型调用 token/cache 用量，模型目录声明的 contextWindow 可作为上限；没有真实 used 时仍显示
-  “暂无”，不估算百分比。最近 context 快照按 native session 与 canonical provider/model 分别保存，
-  并行 run 不互相覆盖；只有当前 workspace/session/model 身份匹配的快照才展示。点击“刷新”原位更新；
-  指标写入 `sessions.json`，仅当前工作区的新建/重置会清零，切换目录不会清零。
+- `/status` 只放一眼想知道的事：标题是空闲、几个任务进行中，或有几个审批 / 提问 / 计划在等你；下面是项目目录
+  （主目录写成 `~`，Git 仓库带当前分支）、provider 与模型、上下文已用百分比。排队消息、非默认权限和绑定的角色
+  有才显示。统计只算当前 workspace；上下文没有真实用量时不显示，不估算，切换模型后重新统计。点「刷新」原位更新。
+  会话 ID、任务 ID 等排障信息在 `/doctor` 诊断包里，版本用 `/version` 查看。
 - `/doctor` 是无终端排障入口：只允许管理员，内存生成后直接上传，不落临时文件。报告含版本、
   平台、非敏感配置计数、当前 workspace 的运行/pending/job 摘要、服务状态与当前 bridge 进程内
   有界结构化事件（不读取共享 dsh 宿主 stdout）；
   不含消息正文/transcript/凭据，并再次脱敏已知敏感值与主目录。群文件对成员可见，优先私聊使用。
 - 普通 agent 消息先原子写入 `jobs.json` 再排队。重启自动恢复 queued；running 转为 interrupted，
   保留最后阶段但不自动重复可能已有副作用的工具。`/jobs show` 对账后可用 `/jobs retry` 显式重跑；
-  `/status` 与重连提示显示当前 workspace 的账本统计。仅已被 bridge 接收并成功落盘的事件受此保证，
+  重连提示显示当前 workspace 的账本统计，`/status` 显示排队条数。仅已被 bridge 接收并成功落盘的事件受此保证，
   WebSocket 断开期间平台未投递的事件无法恢复。执行前 running receipt 落盘失败时不会启动任务，
   并明确落 failed 或保留 queued；中断通知持久化并在投递失败后跨启动重试。
 - 超出保留窗口的消息自动归档到 `~/.dsh-lark/profiles/<profile>/archives/`：每条归档同时写
@@ -500,7 +498,7 @@ npx dsh-lark-bot@latest guardian uninstall
 - 优先级：会话设置 > 全局设置 > `DSH_LARK_PERMISSION_DEFAULT` 或 dsh Web 的默认权限 > `ask`。
 - 改动对运行中的任务立即生效：切到 `allow` / `bypass` 时放行等待中的审批，`bypass` 同时批准等待中的计划并解除
   沙箱。
-- 设置保存在 `<profile>/permission-policies.json`（0600），`/status` 显示当前值。
+- 设置保存在 `<profile>/permission-policies.json`（0600），`/permission` 显示当前值；不是「每次询问」时 `/status` 也会显示。
 - `bypass` 下 agent 可以改动本机任何文件、执行任何命令，只在你信任全部会话成员时使用。
 
 ### 飞书应用权限

@@ -408,8 +408,7 @@ nativeSessionId，不保存 reasoning 或 tool input。`recoverInterrupted()` �
 启动前冻结的 running 转为 interrupted，并持久化待通知标记；通知失败或进程再次退出会在下次启动继续投递。
 启动恢复只自动重放 queued。`retry(messageId,scope,cwd)` 仅允许当前 scope + workspace
 的 failed/interrupted，并增加 attempts。`list/get/counts` 同样强制该隔离边界，终态裁剪为最近 500 条。
-`/jobs [list|show <messageId>|retry <messageId>]` 提供对账；`/status` 显示 queued/running/interrupted/
-failed 数。账本损坏会原名旁移为 `.corrupt-<timestamp>`；普通读取权限错误 fail closed，不被误判损坏。
+`/jobs [list|show <messageId>|retry <messageId>]` 提供对账；`/status` 显示排队条数。账本损坏会原名旁移为 `.corrupt-<timestamp>`；普通读取权限错误 fail closed，不被误判损坏。
 启动在 channel connect 前只读冻结 recovery plan，连接后的新事件只走 live enqueue，避免恢复扫描重复回灌；
 running 的状态转换延迟到 outbound ready，避免启动中途失败吞掉对账通知。
 首次 enqueue 落盘失败会向原消息明确回复“未接收/未执行”；terminal `finish` 失败写结构化日志并发送
@@ -656,11 +655,9 @@ usage 可用性：SDK 提供每次模型调用的 input/output/cache 计数。
   `home|permission|permission-global|settings|advanced|workspace|session|role|maintenance`；控件的 value 携带要执行的命令行，由
   `src/commands/console.ts` 的 `handleConsoleAction` 执行。
 - `src/card/settled-card.ts`：`settleCard(channel, messageId, text)` 把处理完的卡片原地更新为结果。
-- `src/card/status-card.ts`：纯 `renderStatusCard(input)`；展示
-  workspace/cwd、有效模型、session、当前 workspace runs、版本、context used/limit/percentage、累计四类 token
-  与工具权限策略、待审批/提问/计划数、持久任务账本统计。refresh value 固化 scope/isolation；`src/bridge/channel.ts` 复用 member
-  owner 授权后调用 `LarkChannel.updateCard(messageId, card)` 原位更新；启用 store 时还显示通知偏好与
-  回复合并/间隔/批量/近似去重策略。未知值显示“暂无”。
+- `src/card/status-card.ts`：纯 `renderStatusCard(input)`；标题为空闲 / 进行中 / 等你处理，正文为项目目录与 Git 分支、
+  provider 与模型、上下文已用百分比，排队数、非默认权限和角色有才显示，未知值省略。refresh value 固化 scope/isolation；
+  `src/bridge/channel.ts` 复用 member owner 授权后调用 `LarkChannel.updateCard(messageId, card)` 原位更新。
 - `src/card/approval-card.ts`：`renderApprovalCard(input)`（allow-once / reject-once 按钮）。
 - `src/card/question-card.ts`：`renderQuestionCard(input)`（单选 / 多选 / 自由文本）与
   `extractQuestionAnswer(kind, value, options)`。
@@ -891,7 +888,7 @@ topic 出站卡片调用 reply API 的 anchor，`userId` 让机器人菜单事�
 destination, secret, enabled, mentionMap? }`，`OutboundSinkRegistry.broadcast(ids, message)` 对启用且配置的
 渠道 best-effort 投递（单渠道失败不阻塞），`TelegramSink` 走官方 Bot API `sendMessage`、
 `WeComSink` 走企业微信群机器人 webhook。`/channels list|show|add|remove|enable|disable` 由管理员使用，
-凭据只存 0600 文件、从不回显（`maskSecret` / `maskChannel`）；`/status` 显示启用渠道 id。
+凭据只存 0600 文件、从不回显（`maskSecret` / `maskChannel`）。
 `NotificationDispatcher.notify()` 在飞书路径后按偏好 `sinks` 追加转发，`notifyUrgent()` 把突发 / 故障
 事件广播到全部启用渠道。
 `/replies busy steer|queue|interrupt` 配置进行中消息的处理方式；

@@ -124,7 +124,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | `/compact` | 把较早的对话压缩成摘要，腾出上下文 |
 | `/stop` | 终止当前 scope 的任务 |
 | `/cd <path>` | 切换到该目录的独立会话（切回可继续） |
-| `/status` | 查看状态、上下文 / token 与待处理卡 |
+| `/status` | 看一眼当前状态：在忙什么、项目目录、模型、上下文用量 |
 | `/config` | 模型 / Provider / 凭据管理卡片 |
 | `/permission [ask\|allow\|deny\|bypass\|default] [global\|scope]` | 查看或设置权限（设置需管理员） |
 | `/replies busy steer\|queue\|interrupt` | 任务进行中的消息如何处理 |
@@ -171,7 +171,7 @@ agent 写的每段文字是一条普通消息；两段文字之间的工具调�
 受管 service 重启会保留旧 env 文件中当前 shell 未覆盖的 `DSH_LARK_*`，因此从新终端执行 restart
 不会再把已有 provider/model 静默清空。
 
-任务强度用 `/mode` 双语卡片或 `/mode quick|balanced|deep` 切换：快速适合简单问答，均衡适合大多数任务，深入适合复杂重构与需要更多验证的工作。模式按 scope 持久化并显示在 `/status`；切换仅影响下一轮，不会中断当前任务或清空上下文。`/effort` 是等价别名。
+任务强度用 `/mode` 双语卡片或 `/mode quick|balanced|deep` 切换：快速适合简单问答，均衡适合大多数任务，深入适合复杂重构与需要更多验证的工作。模式按 scope 持久化并显示在控制台「设置」；切换仅影响下一轮，不会中断当前任务或清空上下文。`/effort` 是等价别名。
 
 启动后如发现异常，先运行 `npx dsh-lark-bot@latest doctor` 检查 profile、工作目录和本机 dsh 可用性。
 无法使用终端时，管理员可在飞书私聊发送 `/doctor`，取得版本、非敏感配置摘要、当前运行状态和
