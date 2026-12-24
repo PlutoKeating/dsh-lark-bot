@@ -11,7 +11,8 @@ import {
 describe('GuardianUpdateHandoff', () => {
   it.each([
     ['filesystem-access', '文件权限', 'file permissions'],
-    ['registry-unavailable', 'npm 正式源', 'npm registry'],
+    ['registry-unavailable', '网络中断', 'interrupted'],
+    ['version-unavailable', '还没有这个版本', 'does not have this version'],
     ['bootstrap-unavailable', 'npm/npx', 'npm/npx'],
     ['upgrade-failed', '/doctor', '/doctor'],
   ] as const)('renders an actionable safe hint for %s', (code, zh, en) => {
@@ -67,12 +68,12 @@ describe('GuardianUpdateHandoff', () => {
     await runGuardianUpdateWorker({ stateFile: file, id: 'update-2' }, { run, delayMs: 0 });
 
     const workerRoot = join(root, 'guardian', 'update-worker');
-    const requestCache = join(workerRoot, 'npm-cache', '1c3a6f1f63695bd1c77d59ad9ce128913d4ad733d132f1b4f6b68b05acd0b4cf');
+    const requestCache = join(workerRoot, 'npm-cache', '0.19.0');
     expect(run).toHaveBeenCalledWith(
       process.platform === 'win32' ? 'npx.cmd' : 'npx',
-      ['--yes', '--cache', requestCache, '--registry', 'https://registry.npmjs.org', 'dsh-lark-bot@0.19.0', 'upgrade', '--profile', 'dsh-lark', '--yes', '--restart', '--package', 'dsh-lark-bot@0.19.0'],
-      30 * 60_000,
-      { cwd: join(workerRoot, 'cwd'), umask: 0o077 },
+      ['--yes', '--cache', requestCache, 'dsh-lark-bot@0.19.0', 'upgrade', '--profile', 'dsh-lark', '--yes', '--restart', '--package', 'dsh-lark-bot@0.19.0'],
+      expect.any(Number),
+      { cwd: join(workerRoot, 'cwd'), umask: 0o077, env: process.env },
     );
     if (process.platform !== 'win32') {
       expect((await stat(workerRoot)).mode & 0o777).toBe(0o700);
@@ -158,6 +159,50 @@ describe('GuardianUpdateHandoff', () => {
     expect(saved).not.toContain('super-secret');
     expect(saved).not.toContain('/home/private');
     expect(saved.length).toBeLessThan(1_000);
+  });
+
+  it.each([
+    ['a broken download', 'npm error code ECONNRESET\nnpm error aborted', 'registry-unavailable'],
+    ['a mirror that is down', 'npm error code E503\nnpm error 503 Service Unavailable', 'registry-unavailable'],
+    ['a mirror that is behind', 'npm error code ETARGET\nnpm error notarget No matching version found', 'version-unavailable'],
+  ])('tries the other ways to npm after %s, and says so if none works', async (_name, stderr, errorCode) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-channel-upgrade-routes-'));
+    const file = join(root, 'guardian', 'update.json');
+    const handoff = new GuardianUpdateHandoff({
+      file, dshProfile: 'dsh-lark', packageName: 'dsh-lark-bot', launch: vi.fn().mockResolvedValue(undefined),
+    });
+    const route = { chatId: 'oc_chat', requesterId: 'ou_admin' };
+    const attempt = async (run: ReturnType<typeof vi.fn>) => {
+      const started = await handoff.start('0.19.0', route);
+      await runGuardianUpdateWorker({ stateFile: file, id: started.id }, { run: run as never, delayMs: 0 });
+      return JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+    };
+
+    const failing = vi.fn().mockResolvedValue({ code: 1, stdout: '', stderr });
+    expect(await attempt(failing)).toMatchObject({ status: 'failed', errorCode });
+    expect(failing).toHaveBeenCalledTimes(3);
+    const cache = join(root, 'guardian', 'update-worker', 'npm-cache', '0.19.0');
+    await writeFile(join(cache, 'downloaded'), '');
+
+    const recovering = vi.fn().mockResolvedValueOnce({ code: 1, stdout: '', stderr })
+      .mockResolvedValue({ code: 0, stdout: '', stderr: '' });
+    expect(await attempt(recovering)).toMatchObject({ status: 'succeeded' });
+    expect(recovering.mock.calls[1]?.[1]).toEqual(expect.arrayContaining(['--registry', 'https://registry.npmjs.org']));
+    expect(await readdir(cache)).toEqual(['downloaded']);
+  });
+
+  it('does not repeat an upgrade that failed for another reason', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-channel-upgrade-once-'));
+    const file = join(root, 'guardian', 'update.json');
+    const handoff = new GuardianUpdateHandoff({
+      file, dshProfile: 'dsh-lark', packageName: 'dsh-lark-bot',
+      launch: vi.fn().mockResolvedValue(undefined), id: () => 'update-once',
+    });
+    await handoff.start('0.19.0', { chatId: 'oc_chat', requesterId: 'ou_admin' });
+    const run = vi.fn().mockResolvedValue({ code: 1, stdout: '', stderr: ' WARN  GET https://r.test/x error (ECONNRESET). Will retry\nprofile reload failed' });
+    await runGuardianUpdateWorker({ stateFile: file, id: 'update-once' }, { run, delayMs: 0 });
+    expect(run).toHaveBeenCalledOnce();
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ errorCode: 'upgrade-failed' });
   });
 
   it('turns an unexpected runner rejection into a durable terminal failure', async () => {

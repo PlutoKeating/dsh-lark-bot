@@ -92,8 +92,10 @@ export function loadRuntimeEnv(source?: NodeJS.ProcessEnv): RuntimeEnv;
   `600000`；到时停止运行并渲染超时卡。
 - `DSH_LARK_GUARDIAN_CARD_DENSITY`：安全模式任务卡片密度，默认 `detailed`
   （`compact` / `standard` / `detailed`）。
-- `DSH_LARK_UPGRADE_REGISTRY`：`dsh-lark-bot upgrade` 探测最新版本的 npm registry，
-  默认官方 registry（可指向镜像，issue #10）。
+- `DSH_LARK_UPGRADE_REGISTRY`：把版本探测与 `/upgrade` 下载固定到一个 npm registry。默认不设：探测先问官方
+  registry，连不上再用用户自己的 npm 配置；下载先用用户自己的 npm 配置，再用官方 registry。
+- `DSH_LARK_UPGRADE_PROXY`：`/upgrade` 下载时给 npm 用的 HTTP 代理。安装服务的终端里有 `HTTPS_PROXY` / `HTTP_PROXY`
+  时自动记录；飞书连接与模型请求不使用它。
 - `DSH_LARK_UPGRADE_CHECK`：`doctor`、`/version`、`/upgrade` 与 `/new` 是否探测 npm 最新版本（默认开启，
   `0` 关闭；探测为 best-effort，失败不影响 doctor 结果，issue #15）。`/version` 与通知器的内存
   探测缓存**成功 1h、失败仅 15s**（issue #110），避免一次瞬时 registry 卡顿被误报为长时间
@@ -1013,10 +1015,13 @@ heartbeat 就绪后读取并删除该文件，向原会话回报一次。重启�
 飞书内 `/upgrade` 使用 `profiles/<bridge-profile>/guardian/update.json`（0600）保存精确目标版本、
 请求者与 chat/thread 回复路由、执行状态和终态是否已交付。卡片 offer 只在内存保存十分钟并绑定
 scope + profile admin open_id；确认后由独立 worker 运行目标 npm 包的完整 `upgrade --restart` 链。
-worker 固定在 `guardian/update-worker/cwd`（0700）执行，并为每个请求使用
-`guardian/update-worker/npm-cache/<sha256(request-id)>`（0700）；子进程显式使用 0077 umask，
-因此不继承 bridge cwd、用户全局 npm cache 或异常宿主 umask。失败只持久化
-`filesystem-access | registry-unavailable | bootstrap-unavailable | upgrade-failed` 类别和有界安全摘要，
+worker 固定在 `guardian/update-worker/cwd`（0700）执行，并使用
+`guardian/update-worker/npm-cache/<目标版本>`（0700）；子进程显式使用 0077 umask，
+因此不继承 bridge cwd、用户全局 npm cache 或异常宿主 umask。下载方式由 `src/upgrade/npm.ts` 的 `npmRoutes()` 给出，
+最多三次、合计 30 分钟：先用用户自己的 npm 配置（`~/.npmrc` 的 registry 与代理）；断流、registry 报 5xx 或没有目标版本时改用
+官方 registry；最后不带安装时记录的代理再试一次。各次共用同一份下载缓存，失败后保留，下次 `/upgrade` 接着下载；
+其他版本的缓存在开始时清理。失败只持久化
+`filesystem-access | registry-unavailable | version-unavailable | bootstrap-unavailable | upgrade-failed` 类别和有界安全摘要，
 原始 stdout/stderr 不进入状态文件或飞书消息。
 包本体安装完成后，升级器用 `readInstalledPackage()` 从目标 dsh profile 重新读取并校验包名、版本和
 稳定根路径。目标包缺失或版本不符时升级立即失败，不进入 guardian/profile 重启。

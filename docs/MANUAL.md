@@ -591,7 +591,8 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | `DSH_LARK_UPGRADE_CHECK_INTERVAL_MS` | `21600000` | 周期检查新版本的间隔（毫秒，0 关闭） |
 | `DSH_LARK_UPGRADE_NOTIFY` | `false` | 发现新版本时向飞书推送通知；默认只记日志 |
 | `DSH_LARK_UPGRADE_NOTIFY_CHAT` | 未设置 | 接收更新通知的 chat_id |
-| `DSH_LARK_UPGRADE_REGISTRY` | `https://registry.npmjs.org` | 查询最新版本使用的 npm registry |
+| `DSH_LARK_UPGRADE_REGISTRY` | 空 | 把版本查询与 `/upgrade` 下载固定到一个 npm registry；不设时使用 `~/.npmrc` 与官方源 |
+| `DSH_LARK_UPGRADE_PROXY` | 安装时的 `HTTPS_PROXY` | `/upgrade` 下载时使用的 HTTP 代理 |
 | `DSH_LARK_QQ_PORTAL_HOST` | `q.qq.com` | `/channels add --qr qq` 绑定时使用的主机 |
 | `DSH_LARK_WECHAT_ILINK_URL` | `https://ilinkai.weixin.qq.com` | `/channels add --qr wechat` 绑定时使用的地址 |
 | `DSH_LARK_SETUP_PACKAGE` | 未设置 | 仅开发用：`setup` 安装的包版本或本地 tgz |

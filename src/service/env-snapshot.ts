@@ -44,6 +44,10 @@ export function snapshotServiceEnv(
       }
     }
   }
+  // `/upgrade` downloads the way the installation did. Only npm gets the proxy:
+  // the Feishu connection must not depend on it.
+  const proxy = source.HTTPS_PROXY || source.https_proxy || source.HTTP_PROXY || source.http_proxy;
+  if (proxy && !source.DSH_LARK_UPGRADE_PROXY) env.DSH_LARK_UPGRADE_PROXY = proxy;
   // PATH came from the invoking shell. npx prepends its private cache bin and
   // npm synthesises cwd-walk bins that pin an ephemeral plugin version into the
   // managed service, so sanitize it exactly like the guardian unit (issue #111

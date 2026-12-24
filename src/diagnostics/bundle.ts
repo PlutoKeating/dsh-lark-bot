@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { redactSecrets } from '../config/security.js';
 
 const MAX_LOG_BYTES = 64 * 1024;
-const SENSITIVE_ENV_KEY = /(secret|token|password|api[_-]?key|credential)/i;
+const SENSITIVE_ENV_KEY = /(secret|token|password|api[_-]?key|credential|proxy)/i;
 const SAFE_LOG_NUMBER_FIELDS = new Set([
   'count', 'durationMs', 'events', 'outputLength', 'pollIntervalMs', 'restarts',
   'timeoutMs',

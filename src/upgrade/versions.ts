@@ -15,9 +15,15 @@ export interface ParsedVersion {
   prerelease?: string;
 }
 
-/** Default npm registry; override with `DSH_LARK_UPGRADE_REGISTRY` (mirrors). */
+export const OFFICIAL_REGISTRY = 'https://registry.npmjs.org';
+
+/** `DSH_LARK_UPGRADE_REGISTRY` pins every lookup and download to one registry. */
+export function registryOverride(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.DSH_LARK_UPGRADE_REGISTRY?.trim() || undefined;
+}
+
 export function defaultRegistryUrl(): string {
-  return process.env.DSH_LARK_UPGRADE_REGISTRY?.trim() || 'https://registry.npmjs.org';
+  return registryOverride() ?? OFFICIAL_REGISTRY;
 }
 
 /**
