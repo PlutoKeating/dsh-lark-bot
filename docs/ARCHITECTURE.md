@@ -242,7 +242,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    当前目标允许普通用户 opt-in；跨会话仅管理员且目标必须已登记。发送失败不污染任务终态。
    `ReplyPolicyStore`（`<profile>/reply-policies.json`，0600）按 scope 保存进行中消息的处理方式，以及默认关闭的合并
    窗口、每批任务上限、批次间隔与近似去重窗口；profile 管理员或当前群的群主/群管理员可用 `/replies` 修改，
-   群角色由 Feishu/Lark chat API 实时校验并失败关闭，`/status` 可见。入站近似去重复用 durable
+   群角色由 Feishu/Lark chat API 实时校验并失败关闭。入站近似去重复用 durable
    `JobLedger` 的同 sender + scope + workspace 近期记录；出站 `ReplyDispatcher` 位于 run-flow 最终回答
    seam，默认透传，启用后合并同 scope 答案并把超限项留队按间隔继续交付。交互卡、错误与中断提示
    不经该队列，避免阻塞人机决策。
@@ -360,7 +360,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
     受管 SDK profile 每次生成时读取用户其他 profile 的插件、插件行覆盖、`mcp-manager` 服务器与版本豁免
     （`src/config/dsh-user-plugins.ts`），清单变化即换新进程；插件激活失败只告警，不影响 bridge。安全恢复 profile 不继承。
 
-18. **出站通知渠道（issue #113）**：在飞书一等通知路径之外，提供**可选的、只出站的单向通知渠道**（`OutboundSink`，镜像 `AgentAdapter` 的可插拔 seam）。`NotificationChannelStore`（`<profile>/notification-channels.json`，0600）持久化渠道 `{ id, type, label, destination, secret, enabled, mentionMap? }`，凭据（telegram bot token / wecom webhook key）只存于此文件、绝不经日志 / 卡片 / 诊断 / 命令回显（`maskSecret` / `maskChannel` 是唯一渲染入口）。`OutboundSinkRegistry` 按类型构建缓存 sink 实例（首期 `TelegramSink` 走官方 Bot API `sendMessage`、`WeComSink` 走企业微信群机器人 webhook，均为无状态 HTTPS POST），`broadcast()` 对每个启用且已配置渠道 best-effort 投递，单渠道失败不阻塞其他渠道、更不污染飞书终态。`NotificationDispatcher` 保持飞书为默认一等路径：在持久 job 终态后发送完成 / 失败提醒，并按 scope 偏好 `sinks` 追加广播；`notifyUrgent()` 面向「突发 / 故障」类事件，不管 scope 是否 opt-in 都广播到全部启用渠道（安全网守护 / 重连 / 心跳异常的天然来源），scope 显式开启 `urgent` 事件时也发送飞书。`/channels`（管理员）管理渠道，`/notifications ... sinks=<id1,id2>` 为 scope 选渠道，`/status` 显示启用渠道 id（不显示密文）。未配置任何额外渠道时行为与现状完全一致：偏好默认 `sinks: []`，飞书仍为唯一完整交互平台，这些渠道**不做任何入站**（命令 / 卡片 / 问答 / 审批 / 文件）。
+18. **出站通知渠道（issue #113）**：在飞书一等通知路径之外，提供**可选的、只出站的单向通知渠道**（`OutboundSink`，镜像 `AgentAdapter` 的可插拔 seam）。`NotificationChannelStore`（`<profile>/notification-channels.json`，0600）持久化渠道 `{ id, type, label, destination, secret, enabled, mentionMap? }`，凭据（telegram bot token / wecom webhook key）只存于此文件、绝不经日志 / 卡片 / 诊断 / 命令回显（`maskSecret` / `maskChannel` 是唯一渲染入口）。`OutboundSinkRegistry` 按类型构建缓存 sink 实例（首期 `TelegramSink` 走官方 Bot API `sendMessage`、`WeComSink` 走企业微信群机器人 webhook，均为无状态 HTTPS POST），`broadcast()` 对每个启用且已配置渠道 best-effort 投递，单渠道失败不阻塞其他渠道、更不污染飞书终态。`NotificationDispatcher` 保持飞书为默认一等路径：在持久 job 终态后发送完成 / 失败提醒，并按 scope 偏好 `sinks` 追加广播；`notifyUrgent()` 面向「突发 / 故障」类事件，不管 scope 是否 opt-in 都广播到全部启用渠道（安全网守护 / 重连 / 心跳异常的天然来源），scope 显式开启 `urgent` 事件时也发送飞书。`/channels`（管理员）管理渠道，`/notifications ... sinks=<id1,id2>` 为 scope 选渠道。未配置任何额外渠道时行为与现状完全一致：偏好默认 `sinks: []`，飞书仍为唯一完整交互平台，这些渠道**不做任何入站**（命令 / 卡片 / 问答 / 审批 / 文件）。
 
 ## 目录映射 · Directory Mapping
 

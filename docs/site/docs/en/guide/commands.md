@@ -16,7 +16,7 @@ Send commands in the chat. In a group, mention the bot first. Parts in square br
 | `/menu` | Open the console. Sending “menu” works too |
 | `/new` or `/reset` | Start a new session |
 | `/stop` | Stop tasks in this conversation |
-| `/status` | Show status, usage and cards waiting for you |
+| `/status` | Current state at a glance: activity, project directory, model, context used |
 | `/help` | List all commands |
 
 ## Sessions

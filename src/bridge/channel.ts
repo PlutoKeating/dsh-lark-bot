@@ -785,12 +785,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
             questions: deps.questions,
             ...(deps.plans ? { plans: deps.plans } : {}),
             ...(deps.permissions ? { permissions: deps.permissions } : {}),
-            ...(deps.notificationPreferences ? { notificationPreferences: deps.notificationPreferences } : {}),
-            ...(deps.defaultNotificationPreference
-              ? { defaultNotificationPreference: deps.defaultNotificationPreference }
-              : {}),
-            ...(deps.replyPolicies ? { replyPolicies: deps.replyPolicies } : {}),
-            ...(deps.executionModes ? { executionModes: deps.executionModes } : {}),
+            ...(deps.jobs ? { jobs: deps.jobs } : {}),
             models: deps.models,
             dshConfig: deps.dshConfig,
             ...(deps.resolveDefaultModel

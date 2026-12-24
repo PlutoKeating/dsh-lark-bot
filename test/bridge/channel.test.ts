@@ -457,7 +457,7 @@ describe('startChannel', () => {
       toast: { type: 'success', content: '状态已刷新', i18n: { zh_cn: '状态已刷新', en_us: 'Status refreshed' } },
       card: { type: 'raw', data: { schema: '2.0' } },
     });
-    expect(JSON.stringify(response)).toContain('40 / 100（40.0%）');
+    expect(JSON.stringify(response)).toContain('上下文已用 40%');
     expect(fake.updatedCards).toEqual([]);
     expect(fake.sent).toHaveLength(0);
   });

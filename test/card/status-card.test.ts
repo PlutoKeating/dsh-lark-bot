@@ -1,72 +1,50 @@
 import { describe, expect, it } from 'vitest';
-import { renderStatusCard } from '../../src/card/status-card.js';
+import { renderStatusCard, type StatusCardInput } from '../../src/card/status-card.js';
+
+const base: StatusCardInput = {
+  scope: 'oc_chat:member:ou_user', isolation: 'member',
+  directory: '~/projects/app', branch: 'main', provider: 'DeepSeek', model: 'deepseek-v4-flash',
+  running: 0, queued: 0, pending: { approvals: 0, questions: 0, plans: 0 }, contextPercent: 32, permission: 'ask',
+};
+
+/** Everything a person reads on the card, per language. */
+function shown(input: Partial<StatusCardInput> = {}) {
+  const card = renderStatusCard({ ...base, ...input }) as Record<string, any>;
+  const [info, ...controls] = card.body.elements;
+  return {
+    title: card.header.title.i18n_content, color: card.header.template,
+    zh: info.text.i18n_content.zh_cn.split('\n'), en: info.text.i18n_content.en_us.split('\n'), controls,
+  };
+}
 
 describe('renderStatusCard', () => {
-  it('shows session metrics, pending work and a scope-bound refresh action', () => {
-    const card = renderStatusCard({
-      scope: 'chat-a:member:user-1',
-      cwd: '/tmp/project',
-      model: 'gateway/deepseek-v4-flash',
-      sessionId: 'session-1',
-      activeRunIds: ['run-1'],
-      version: '0.15.9',
-      isolation: 'member',
-      executionMode: 'deep',
-      permissionPolicy: 'deny',
-      notificationPreference: { target: 'chat-b', events: ['completed', 'approval'], mentionUserIds: ['ou_a'], sinks: [], approvalReminderMs: 600_000 },
-      replyPolicy: { whileBusy: 'steer', mergeWindowMs: 5_000, maxBatchSize: 3, minIntervalMs: 10_000, dedupeWindowMs: 60_000 },
-      replyPolicyConfigured: true,
-      role: 'coder (Coder)',
-      metrics: {
-        inputTokens: 10_000,
-        outputTokens: 2_000,
-        cacheReadTokens: 30_000,
-        cacheWriteTokens: 1_000,
-        contextUsedTokens: 32_000,
-        contextWindow: 64_000,
-      },
-      pending: { approvals: 2, questions: 1, plans: 3 },
-      jobs: { queued: 4, running: 1, completed: 8, failed: 2, interrupted: 3 },
+  it('says where you are, with which model and how full the context is, and nothing else', () => {
+    const card = shown();
+    expect(card.title).toEqual({ zh_cn: '💤 空闲', en_us: '💤 Idle' });
+    expect(card.zh).toEqual(['📁 ~/projects/app（main）', '🤖 DeepSeek · deepseek-v4-flash', '🧠 上下文已用 32%']);
+    expect(card.en).toEqual(['📁 ~/projects/app (main)', '🤖 DeepSeek · deepseek-v4-flash', '🧠 32% of context used']);
+    expect(card.controls).toHaveLength(1);
+    expect(card.controls[0].behaviors[0].value).toEqual({
+      cmd: 'status-refresh', version: expect.stringMatching(/^[0-9a-f]{8}$/u), scope: base.scope, isolation: 'member',
     });
-
-    const json = JSON.stringify(card);
-    expect(json).toContain('32,000 / 64,000（50.0%）');
-    expect(json).toContain('input `10,000`');
-    expect(json).toContain('cache read `30,000`');
-    expect(json).toContain('审批 `2` · 提问 `1` · 计划 `3`');
-    expect(json).toContain('排队 `4` · 运行 `1` · 中断 `3` · 失败 `2`');
-    expect(json).toContain('queued `4` · running `1` · interrupted `3` · failed `2`');
-    expect(json).toContain('gateway/deepseek-v4-flash');
-    expect(json).toContain('run-1');
-    expect(json).toContain('0.15.9');
-    expect(json).toContain('工具权限**：`deny`');
-    expect(json).toContain('执行模式**：`deep`');
-    expect(json).toContain('Execution mode**: `deep`');
-    expect(json).toContain('`completed,approval` → `chat-b`');
-    expect(json).toContain('回复策略**：自定义 · 合并 5 秒 · 每批 3 · 间隔 10 秒 · 去重 60 秒');
-    expect(json).toMatch(
-      /"cmd":"status-refresh","version":"[0-9a-f]{8}","scope":"chat-a:member:user-1","isolation":"member"/,
-    );
   });
 
-  it('labels unavailable metrics instead of inventing zeroes', () => {
-    const json = JSON.stringify(renderStatusCard({
-      scope: 'chat-a',
-      cwd: '/tmp/project',
-      model: 'deepseek-v4-flash',
-      sessionId: undefined,
-      activeRunIds: [],
-      version: '0.15.9',
-      isolation: 'p2p',
-      role: undefined,
-      metrics: undefined,
-      pending: { approvals: 0, questions: 0, plans: 0 },
-    }));
+  it('leaves out what is not known', () => {
+    const { branch: _branch, provider: _provider, contextPercent: _context, ...rest } = base;
+    const card = renderStatusCard(rest) as Record<string, any>;
+    expect(card.body.elements[0].text.content).toBe('📁 ~/projects/app\n🤖 deepseek-v4-flash');
+  });
 
-    expect(json).toContain('暂无 / 暂无（暂无）');
-    expect(json).toContain('input `暂无`');
-    expect(json).toContain('cache read `暂无`');
-    expect(json).not.toContain('0.0%');
-    expect(json).toContain('主动提醒**：关闭');
+  it('puts what is going on in the title, and what waits for the person first', () => {
+    expect(shown({ running: 2 })).toMatchObject({ title: { zh_cn: '⏳ 2 个任务进行中', en_us: '⏳ 2 tasks running' }, color: 'blue' });
+    expect(shown({ running: 1, pending: { approvals: 2, questions: 1, plans: 0 } })).toMatchObject({
+      title: { zh_cn: '👉 等你处理：2 个审批、1 个提问', en_us: '👉 Waiting for you: 2 approvals, 1 question' }, color: 'orange',
+    });
+  });
+
+  it('mentions the queue, permissions and role only when they are out of the ordinary', () => {
+    expect(shown({ queued: 3, permission: 'bypass', role: '审查员' }).zh.slice(3)).toEqual([
+      '📨 3 条消息在排队', '🛡️ 权限：⚠️ 全部放行', '🎭 角色：审查员',
+    ]);
   });
 });

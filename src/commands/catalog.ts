@@ -51,7 +51,7 @@ export const COMMAND_CATALOG: readonly CommandDefinition[] = [
   },
   {
     names: ['/status'],
-    area: 'operations', zh: '查看状态、上下文/token 与待处理卡', en: 'show status, context/token usage, and pending cards',
+    area: 'operations', zh: '看一眼当前状态：在忙什么、项目目录、模型、上下文用量', en: 'current state at a glance: activity, project directory, model, context used',
     title: { zh: '状态', en: 'Status' },
     agent: { direct: 'all' },
   },

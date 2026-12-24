@@ -89,7 +89,7 @@ dsh --profile dsh-lark                              # ② 启动
 | `/new` `/reset` | 开始新会话 |
 | `/compact` | 压缩较早的对话，腾出上下文 |
 | `/goal <目标>` | 让 agent 持续推进到目标完成 |
-| `/status` | 查看状态卡（工作区 / 模型 / session / run / token / 任务账本） |
+| `/status` | 看一眼当前状态（在忙什么 / 项目目录 / 模型 / 上下文用量） |
 | `/mode`（`/effort`） | 选择快速 / 均衡 / 深入任务强度 |
 | `/cd <path>` | 切到该目录的独立会话 |
 | `/ws list\|save\|use\|remove` | 管理命名工作空间 |

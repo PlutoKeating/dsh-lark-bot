@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ActiveRuns } from '../../src/bot/active-runs.js';
@@ -440,12 +442,12 @@ describe('command router', () => {
       { replyTo: 'msg-1' },
     );
     const json = JSON.stringify(sendCard.mock.calls[0]?.[1]);
-    expect(json).toContain('32 / 128（25.0%）');
-    expect(json).toContain('审批 `1` · 提问 `1` · 计划 `1`');
-    expect(json).toContain('run-1');
+    expect(json).toContain('上下文已用 25%');
+    expect(json).toContain('等你处理：1 个审批、1 个提问、1 个计划');
+    expect(json).not.toMatch(/run-1|session-1/u);
   });
 
-  it('shows a configured model context limit without guessing used tokens', async () => {
+  it('names the provider and leaves the context out before anything was used', async () => {
     const sendCard = vi.fn().mockResolvedValue('status-message');
     const ctx = makeContext({
       dshConfig: {
@@ -470,9 +472,9 @@ describe('command router', () => {
 
     await tryHandleCommand('/status', ctx);
 
-    expect(JSON.stringify(sendCard.mock.calls[0]?.[1])).toContain(
-      '暂无 / 65,536（暂无）',
-    );
+    const json = JSON.stringify(sendCard.mock.calls[0]?.[1]);
+    expect(json).toContain('🤖 Gateway · m');
+    expect(json).not.toContain('上下文');
   });
 
   it('does not reuse a context snapshot after the effective model changes', async () => {
@@ -497,9 +499,8 @@ describe('command router', () => {
     await tryHandleCommand('/status', ctx);
 
     const json = JSON.stringify(sendCard.mock.calls[0]?.[1]);
-    expect(json).toContain('**model**：`gateway/new-model`');
-    expect(json).toContain('**上下文**：暂无 / 暂无（暂无）');
-    expect(json).not.toContain('32 / 128');
+    expect(json).toContain('🤖 gateway/new-model');
+    expect(json).not.toContain('上下文');
   });
 
   it('matches a bare effective model to its canonical provider route', async () => {
@@ -517,7 +518,7 @@ describe('command router', () => {
       defaultModel: 'model-a',
       dshConfig: {
         resolveModelRoute: vi.fn().mockResolvedValue({ provider: 'gateway', model: 'model-a' }),
-        listProviders: vi.fn(),
+        listProviders: vi.fn().mockResolvedValue([]),
       } as unknown as DshProviderManager,
       channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),
@@ -528,8 +529,8 @@ describe('command router', () => {
     await tryHandleCommand('/status', ctx);
 
     const json = JSON.stringify(sendCard.mock.calls[0]?.[1]);
-    expect(json).toContain('**model**：`model-a`');
-    expect(json).toContain('48 / 256（18.8%）');
+    expect(json).toContain('🤖 gateway · model-a');
+    expect(json).toContain('上下文已用 19%');
   });
 
   it('switches /cd by interrupting the old workspace run without clearing its session', async () => {
@@ -634,6 +635,26 @@ describe('command router', () => {
     const input = await statusCardInputFor(makeContext({ sessions, approvals, questions, plans }));
 
     expect(input.pending).toEqual({ approvals: 1, questions: 1, plans: 1 });
+  });
+
+  it('/status shows the directory the way a shell prompt does, with its Git branch', async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), 'status-home-')));
+    vi.stubEnv('HOME', home);
+    try {
+      const project = join(home, 'projects', 'app');
+      await mkdir(project, { recursive: true });
+      execFileSync('git', ['init', '-q', '-b', 'feature-x'], { cwd: project });
+      expect(await statusCardInputFor(makeContext({ defaultWorkspace: project })))
+        .toMatchObject({ directory: '~/projects/app', branch: 'feature-x' });
+
+      const atHome = await statusCardInputFor(makeContext({ defaultWorkspace: home }));
+      expect(atHome.directory).toBe('~');
+      expect(atHome.branch).toBeUndefined();
+      expect((await statusCardInputFor(makeContext({ defaultWorkspace: `${home}-other` }))).directory).toBe(`${home}-other`);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it('/ask records its answer in the workspace captured before a later switch', async () => {

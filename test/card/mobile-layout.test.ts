@@ -56,8 +56,8 @@ const cards: Record<string, object> = {
   'wizard text': renderWizardTextStepCard({ flow: 'f', step: 1, question: '?', hint: 'h', problem: 'bad' }),
   'wizard confirm': renderWizardConfirmStepCard({ flow: 'f', step: 2, summary: 's' }),
   status: renderStatusCard({
-    scope: 'oc', cwd: '/app', model: 'm', sessionId: 's', activeRunIds: [], version: '1', isolation: 'p2p',
-    role: undefined, metrics: undefined, pending: { approvals: 1, questions: 0, plans: 0 },
+    scope: 'oc', isolation: 'p2p', directory: '/app', model: 'm', running: 0, queued: 0,
+    pending: { approvals: 1, questions: 0, plans: 0 }, permission: 'allow',
   }),
 };
 

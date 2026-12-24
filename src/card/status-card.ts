@@ -1,134 +1,53 @@
 import { randomUUID } from 'node:crypto';
 import type { PermissionPolicy } from '../bot/permission-policy-store.js';
-import type { SessionMetrics } from '../session/store.js';
-import type { NotificationPreference } from '../bot/notification-preference-store.js';
-import type { ReplyPolicy } from '../bot/reply-policy-store.js';
+import { PERMISSION_NAMES } from './console-card.js';
 import { localizedCard, type CardLocale } from './i18n.js';
-import { body, button, fold, header, md, note, shortPath } from './kit.js';
-import type { ExecutionMode } from '../bot/execution-mode-store.js';
+import { body, button, header, text } from './kit.js';
 
 export interface StatusCardInput {
+  /** Where the refresh button reports back to; not shown. */
   scope: string;
-  cwd: string;
-  model: string;
-  sessionId: string | undefined;
-  activeRunIds: string[];
-  version: string;
   isolation: string;
-  executionMode?: ExecutionMode;
-  permissionPolicy?: PermissionPolicy;
-  notificationPreference?: NotificationPreference;
-  /** Enabled outbound notification channel ids (issue #113). */
-  notificationChannels?: string[];
-  replyPolicy?: ReplyPolicy;
-  replyPolicyConfigured?: boolean;
-  role: string | undefined;
-  metrics: SessionMetrics | undefined;
-  pending: {
-    approvals: number;
-    questions: number;
-    plans: number;
-  };
-  jobs?: {
-    queued: number;
-    running: number;
-    completed: number;
-    failed: number;
-    interrupted: number;
-  };
+  /** Working directory, with the home directory written as `~`. */
+  directory: string;
+  branch?: string;
+  provider?: string;
+  model: string;
+  running: number;
+  queued: number;
+  pending: { approvals: number; questions: number; plans: number };
+  /** Share of the context window in use, 0–100; absent until the first answer. */
+  contextPercent?: number;
+  permission: PermissionPolicy;
+  role?: string;
 }
 
-function amount(value: number | undefined, locale: CardLocale): string {
-  return value === undefined ? (locale === 'zh_cn' ? '暂无' : 'Unavailable') : value.toLocaleString('en-US');
-}
-
-function contextLine(metrics: SessionMetrics | undefined, locale: CardLocale): string {
-  const used = metrics?.contextUsedTokens;
-  const limit = metrics?.contextWindow;
-  const percent = used !== undefined && limit !== undefined && limit > 0
-    ? `${((used / limit) * 100).toFixed(1)}%`
-    : locale === 'zh_cn' ? '暂无' : 'Unavailable';
-  return locale === 'zh_cn'
-    ? `🧠 **上下文**：${amount(used, locale)} / ${amount(limit, locale)}（${percent}）`
-    : `🧠 **Context**: ${amount(used, locale)} / ${amount(limit, locale)} (${percent})`;
-}
-
-function tokenLine(metrics: SessionMetrics | undefined, locale: CardLocale): string {
-  return [
-    `input \`${amount(metrics?.inputTokens, locale)}\``,
-    `output \`${amount(metrics?.outputTokens, locale)}\``,
-    `cache read \`${amount(metrics?.cacheReadTokens, locale)}\``,
-    `cache write \`${amount(metrics?.cacheWriteTokens, locale)}\``,
-  ].join(' · ');
-}
-
-function details(input: StatusCardInput, locale: CardLocale): string {
-  const zh = locale === 'zh_cn';
-  const runs = input.activeRunIds.length > 0
-    ? input.activeRunIds.map((runId) => `\`${runId}\``).join(' ')
-    : zh ? '无（空闲）' : 'None (idle)';
-  return [
-    `🧭 **scope**：\`${input.scope}\``,
-    `📁 **cwd**：\`${input.cwd}\``,
-    `🤖 **model**：\`${input.model}\``,
-    `🔗 **session**：\`${input.sessionId ?? (zh ? '暂无' : 'Unavailable')}\``,
-    zh ? `🏃 **运行状态**：${runs}` : `🏃 **Runs**: ${runs}`,
-    `🔒 **isolation**：\`${input.isolation}\``,
-    zh ? `🎚️ **执行模式**：\`${input.executionMode ?? 'balanced'}\`` : `🎚️ **Execution mode**: \`${input.executionMode ?? 'balanced'}\``,
-    zh ? `🛡️ **工具权限**：\`${input.permissionPolicy ?? 'ask'}\`` : `🛡️ **Tool permission**: \`${input.permissionPolicy ?? 'ask'}\``,
-    ...(input.notificationPreference
-      ? [zh
-          ? `🔔 **主动提醒**：\`${input.notificationPreference.events.join(',')}\` → \`${input.notificationPreference.target ?? 'current'}\`（审批 ${String(input.notificationPreference.approvalReminderMs / 60_000)} 分钟）`
-          : `🔔 **Notifications**: \`${input.notificationPreference.events.join(',')}\` → \`${input.notificationPreference.target ?? 'current'}\` (approval ${String(input.notificationPreference.approvalReminderMs / 60_000)} min)`]
-      : [zh ? '🔕 **主动提醒**：关闭' : '🔕 **Notifications**: off']),
-    ...(input.notificationChannels && input.notificationChannels.length > 0
-      ? [zh
-          ? `📤 **出站渠道**：\`${input.notificationChannels.join(',')}\``
-          : `📤 **Outbound channels**: \`${input.notificationChannels.join(',')}\``]
-      : []),
-    ...(input.replyPolicy
-      ? [zh
-          ? `📨 **回复策略**：${input.replyPolicyConfigured ? '自定义' : '默认'} · 合并 ${String(input.replyPolicy.mergeWindowMs / 1_000)} 秒 · 每批 ${String(input.replyPolicy.maxBatchSize)} · 间隔 ${String(input.replyPolicy.minIntervalMs / 1_000)} 秒 · 去重 ${String(input.replyPolicy.dedupeWindowMs / 1_000)} 秒`
-          : `📨 **Reply policy**: ${input.replyPolicyConfigured ? 'custom' : 'default'} · merge ${String(input.replyPolicy.mergeWindowMs / 1_000)}s · batch ${String(input.replyPolicy.maxBatchSize)} · interval ${String(input.replyPolicy.minIntervalMs / 1_000)}s · dedupe ${String(input.replyPolicy.dedupeWindowMs / 1_000)}s`]
-      : []),
-    ...(input.role ? [`🎭 **role**：${input.role}`] : []),
-    `🔖 **version**：\`${input.version}\``,
-    '',
-    contextLine(input.metrics, locale),
-    zh ? `📈 **累计 token**：${tokenLine(input.metrics, locale)}` : `📈 **Cumulative tokens**: ${tokenLine(input.metrics, locale)}`,
-    zh
-      ? `⏳ **待处理**：审批 \`${String(input.pending.approvals)}\` · 提问 \`${String(input.pending.questions)}\` · 计划 \`${String(input.pending.plans)}\``
-      : `⏳ **Pending**: approvals \`${String(input.pending.approvals)}\` · questions \`${String(input.pending.questions)}\` · plans \`${String(input.pending.plans)}\``,
-    ...(input.jobs
-      ? [zh
-          ? `🧾 **任务账本**：排队 \`${input.jobs.queued}\` · 运行 \`${input.jobs.running}\` · 中断 \`${input.jobs.interrupted}\` · 失败 \`${input.jobs.failed}\``
-          : `🧾 **Job ledger**: queued \`${input.jobs.queued}\` · running \`${input.jobs.running}\` · interrupted \`${input.jobs.interrupted}\` · failed \`${input.jobs.failed}\``]
-      : []),
-  ].join('\n');
-}
-
-/** What someone away from the desk wants to know; the rest is folded. */
-function glance(input: StatusCardInput, locale: CardLocale): string {
-  const zh = locale === 'zh_cn';
-  const running = input.activeRunIds.length;
-  const { approvals, questions, plans } = input.pending;
+function headline({ pending, running }: StatusCardInput, zh: boolean): string {
+  const count = (value: number, unit: string, one: string): string[] =>
+    value > 0 ? [zh ? `${value} 个${unit}` : `${value} ${one}${value === 1 ? '' : 's'}`] : [];
   const waiting = [
-    ...(approvals > 0 ? [zh ? `${approvals} 个审批` : `${approvals} approval${approvals === 1 ? '' : 's'}`] : []),
-    ...(questions > 0 ? [zh ? `${questions} 个提问` : `${questions} question${questions === 1 ? '' : 's'}`] : []),
-    ...(plans > 0 ? [zh ? `${plans} 个计划` : `${plans} plan${plans === 1 ? '' : 's'}`] : []),
+    ...count(pending.approvals, '审批', 'approval'),
+    ...count(pending.questions, '提问', 'question'),
+    ...count(pending.plans, '计划', 'plan'),
   ];
-  const used = input.metrics?.contextUsedTokens;
-  const limit = input.metrics?.contextWindow;
+  if (waiting.length > 0) return zh ? `👉 等你处理：${waiting.join('、')}` : `👉 Waiting for you: ${waiting.join(', ')}`;
+  if (running > 0) return zh ? `⏳ ${running} 个任务进行中` : `⏳ ${running} task${running === 1 ? '' : 's'} running`;
+  return zh ? '💤 空闲' : '💤 Idle';
+}
+
+/** Like `pwd` after logging in: where am I, with which model. Identifiers and settings belong to `/doctor` and the console. */
+function lines(input: StatusCardInput, zh: boolean): string {
   return [
-    ...(waiting.length > 0
-      ? [zh ? `👉 **等你处理：${waiting.join('、')}**` : `👉 **Waiting for you: ${waiting.join(', ')}**`]
+    `📁 ${input.directory}${input.branch ? (zh ? `（${input.branch}）` : ` (${input.branch})`) : ''}`,
+    `🤖 ${input.provider ? `${input.provider} · ` : ''}${input.model}`,
+    ...(input.contextPercent !== undefined
+      ? [zh ? `🧠 上下文已用 ${input.contextPercent}%` : `🧠 ${input.contextPercent}% of context used`]
       : []),
-    running > 0
-      ? zh ? `⏳ ${running} 个任务进行中` : `⏳ ${running} running`
-      : zh ? '💤 空闲' : '💤 Idle',
-    ...(used !== undefined && limit !== undefined && limit > 0
-      ? [zh ? `🧠 上下文已用 ${Math.round((used / limit) * 100)}%` : `🧠 ${Math.round((used / limit) * 100)}% of context used`]
+    ...(input.queued > 0 ? [zh ? `📨 ${input.queued} 条消息在排队` : `📨 ${input.queued} queued`] : []),
+    ...(input.permission !== 'ask'
+      ? [zh ? `🛡️ 权限：${PERMISSION_NAMES[input.permission].zh}` : `🛡️ Permissions: ${PERMISSION_NAMES[input.permission].en}`]
       : []),
+    ...(input.role ? [zh ? `🎭 角色：${input.role}` : `🎭 Role: ${input.role}`] : []),
   ].join('\n');
 }
 
@@ -140,14 +59,12 @@ export function renderStatusCard(input: StatusCardInput): object {
     const zh = locale === 'zh_cn';
     return {
       summary: zh ? '状态' : 'Status',
-      header: header(shortPath(input.cwd), approvals + questions + plans > 0 ? 'orange' : 'blue', shortPath(input.model)),
+      header: header(headline(input, zh), approvals + questions + plans > 0 ? 'orange' : 'blue'),
       body: body(
-        md(glance(input, locale)),
-        fold(zh ? '详情' : 'Details', note(details(input, locale))),
+        text(lines(input, zh)),
         button(zh ? '刷新' : 'Refresh', {
           cmd: 'status-refresh', version, scope: input.scope, isolation: input.isolation,
         }),
-        button(zh ? '控制台' : 'Console', { cmd: 'console', version, line: '/menu', scope: input.scope }),
       ),
     };
   };
