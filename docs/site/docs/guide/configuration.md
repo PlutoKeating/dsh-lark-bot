@@ -64,7 +64,7 @@ description: 在聊天、dsh Web 和环境变量里修改设置，配置机器�
 | 权限 | 作用 |
 | --- | --- |
 | `im:message.reactions:write_only` | 在你的消息上用表情表示已收到、处理中、已读入 |
-| `application:app_slash_command:read`<br>`application:app_slash_command:write` | 输入 `/` 时列出常用命令 |
+| `application:app_slash_command:read`<br>`application:app_slash_command:write` | 输入 `/` 时列出机器人的全部命令 |
 
 ## 环境变量
 
