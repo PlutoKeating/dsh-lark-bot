@@ -811,7 +811,7 @@ export interface Logger {
   `profiles/<name>/` 会话、worktree、archive 与日志；`default` 主机器人不可由 fleet remove，
   必须使用标准 service/plugin 生命周期，避免附加实例管理误伤既有机器人。
 
-飞书会话内的命令以 `src/commands/catalog.ts` 为唯一来源，`/help` 与 `/` 面板都由它生成，完整说明见
+飞书会话内的命令以 `src/commands/catalog.ts` 为唯一来源，`/help` 由它生成，`/` 面板取其中常用的 9 条，完整说明见
 [`MANUAL.md`](MANUAL.md) §4。安全网守护接管期间另支持 `/safemode`、`/safemode status|plugins|stop|exit|help`。
 
 ### 8.1 dsh bundle 导出 · Bundle exports
@@ -851,7 +851,7 @@ export interface Logger {
   该卡片的更新随应答返回（`card.type=raw`），之后的更新等应答发出 500 ms 再执行；处理超过 2.5 秒先应答。
 - `src/bridge/chat-bubbles.ts`：`ChatBubbles` 包装出站发送，让正在展示的 run 知道卡片下方出现了新消息。
 - `src/bridge/message-reactions.ts`：在用户消息上维护 `OneSecond` / `Typing` / `Get` 表情回执，缺少权限时跳过。
-- `src/onboard/quick-commands.ts`：启动时通过 `/open-apis/application/v7/app_slash_commands` 把命令目录里的全部命令注册到 `/` 面板，只补缺少的；单条被拒时记录 `quick-commands/refused` 并继续。
+- `src/onboard/quick-commands.ts`：启动时通过 `/open-apis/application/v7/app_slash_commands` 让 `/` 面板只提供常用的 9 条命令：补上缺少的，删除 bot 旧版本注册的多余项（按命令名与说明识别），应用所有者自己添加的指令保留；单条被拒时记录 `quick-commands/refused` 并继续。
 
 `src/bridge/send-options.ts` 定义出站 `SendOptions { replyTo?, mentions?, threadId? }` 与
 `MentionTarget { userId, name? }`：`sendMarkdown` / `sendCard` / `openCard` 均接受该选项，
