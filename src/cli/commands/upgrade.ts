@@ -47,6 +47,7 @@ import {
   fetchNpmLatestVersion,
   packageSpecFor,
 } from '../../upgrade/versions.js';
+import { latestPublishedVersion } from '../../upgrade/npm.js';
 import { runDoctorChecks } from './doctor.js';
 import { approveBuilds, runDshPlugin } from './setup.js';
 
@@ -87,6 +88,8 @@ export interface UpgradeOptions {
   listProcessesFn?: typeof import('../../guardian/process.js').listProcesses;
   stateFile?: string;
 }
+
+const fetchLatest = (name: string): Promise<string | undefined> => latestPublishedVersion(name, fetchNpmLatestVersion);
 
 interface Target {
   version: string;
@@ -154,7 +157,7 @@ async function resolveTarget(
     return { version, spec: options.packageSpec };
   }
 
-  const latest = await (options.fetchLatestFn ?? fetchNpmLatestVersion)(
+  const latest = await (options.fetchLatestFn ?? fetchLatest)(
     own.name,
   );
   if (!latest) {
@@ -228,7 +231,7 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
 
   // --check: report-only.
   if (options.check) {
-    const latest = await (options.fetchLatestFn ?? fetchNpmLatestVersion)(
+    const latest = await (options.fetchLatestFn ?? fetchLatest)(
       own.name,
     );
     reportVersions(out, detection, latest);

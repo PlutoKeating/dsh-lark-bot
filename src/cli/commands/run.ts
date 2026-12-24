@@ -894,6 +894,7 @@ export async function startBridgeEngine(
             `⚠️ Failed to update dsh-lark-bot to \`${state.targetVersion}\`. ${failureHint.en}`,
           );
       await streaming.sendMarkdown(state.route.chatId, markdown, {
+        ...(state.route.messageId ? { replyTo: state.route.messageId } : {}),
         ...(state.route.threadId ? { threadId: state.route.threadId } : {}),
       });
       if (state.status === 'failed') {

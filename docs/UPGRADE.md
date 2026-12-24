@@ -105,7 +105,8 @@
 
 - `fetchNpmLatestVersion`（`src/upgrade/versions.ts`）：**最多 3 次尝试 + 退避重试**，每次依次
   使用 `application/vnd.npm.install-v1+json` → `application/json` 两个 Accept 头；
-  404 视为“包不存在”不重试；镜像通过 `DSH_LARK_UPGRADE_REGISTRY` 指定。
+  404 视为“包不存在”不重试；官方源连不上时改问 `npm view`，沿用用户的 npm 镜像与代理；
+  `DSH_LARK_UPGRADE_REGISTRY` 可固定到一个 registry。
 - `fetchNpmLatestVersionOnce`：单次、15s 超时（与加固路径的每请求超时 `NPM_LATEST_TIMEOUT_MS` 一致，#110）、
   best-effort，供 `/version`、更新通知器与 `doctor` 更新提醒等廉价探测使用；
   **任何失败都不得导致 doctor / upgrade 报错**。
