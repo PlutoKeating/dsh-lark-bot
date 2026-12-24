@@ -91,6 +91,8 @@ export interface StartChannelDeps {
   roleStore: RoleStore;
   isolationStore?: IsolationStore;
   scopeDirectory?: ScopeDirectory;
+  /** Remembers which entries of Feishu's `/` list are the bot's own. */
+  quickCommandsFile?: string;
   archiver: SessionArchive;
   defaultRetention: number;
   archiveMax: number;
@@ -971,7 +973,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     await channel.disconnect();
     throw error;
   });
-  if (channel.rawClient) void syncQuickCommands(channel.rawClient);
+  if (channel.rawClient && deps.quickCommandsFile) void syncQuickCommands(channel.rawClient, deps.quickCommandsFile);
   channelHealth.start();
   if (groupPoller) {
     groupPoller.start();
