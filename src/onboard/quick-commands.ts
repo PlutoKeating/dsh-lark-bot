@@ -1,6 +1,8 @@
+import { readFile } from 'node:fs/promises';
 import type { LarkChannel } from '@larksuite/channel';
 import { COMMAND_CATALOG } from '../commands/catalog.js';
 import { log } from '../core/logger.js';
+import { writeFileAtomic } from '../platform/atomic-write.js';
 
 export interface QuickCommand {
   /** Command name without the leading slash. */
@@ -9,74 +11,105 @@ export interface QuickCommand {
   en: string;
 }
 
-/**
- * Offered when a user types `/` in Feishu. Kept short, as Feishu's guide
- * advises: core commands only, the rest are typed or reached from the console.
- */
-const ESSENTIAL: readonly string[] = [
-  'menu', 'new', 'stop', 'status', 'compact', 'permission', 'config', 'upgrade', 'restart',
-];
-
-const CATALOG_COMMANDS: readonly QuickCommand[] = COMMAND_CATALOG
-  .map(({ names, title }) => ({ name: names[0]!.slice(1), ...title }));
-
-export const QUICK_COMMANDS = CATALOG_COMMANDS.filter(({ name }) => ESSENTIAL.includes(name));
+/** Offered when a user types `/` in Feishu: every command the bot has, under its first name. */
+export const QUICK_COMMANDS: readonly QuickCommand[] = COMMAND_CATALOG
+  .map(({ names, title }) => ({ name: names[0].slice(1), ...title }));
 
 const ENDPOINT = '/open-apis/application/v7/app_slash_commands';
 
 interface SlashCommandsResponse {
   code?: number;
   msg?: string;
-  data?: { items?: RegisteredCommand[] };
+  data?: { items?: RegisteredCommand[]; command_id?: string };
 }
 
 interface RegisteredCommand {
   command_id: string;
   command: string;
-  description?: { default_value?: string };
+  description?: { default_value?: string; i18n?: { zh_cn?: string; en_us?: string } };
+}
+
+export interface QuickCommandChanges {
+  registered: string[];
+  updated: string[];
+  removed: string[];
 }
 
 /**
- * Make the `/` panel offer exactly the quick commands. Entries the bot itself
- * registered earlier and no longer offers are removed; anything else in the
- * app's list belongs to its owner and stays. The API needs its own scope, so
- * apps without it keep working through the console.
+ * Make the `/` panel match `commands`: add what is missing, update changed
+ * descriptions, remove what the bot no longer has. `stateFile` keeps the ids of
+ * the bot's own entries, so a command the app's owner added is never removed.
+ * The API needs its own scope; apps without it keep working through the console.
  */
 export async function syncQuickCommands(
   client: Pick<LarkChannel['rawClient'], 'request'>,
-): Promise<{ registered: string[]; removed: string[] } | { unavailable: string }> {
-  const call = async (method: 'GET' | 'POST' | 'DELETE', url: string, data?: object) =>
+  stateFile: string,
+  commands: readonly QuickCommand[] = QUICK_COMMANDS,
+): Promise<QuickCommandChanges | { unavailable: string }> {
+  const call = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, data?: object) =>
     expectOk(await client.request<SlashCommandsResponse>({ method, url, ...(data && { data }) }));
+  const changes: QuickCommandChanges = { registered: [], updated: [], removed: [] };
   // One refused command must not hold up the others; the next start tries again.
-  const attempt = async (name: string, change: () => Promise<unknown>): Promise<boolean> => {
+  const attempt = async (
+    kind: keyof QuickCommandChanges,
+    name: string,
+    change: () => Promise<SlashCommandsResponse>,
+  ): Promise<SlashCommandsResponse | undefined> => {
     try {
-      await change();
-      return true;
+      const response = await change();
+      changes[kind].push(name);
+      return response;
     } catch (error) {
       log.warn('quick-commands', 'refused', { name, reason: error instanceof Error ? error.message : String(error) });
-      return false;
+      return undefined;
     }
   };
   try {
     const listed = (await call('GET', ENDPOINT)).data?.items ?? [];
-    const removed: string[] = [];
-    for (const { command_id: id, command, description } of listed) {
-      const ours = CATALOG_COMMANDS.some(({ name, zh }) => name === command && zh === description?.default_value);
-      if (!ours || ESSENTIAL.includes(command)) continue;
-      if (await attempt(command, () => call('DELETE', `${ENDPOINT}/${id}`))) removed.push(command);
+    const recorded = new Set(await readOwnIds(stateFile));
+    const wanted = new Map(commands.map((command) => [command.name, command]));
+    const own: string[] = [];
+    // Removals come first: an app holds at most 100 commands.
+    for (const { command_id: id, command } of listed) {
+      if (wanted.has(command) || !recorded.has(id)) continue;
+      if (!await attempt('removed', command, () => call('DELETE', `${ENDPOINT}/${id}`))) own.push(id);
     }
-    const known = new Set(listed.map(({ command }) => command));
-    const registered: string[] = [];
-    for (const { name, zh, en } of QUICK_COMMANDS.filter((command) => !known.has(command.name))) {
-      const data = { command: name, description: { default_value: zh, i18n: { zh_cn: zh, en_us: en } } };
-      if (await attempt(name, () => call('POST', ENDPOINT, data))) registered.push(name);
+    const existing = new Map(listed.map((item) => [item.command, item]));
+    for (const command of commands) {
+      const description = {
+        default_value: command.zh,
+        i18n: { zh_cn: command.zh, en_us: command.en },
+      };
+      const item = existing.get(command.name);
+      if (!item) {
+        const id = (await attempt('registered', command.name,
+          () => call('POST', ENDPOINT, { command: command.name, description })))?.data?.command_id;
+        if (id) own.push(id);
+        continue;
+      }
+      own.push(item.command_id);
+      const { default_value: current, i18n } = item.description ?? {};
+      if (current === command.zh && i18n?.zh_cn === command.zh && i18n.en_us === command.en) continue;
+      await attempt('updated', command.name, () => call('PATCH', `${ENDPOINT}/${item.command_id}`, { description }));
     }
-    log.info('quick-commands', 'synced', { registered: registered.length, removed: removed.length });
-    return { registered, removed };
+    await writeFileAtomic(stateFile, `${JSON.stringify({ schemaVersion: 1, commandIds: own }, null, 2)}\n`, { mode: 0o600 });
+    log.info('quick-commands', 'synced', {
+      registered: changes.registered.length, updated: changes.updated.length, removed: changes.removed.length,
+    });
+    return changes;
   } catch (error) {
     const unavailable = error instanceof Error ? error.message : String(error);
     log.info('quick-commands', 'unavailable', { reason: unavailable });
     return { unavailable };
+  }
+}
+
+async function readOwnIds(stateFile: string): Promise<string[]> {
+  try {
+    return (JSON.parse(await readFile(stateFile, 'utf8')) as { commandIds: string[] }).commandIds;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return [];
   }
 }
 
