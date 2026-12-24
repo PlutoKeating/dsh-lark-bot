@@ -34,8 +34,8 @@
 普通 agent 消息以飞书 `messageId` 去重，先原子写入 profile 的 `jobs.json`（0600）再进入内存队列。
 进程重启后，尚未开始的 queued 消息自动回到原 scope、thread 与 workspace；崩溃时已 running 的任务
 会转为 interrupted，保留最后安全阶段、run/native session 标识，但不会自动重复可能已有外部副作用
-的操作。用 `/jobs` 对账、`/jobs show <消息ID>` 查看，确认后再 `/jobs retry <消息ID>`。`/status`
-和重连提示会显示当前 workspace 的账本统计。保证范围从 bridge 已经收到并成功落盘开始；断网期间飞书
+的操作。用 `/jobs` 对账、`/jobs show <消息ID>` 查看，确认后再 `/jobs retry <消息ID>`。重连提示会显示当前 workspace 的
+账本统计，`/status` 显示排队条数。保证范围从 bridge 已经收到并成功落盘开始；断网期间飞书
 从未投递给 bridge 的事件无法由本地账本恢复。若首次落盘失败，bot 会明确回复“未接收/未执行，请重发”；
 若执行前 running receipt 失败，任务不会启动，并明确落为 failed 或保留 queued 等待重启恢复。终态
 落盘失败也会提示对账；残留 running 会在出站通道就绪后安全标为 interrupted，中断通知失败会跨启动
@@ -87,7 +87,7 @@ guardian 仍只救援其配置的主实例。`default` 主机器人不能通过 
 Web 设置或 `DSH_LARK_NOTIFICATION_DEFAULT` 决定部署默认值，缺省关闭、不刷屏，也可选择「完成与失败」或「全部」。普通用户可用
 `/notifications on current` 覆盖当前 scope，默认 @ 自己并在审批等待 10 分钟后只提醒一次；
 可用 `events=`、`mentions=`、`remind=` 调整。管理员还可把目标设为已登记的其他 `scope|chatId`。
-偏好原子持久化到 profile，重启不丢，并在 `/status` 显示；`/notifications off` 显式关闭，
+偏好原子持久化到 profile，重启不丢；`/notifications off` 显式关闭，
 `/notifications default` 恢复部署默认值。
 
 ## 7.1 通知转发到其他 IM（纯通知，issue #113）
@@ -112,14 +112,14 @@ Web 设置或 `DSH_LARK_NOTIFICATION_DEFAULT` 决定部署默认值，缺省关�
 默认保持即时逐条回复。profile 管理员或当前群的群主/群管理员可用 `/replies set merge=5 batch=3
 interval=10 dedupe=60` 为当前 scope 开启 5 秒合并窗口、每条合并最多 3 个任务、两批至少间隔 10 秒，
 并在 60 秒内抑制同一发送者在同 workspace 的近似重复任务；超出批量上限的答案在 bridge 进程存活期间
-继续排队，不会因批量上限被丢弃。`/replies` 与 `/status` 显示有效策略，`/replies default` 恢复默认。
+继续排队，不会因批量上限被丢弃。`/replies` 显示有效策略，`/replies default` 恢复默认。
 进行中消息的处理方式也在 `/replies` 里设置，见 §1.1。
 
 ## 9. 任务执行模式
 
 发送 `/mode` 可用双语卡片选择 `quick`（快速：直接回答，只做必要检查）、`balanced`（平衡：兼顾速度
 与可靠性，默认）或 `deep`（深度：充分调查并验证假设与结果）；也可直接发送 `/mode quick|balanced|deep`，
-`/effort` 是等价别名。选择按隔离 scope 持久化并显示在 `/status`。每个 run 启动时固化模式，因此切换
+`/effort` 是等价别名。选择按隔离 scope 持久化并显示在控制台「设置」。每个 run 启动时固化模式，因此切换
 只影响下一轮，不会中断当前任务、清空上下文或绕过权限/计划审批。
 
 ## 10. 结果文件直接回传

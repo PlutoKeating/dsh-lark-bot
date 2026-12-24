@@ -92,9 +92,8 @@ describe('card i18n', () => {
   it('localizes every bot-owned interactive card surface', () => {
     const cards = [
       renderStatusCard({
-        scope: 'chat-1', cwd: '/repo', model: 'p/m', sessionId: 's1', activeRunIds: [],
-        version: '1.0.0', isolation: 'group', role: undefined, metrics: undefined,
-        pending: { approvals: 0, questions: 0, plans: 0 },
+        scope: 'chat-1', isolation: 'group', directory: '/repo', model: 'm', running: 0, queued: 0,
+        pending: { approvals: 0, questions: 0, plans: 0 }, permission: 'ask',
       }),
       renderQuestionCard({ id: 'q1', kind: 'text', question: 'Keep this?' }),
       renderApprovalCard({

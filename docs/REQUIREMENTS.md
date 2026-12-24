@@ -71,13 +71,13 @@
   任务执行。原消息上用表情回执显示状态。
 - 消息可靠性（issue #28）：普通 agent 消息必须以 messageId 幂等、先原子写 profile 级任务账本再
   进入内存队列；启动自动重放 queued，遗留 running 标记 interrupted 并保留安全 checkpoint，
-  不自动重跑可能已有外部副作用的任务。`/jobs` 按 scope + workspace 对账/显式重试，`/status` 与
-  重连提示显示统计。保证仅覆盖 bridge 已接收并落盘的事件，不宣称恢复平台从未投递的消息。
+  不自动重跑可能已有外部副作用的任务。`/jobs` 按 scope + workspace 对账/显式重试，
+  重连提示显示统计，`/status` 显示排队条数。保证仅覆盖 bridge 已接收并落盘的事件，不宣称恢复平台从未投递的消息。
 - 中断命令：`/new` 只打断并清空当前 workspace 的任务；`/stop` 仍可打断 scope 内任务。
   `/cd`、`/ws use` 切换前中断旧 workspace 的 active run，但其 native session、transcript、指标与归档保留。
-- 会话续跑 `/resume`；`/status` 以可原位刷新的卡片展示工作区、有效模型、session、active runs、
-  版本、真实 context used/limit/percentage、累计 input/output/cache token 与待审批/提问/计划数。
-  上游不可得字段必须显示“暂无”，不得估算；pending 只统计当前 workspace 的 session/run，成员 scope 状态卡只允许 owner 刷新。
+- 会话续跑 `/resume`；`/status` 以可原位刷新的卡片回答用户一眼想知道的事：在忙什么、什么在等他处理、项目目录与
+  Git 分支、provider 与模型、上下文已用百分比；排队、非默认权限与角色有才显示。不出现 scope、session ID、run ID 等
+  内部标识，这些由 `/doctor` 提供。上游不可得的数据省略，不得估算；pending 只统计当前 workspace 的 session/run，成员 scope 状态卡只允许 owner 刷新。
 - 管理员可在飞书使用 `/doctor` 生成可下载诊断文件：版本/平台、非敏感配置计数、当前 workspace
   运行与账本摘要、服务状态、当前 bridge 进程内有界最近结构化事件（不读取共享 dsh 宿主 stdout）；
   不含凭据、消息正文或 transcript，内存生成、
@@ -129,7 +129,7 @@
 - `/provider add|update|remove <id>`：管理 `deepseek-official` 与自定义 pi-ai provider
   （协议白名单 `openai-completions` / `openai-responses` / `anthropic-messages`）。
 - `/model add|remove <provider> <modelId>`：增删 provider 的模型目录。
-- `/mode [quick|balanced|deep]`（兼容 `/effort`）：通过大白话双语卡片或文字命令选择当前 scope 的执行强度；默认 balanced，按 scope 持久化，`/status` 展示。每个 run 启动时固化模式，切换只影响下一轮，不中断已有任务或上下文；任何模式都不得降低权限与计划审批要求。
+- `/mode [quick|balanced|deep]`（兼容 `/effort`）：通过大白话双语卡片或文字命令选择当前 scope 的执行强度；默认 balanced，按 scope 持久化，控制台「设置」展示。每个 run 启动时固化模式，切换只影响下一轮，不中断已有任务或上下文；任何模式都不得降低权限与计划审批要求。
 - `/key set|remove|list <引用名>`：读写 `$DSH_HOME/.credentials.yaml`。
 - 实现约束：读写 dsh 0.3 自己的配置（`$DSH_HOME/cordis.patch.yml` 的模型行与 version 1 的
   `$DSH_HOME/.credentials.yaml`，文件锁、原子替换、凭据文件 0600）；模型配置只存 `apiKeyEnv` 引用，字面密钥不进配置
@@ -161,7 +161,7 @@
 - Web profile 默认关闭；管理员可在 dsh Web 为无 scope 覆盖的会话设置 `completed` 或 `all`。
   `/notifications on` 按当前 immutable scope 显式覆盖，事件可选任务完成、失败与审批等待，可配置
   @ open_id 和审批等待 N 分钟后的一次性提醒；`show` 查看、`off` 显式关闭、`default` 恢复 Web
-  默认，`/status` 可见。
+  默认。
 - 普通用户只能把提醒发到当前 scope；管理员可选择 `ScopeDirectory` 已登记的 scope/chat。偏好以
   0600 atomic write 持久化，写失败回滚，重启不丢。
 - 完成/失败只在 durable job 终态落盘后发送一次；工具审批启动/取消 reminder。
@@ -170,7 +170,7 @@
 ### 4.8.2 回复流量控制与近似去重（issue #34）
 
 - 默认保持即时逐条回复；profile 管理员或当前群的群主/群管理员通过 `/replies set merge=N batch=N interval=N dedupe=N` 按 immutable
-  scope 配置，所有成员可查看，`default` 恢复默认，`/status` 展示有效值。
+  scope 配置，所有成员可查看，`default` 恢复默认，`/replies` 展示有效值。
 - 最终回答在合并窗口内聚合；每条消息最多包含配置数量的任务答案，超出部分在 bridge 进程存活期间
   保留内存队列并遵守批次最小间隔，不因批量上限丢弃答案。单任务兼容原 reply/thread anchor；
   合并任务保留 thread 并标出各原 messageId。
@@ -207,7 +207,7 @@
   管理员；管理员可指定当前 chat 内的 member/topic scope，跨 chat 目标拒绝。
 - 默认 `ask`；`allow` 自动通过逐工具审批；`deny` 拒绝工具调用并明确说明；`bypass` 跳过计划确认、审批与 dsh 文件沙箱。
   部署默认由 `DSH_LARK_PERMISSION_DEFAULT` 或 Web 设置给出。
-- 策略以 0600 文件持久化，写成功后才确认，失败回滚；对运行中的任务立即生效，重启不丢，并在 `/status` 展示有效值。
+- 策略以 0600 文件持久化，写成功后才确认，失败回滚；对运行中的任务立即生效，重启不丢；`/permission` 展示有效值，不是 `ask` 时 `/status` 也展示。
 - 计划确认在 `ask` 与 `allow` 下独立强制执行。
 
 ### 4.9 dsh profile bundle（唯一安装-部署-使用路径）

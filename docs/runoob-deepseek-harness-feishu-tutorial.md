@@ -68,7 +68,7 @@ DSH_LARK_APP_ID=cli_xxx DSH_LARK_APP_SECRET=<secret> DSH_LARK_TENANT=feishu \
 | `/new` `/reset` | 开始新会话 |
 | `/cd <path>` | 切换到该目录的独立会话（切回可继续） |
 | `/ws list` `/ws save <name>` `/ws use <name>` | 查看 / 保存 / 切换命名工作空间 |
-| `/status` | 查看可刷新状态卡、上下文/token 用量、待处理卡与任务账本 |
+| `/status` | 看一眼当前状态：在忙什么、项目目录、模型、上下文用量 |
 | `/jobs [list|show <消息ID>|retry <消息ID>]` | 对账任务状态、查看 checkpoint、显式重试中断/失败任务 |
 | `/stop` | 终止当前任务 |
 | `/concurrency [N]` | 查看或设置当前 scope 并行任务数（默认 2） |
@@ -170,8 +170,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 **机器人静默 / 长连接失败？** 查看 stderr 上的 JSONL 日志（关注 `channel` 类别），
 SDK 会自动重连；也可先运行 `dsh-lark-bot doctor` 检查 profile 与本机 dsh 可用性。
 
-**agent 无响应？** 发送 `/status` 查看 scope、cwd、模型、active run、真实 context/token 指标和
-待审批/提问/计划（未知值显示“暂无”，卡片可原位刷新）；`/stop` 终止当前任务；
+**agent 无响应？** 发送 `/status`，看它是空闲、正在执行，还是有审批 / 提问 / 计划在等你（卡片可原位刷新）；`/stop` 终止当前任务；
 持续无响应超过 `DSH_LARK_RUN_TIMEOUT_MS` 时看门狗会自动终止（空闲超时，活跃任务不会被误杀）。
 
 **高风险操作如何确认？** 默认 SDK 已内置逐操作门禁：执行命令、修改/删除文件等动作前会弹

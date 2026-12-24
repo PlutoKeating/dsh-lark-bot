@@ -1,7 +1,9 @@
 import { log } from '../core/logger.js';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { ActiveRuns } from '../bot/active-runs.js';
 import type { ApprovalRegistry } from '../bot/approvals.js';
 import type { DensityStore } from '../bot/density-store.js';
@@ -174,6 +176,7 @@ export interface CommandContext {
 
 type Handler = (args: string, ctx: CommandContext) => Promise<void>;
 
+const execFileAsync = promisify(execFile);
 const DOCTOR_GENERATE_TIMEOUT_MS = 15_000;
 const DOCTOR_UPLOAD_TIMEOUT_MS = 30_000;
 
@@ -394,11 +397,6 @@ export type StatusContext = Pick<
   | 'questions'
   | 'plans'
   | 'permissions'
-  | 'notificationPreferences'
-  | 'defaultNotificationPreference'
-  | 'notificationSinks'
-  | 'replyPolicies'
-  | 'executionModes'
   | 'models'
   | 'dshConfig'
   | 'resolveDefaultModel'
@@ -407,99 +405,96 @@ export type StatusContext = Pick<
   | 'jobs'
 >;
 
-export async function statusCardInputFor(
-  ctx: StatusContext,
-): Promise<StatusCardInput> {
+/** Which session the conversation is in and what is going on there. */
+function conversationStateFor(ctx: StatusContext) {
   const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
   const sessionId = ctx.sessions.getRaw(ctx.scope, cwd)?.sessionId;
-  const active = ctx.activeRuns.listWorkspace(ctx.scope, cwd);
-  const role = ctx.roleStore.roleForScope(ctx.scope);
-  const model =
-    ctx.models.get(ctx.scope) ??
-    await ctx.resolveDefaultModel?.() ??
-    ctx.defaultModel;
-  const modelIdentity = await canonicalModelIdentity(ctx.dshConfig, model);
-  const storedMetrics = ctx.sessions.metricsFor(
-    ctx.scope,
-    cwd,
-    { sessionId, model: modelIdentity },
-  );
-  const configuredWindow =
-    storedMetrics?.contextWindow ??
-    await configuredContextWindow(ctx.dshConfig, model);
-  const metrics =
-    storedMetrics || configuredWindow !== undefined
-      ? {
-          ...(storedMetrics ?? {}),
-          ...(configuredWindow === undefined ? {} : { contextWindow: configuredWindow }),
-        }
-      : undefined;
-  const pendingOwners = new Set<string>();
-  if (sessionId) pendingOwners.add(sessionId);
-  pendingOwners.add(`workspace:${cwd}`);
-  for (const run of active) pendingOwners.add(run.runId);
-  const pendingForWorkspace = (
-    registry: { pendingCount(scope: string, sessionId?: string): number } | undefined,
-  ): number => {
-    if (!registry) return 0;
-    let count = 0;
-    for (const owner of pendingOwners) count += registry.pendingCount(ctx.scope, owner);
-    return count;
-  };
-  const notificationPreference = ctx.notificationPreferences?.resolve(
-    ctx.scope,
-    ctx.defaultNotificationPreference,
-  );
-  const replyPolicy = ctx.replyPolicies?.get(ctx.scope);
+  const activeRunIds = ctx.activeRuns.listWorkspace(ctx.scope, cwd).map((run) => run.runId);
+  const owners = new Set([...(sessionId ? [sessionId] : []), `workspace:${cwd}`, ...activeRunIds]);
+  const waiting = (registry: { pendingCount(scope: string, sessionId?: string): number } | undefined): number =>
+    registry ? [...owners].reduce((count, owner) => count + registry.pendingCount(ctx.scope, owner), 0) : 0;
   return {
-    scope: ctx.scope,
     cwd,
-    model,
     sessionId,
-    activeRunIds: active.map((run) => run.runId),
-    version: currentVersion(),
-    isolation: ctx.chatMode === 'p2p' ? 'p2p' : (ctx.isolationMode ?? 'topic'),
-    permissionPolicy: ctx.permissions?.get(ctx.scope) ?? 'ask',
-    executionMode: ctx.executionModes?.get(ctx.scope) ?? 'balanced',
-    ...(notificationPreference ? { notificationPreference } : {}),
-    ...(ctx.notificationSinks ? { notificationChannels: ctx.notificationSinks.enabledChannels().map((channel) => channel.id) } : {}),
-    ...(replyPolicy ? { replyPolicy, replyPolicyConfigured: ctx.replyPolicies?.isConfigured(ctx.scope) ?? false } : {}),
-    role: role ? `\`${role.id}\` (${role.name})` : undefined,
-    metrics,
+    activeRunIds,
     pending: {
-      approvals: pendingForWorkspace(ctx.approvals),
-      questions: pendingForWorkspace(ctx.questions),
-      plans: pendingForWorkspace(ctx.plans),
+      approvals: waiting(ctx.approvals),
+      questions: waiting(ctx.questions),
+      plans: waiting(ctx.plans),
     },
     ...(ctx.jobs ? { jobs: ctx.jobs.counts(ctx.scope, cwd) } : {}),
   };
 }
 
-async function canonicalModelIdentity(
-  dshConfig: DshProviderManager,
-  model: string,
-): Promise<string> {
+async function effectiveModel(ctx: StatusContext): Promise<string> {
+  return ctx.models.get(ctx.scope) ?? await ctx.resolveDefaultModel?.() ?? ctx.defaultModel;
+}
+
+export async function statusCardInputFor(ctx: StatusContext): Promise<StatusCardInput> {
+  const { cwd, sessionId, activeRunIds, pending, jobs } = conversationStateFor(ctx);
+  const [branch, model] = await Promise.all([
+    currentBranch(cwd),
+    effectiveModel(ctx).then((selection) => describeModel(ctx.dshConfig, selection)),
+  ]);
+  const metrics = ctx.sessions.metricsFor(ctx.scope, cwd, { sessionId, model: model.identity });
+  const used = metrics?.contextUsedTokens;
+  const limit = metrics?.contextWindow ?? model.contextWindow;
+  const role = ctx.roleStore.roleForScope(ctx.scope);
+  return {
+    scope: ctx.scope,
+    isolation: ctx.chatMode === 'p2p' ? 'p2p' : (ctx.isolationMode ?? 'topic'),
+    directory: homeRelative(cwd),
+    ...(branch ? { branch } : {}),
+    ...(model.provider ? { provider: model.provider } : {}),
+    model: model.name,
+    running: activeRunIds.length,
+    queued: jobs?.queued ?? 0,
+    pending,
+    ...(used !== undefined && limit ? { contextPercent: Math.round((used / limit) * 100) } : {}),
+    permission: ctx.permissions?.get(ctx.scope) ?? 'ask',
+    ...(role ? { role: role.name } : {}),
+  };
+}
+
+function homeRelative(path: string): string {
+  const inside = relative(homedir(), path);
+  if (inside === '') return '~';
+  return inside.startsWith('..') || isAbsolute(inside) ? path : join('~', inside);
+}
+
+/** Undefined outside a Git repository and on a detached HEAD. */
+async function currentBranch(cwd: string): Promise<string | undefined> {
   try {
-    const route = await dshConfig.resolveModelRoute(model);
-    return route ? `${route.provider}/${route.model}` : model;
+    const { stdout } = await execFileAsync('git', ['branch', '--show-current'], { cwd, timeout: 2_000 });
+    return stdout.trim() || undefined;
   } catch {
-    return model;
+    return undefined;
   }
 }
 
-async function configuredContextWindow(
-  dshConfig: DshProviderManager,
-  model: string,
-): Promise<number | undefined> {
+interface ModelDescription {
+  /** `provider/model`, the key usage is stored under. */
+  identity: string;
+  provider?: string;
+  name: string;
+  contextWindow?: number;
+}
+
+async function describeModel(dshConfig: DshProviderManager, selection: string): Promise<ModelDescription> {
+  const unknown = { identity: selection, name: selection };
   try {
-    const route = await dshConfig.resolveModelRoute(model);
-    if (!route) return undefined;
-    const provider = (await dshConfig.listProviders()).find(
-      (candidate) => candidate.id === route.provider,
-    );
-    return provider?.models.find((candidate) => candidate.id === route.model)?.contextWindow;
+    const route = await dshConfig.resolveModelRoute(selection);
+    if (!route) return unknown;
+    const provider = (await dshConfig.listProviders()).find(({ id }) => id === route.provider);
+    const contextWindow = provider?.models.find(({ id }) => id === route.model)?.contextWindow;
+    return {
+      identity: `${route.provider}/${route.model}`,
+      provider: provider?.displayName ?? route.provider,
+      name: route.model,
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+    };
   } catch {
-    return undefined;
+    return unknown;
   }
 }
 
@@ -631,16 +626,16 @@ async function handleDoctor(_args: string, ctx: CommandContext): Promise<void> {
   }
   let file: DiagnosticFile;
   try {
-    const status = await statusCardInputFor(ctx);
+    const state = conversationStateFor(ctx);
     file = await withTimeout(ctx.createDiagnosticBundle({
       scope: ctx.scope,
       chatMode: ctx.chatMode,
-      workspace: status.cwd,
-      model: status.model,
-      ...(status.sessionId ? { sessionId: status.sessionId } : {}),
-      activeRunIds: status.activeRunIds,
-      pending: status.pending,
-      ...(status.jobs ? { jobs: status.jobs } : {}),
+      workspace: state.cwd,
+      model: await effectiveModel(ctx),
+      ...(state.sessionId ? { sessionId: state.sessionId } : {}),
+      activeRunIds: state.activeRunIds,
+      pending: state.pending,
+      ...(state.jobs ? { jobs: state.jobs } : {}),
     }), ctx.diagnosticTimeoutMs?.generate ?? DOCTOR_GENERATE_TIMEOUT_MS);
   } catch {
     await reply(
