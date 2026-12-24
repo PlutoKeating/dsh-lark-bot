@@ -1,14 +1,16 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '../platform/atomic-write.js';
 import { ownPackageInfo } from '../adapters/dsh/own-package.js';
 import { captureOutput } from './process.js';
-import { defaultRegistryUrl } from '../upgrade/versions.js';
+import { npmCommand, npmRoutes } from '../upgrade/npm.js';
 
 export interface GuardianUpdateRoute {
   chatId: string;
+  /** Anchors the report in its topic. */
+  messageId?: string;
   threadId?: string;
   requesterId: string;
 }
@@ -39,6 +41,7 @@ export interface GuardianUpdateState {
 export type GuardianUpdateErrorCode =
   | 'filesystem-access'
   | 'registry-unavailable'
+  | 'version-unavailable'
   | 'bootstrap-unavailable'
   | 'upgrade-failed';
 
@@ -53,8 +56,13 @@ export function guardianUpdateFailureHint(
       };
     case 'registry-unavailable':
       return {
-        zh: '无法连接 npm 正式源；请检查网络后重试。',
-        en: 'The npm registry is unreachable. Check the network, then retry.',
+        zh: '下载时网络中断；已下载的部分会保留，请稍后重新发送 `/upgrade`。',
+        en: 'The download was interrupted. What is already downloaded is kept; send `/upgrade` again later.',
+      };
+    case 'version-unavailable':
+      return {
+        zh: 'npm 源上还没有这个版本；请过几分钟重新发送 `/upgrade`。',
+        en: 'The npm registry does not have this version yet. Send `/upgrade` again in a few minutes.',
       };
     case 'bootstrap-unavailable':
       return {
@@ -112,6 +120,9 @@ function validVersion(value: string): boolean {
   return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value);
 }
 
+/** Covers every attempt together; the handoff gives up on the worker after 35 minutes. */
+const WORKER_TIMEOUT_MS = 30 * 60_000;
+
 async function ensurePrivateDirectory(path: string): Promise<void> {
   await mkdir(path, { recursive: true, mode: 0o700 });
   if (process.platform !== 'win32') await chmod(path, 0o700);
@@ -129,10 +140,16 @@ function classifyWorkerFailure(
       error: 'upgrade worker could not access its private working files',
     };
   }
-  if (/\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT)\b|registry unavailable/iu.test(output)) {
+  if (/\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|EIDLETIMEOUT|ERR_SOCKET_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|UND_ERR_\w+)\b|socket hang up|network aborted|registry unavailable/iu.test(output)) {
     return {
       errorCode: 'registry-unavailable',
-      error: 'upgrade worker could not reach the npm registry',
+      error: 'upgrade worker lost its connection to the npm registry',
+    };
+  }
+  if (/\b(?:ETARGET|E404|ERR_PNPM_NO_MATCHING_VERSION)\b/u.test(output)) {
+    return {
+      errorCode: 'version-unavailable',
+      error: 'the npm registry does not have the target version',
     };
   }
   if (/\bENOENT\b|not found|not recognized/iu.test(output)) {
@@ -188,42 +205,54 @@ export async function runGuardianUpdateWorker(
   const run = options.run ?? captureOutput;
   const workerRoot = join(dirname(request.stateFile), 'update-worker');
   const cacheRoot = join(workerRoot, 'npm-cache');
-  const cacheDir = join(
-    cacheRoot,
-    createHash('sha256').update(state.id).digest('hex'),
-  );
+  // Kept after a failure, so that the next request resumes the download.
+  const cacheDir = join(cacheRoot, state.targetVersion);
   const cwd = join(workerRoot, 'cwd');
-  let result: { code: number; stdout: string; stderr: string };
+  let result = { code: 1, stdout: '', stderr: '' };
+  let failure: ReturnType<typeof classifyWorkerFailure> = {};
   try {
     await ensurePrivateDirectory(workerRoot);
-    await rm(cacheRoot, { recursive: true, force: true });
     await rm(cwd, { recursive: true, force: true });
     await ensurePrivateDirectory(cacheRoot);
+    for (const entry of await readdir(cacheRoot)) {
+      if (entry !== state.targetVersion) await rm(join(cacheRoot, entry), { recursive: true, force: true });
+    }
     await ensurePrivateDirectory(cacheDir);
     await ensurePrivateDirectory(cwd);
-    result = await run(
-      process.platform === 'win32' ? 'npx.cmd' : 'npx',
-      [
-        '--yes',
-        '--cache', cacheDir,
-        '--registry', defaultRegistryUrl(),
-        spec,
-        'upgrade',
-        '--profile', state.dshProfile,
-        '--yes',
-        '--restart',
-        '--package', spec,
-      ],
-      30 * 60_000,
-      { cwd, umask: 0o077 },
-    );
+    const { command, prefix } = npmCommand('npx');
+    const deadline = Date.now() + WORKER_TIMEOUT_MS;
+    for (const { registryArgs, env } of npmRoutes()) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      result = await run(
+        command,
+        [
+          ...prefix,
+          '--yes',
+          '--cache', cacheDir,
+          ...registryArgs,
+          spec,
+          'upgrade',
+          '--profile', state.dshProfile,
+          '--yes',
+          '--restart',
+          '--package', spec,
+        ],
+        remaining,
+        { cwd, umask: 0o077, env },
+      );
+      if (result.code === 0) break;
+      failure = classifyWorkerFailure(result.code, result.stdout, result.stderr);
+      if (failure.errorCode !== 'registry-unavailable' && failure.errorCode !== 'version-unavailable') break;
+    }
   } catch (error) {
-    result = {
-      code: 1,
-      stdout: '',
-      stderr: error instanceof Error ? `${error.name}: ${error.message}` : 'unknown worker failure',
-    };
+    failure = classifyWorkerFailure(
+      1,
+      '',
+      error instanceof Error ? `${error.name}: ${error.message}` : 'unknown worker failure',
+    );
   }
+  if (failure.errorCode === 'filesystem-access') await rm(cacheDir, { recursive: true, force: true });
   const latest = await loadState(request.stateFile);
   if (!latest || latest.id !== request.id) return;
   // The reloaded bridge may have reconciled and even delivered success while
@@ -235,9 +264,7 @@ export async function runGuardianUpdateWorker(
     status: result.code === 0 ? 'succeeded' : 'failed',
     finishedAt: (options.now ?? (() => new Date()))().toISOString(),
     delivered: false,
-    ...(result.code === 0
-      ? {}
-      : classifyWorkerFailure(result.code, result.stdout, result.stderr)),
+    ...(result.code === 0 ? {} : failure),
   };
   await saveState(request.stateFile, finished);
 }

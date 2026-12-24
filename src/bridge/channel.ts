@@ -675,6 +675,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           decision,
           route: {
             chatId: event.chatId,
+            messageId: event.messageId,
             ...(threadId ? { threadId } : {}),
             requesterId: actorId,
           },

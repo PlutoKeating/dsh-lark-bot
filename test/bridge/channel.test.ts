@@ -190,7 +190,7 @@ describe('startChannel', () => {
     expect(accepted?.toast?.type).toBe('success');
     expect(decide).toHaveBeenCalledWith({
       offerId: 'offer-1', scope: 'chat-1', actorId: 'ou_admin', decision: 'confirm',
-      route: { chatId: 'chat-1', requesterId: 'ou_admin' },
+      route: { chatId: 'chat-1', messageId: 'upgrade-card', requesterId: 'ou_admin' },
     });
   });
 

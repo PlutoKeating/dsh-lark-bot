@@ -1,5 +1,6 @@
 import { ownPackageInfo } from '../adapters/dsh/own-package.js';
-import { compareVersions, fetchNpmLatestVersionOnce } from './versions.js';
+import { latestPublishedVersion } from './npm.js';
+import { compareVersions } from './versions.js';
 
 /**
  * Cheap, cached npm-latest lookup shared by the `/version` command and the
@@ -78,7 +79,7 @@ export async function latestVersion(
           : UPDATE_CHECK_CACHE_MS;
     if (now - cache.at < ttl) return cache.latest;
   }
-  const probe = options.probe ?? fetchNpmLatestVersionOnce;
+  const probe = options.probe ?? ((name: string) => latestPublishedVersion(name));
   const latest = await probe(options.packageName ?? ownPackageInfo().name);
   cache = {
     at: now,
