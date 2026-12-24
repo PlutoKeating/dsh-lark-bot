@@ -10,8 +10,8 @@ export interface QuickCommand {
 }
 
 /**
- * Offered when a user types `/` in Feishu. Kept short: with the whole catalog
- * registered, Feishu for desktop stops opening the list at all.
+ * Offered when a user types `/` in Feishu. Kept short, as Feishu's guide
+ * advises: core commands only, the rest are typed or reached from the console.
  */
 const ESSENTIAL: readonly string[] = [
   'menu', 'new', 'stop', 'status', 'compact', 'permission', 'config', 'upgrade', 'restart',
