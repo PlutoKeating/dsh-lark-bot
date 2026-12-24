@@ -22,7 +22,7 @@ async function pack(root: string, manifest: { name: string; [key: string]: unkno
 }
 
 describe.skipIf(process.platform === 'win32')('update download with the real npx', () => {
-  it('resumes after the connection breaks and keeps what it already has', async () => {
+  it('resumes after npx was killed or cut off and keeps what it already has', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-update-download-'));
     const marker = join(root, 'ran.json');
     const packages = [
@@ -34,6 +34,7 @@ describe.skipIf(process.platform === 'win32')('update download with the real npx
       await pack(root, { name: 'fake-dependency', version: '1.0.0' }),
     ];
     const downloads: string[] = [];
+    let stall = true;
     const server = createServer((request, response) => {
       const name = request.url!.split('/')[1]!;
       const found = packages.find(({ manifest }) => manifest.name === name);
@@ -50,7 +51,9 @@ describe.skipIf(process.platform === 'win32')('update download with the real npx
       }
       downloads.push(name);
       response.setHeader('content-length', tarball.length);
-      if (name === 'fake-bot' && downloads.filter((entry) => entry === name).length === 1) {
+      if (name === 'fake-bot' && stall) {
+        response.write(tarball.subarray(0, 50));
+      } else if (name === 'fake-bot' && downloads.filter((entry) => entry === name).length === 2) {
         response.write(tarball.subarray(0, 50));
         setTimeout(() => response.destroy(), 500);
       } else {
@@ -64,13 +67,18 @@ describe.skipIf(process.platform === 'win32')('update download with the real npx
       const handoff = new GuardianUpdateHandoff({
         file, dshProfile: 'dsh-lark', packageName: 'fake-bot', launch: async () => undefined, id: () => 'update-1',
       });
-      await handoff.start('9.9.9', { chatId: 'oc_chat', requesterId: 'ou_admin' });
-      await runGuardianUpdateWorker({ stateFile: file, id: 'update-1' }, { delayMs: 0 });
+      const route = { chatId: 'oc_chat', requesterId: 'ou_admin' };
+      await handoff.start('9.9.9', route);
+      await runGuardianUpdateWorker({ stateFile: file, id: 'update-1' }, { delayMs: 0, timeoutMs: 6_000 });
+      expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ status: 'failed', errorCode: 'registry-unavailable' });
 
+      stall = false;
+      await handoff.start('9.9.9', route);
+      await runGuardianUpdateWorker({ stateFile: file, id: 'update-1' }, { delayMs: 0 });
       expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ status: 'succeeded' });
       expect(JSON.parse(await readFile(marker, 'utf8'))).toEqual(
         ['upgrade', '--profile', 'dsh-lark', '--yes', '--restart', '--package', 'fake-bot@9.9.9']);
-      expect(downloads.toSorted()).toEqual(['fake-bot', 'fake-bot', 'fake-dependency']);
+      expect(downloads.toSorted()).toEqual(['fake-bot', 'fake-bot', 'fake-bot', 'fake-dependency']);
     } finally {
       server.close();
       await rm(root, { recursive: true, force: true });

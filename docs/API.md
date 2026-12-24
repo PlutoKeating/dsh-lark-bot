@@ -1018,8 +1018,8 @@ scope + profile admin open_id；确认后由独立 worker 运行目标 npm 包�
 worker 固定在 `guardian/update-worker/cwd`（0700）执行，并使用
 `guardian/update-worker/npm-cache/<目标版本>`（0700）；子进程显式使用 0077 umask，
 因此不继承 bridge cwd、用户全局 npm cache 或异常宿主 umask。下载方式由 `src/upgrade/npm.ts` 的 `npmRoutes()` 给出，
-最多三次、合计 30 分钟：先用用户自己的 npm 配置（`~/.npmrc` 的 registry 与代理）；断流或 registry 没有目标版本时改用
-官方 registry；最后不带安装时记录的代理再试一次。各次共用同一份缓存，失败后保留，下次 `/upgrade` 接着下载；
+最多三次、合计 30 分钟：先用用户自己的 npm 配置（`~/.npmrc` 的 registry 与代理）；断流、registry 报 5xx 或没有目标版本时改用
+官方 registry；最后不带安装时记录的代理再试一次。各次共用同一份下载缓存，失败后保留，下次 `/upgrade` 接着下载；
 其他版本的缓存在开始时清理。失败只持久化
 `filesystem-access | registry-unavailable | version-unavailable | bootstrap-unavailable | upgrade-failed` 类别和有界安全摘要，
 原始 stdout/stderr 不进入状态文件或飞书消息。

@@ -163,6 +163,7 @@ describe('GuardianUpdateHandoff', () => {
 
   it.each([
     ['a broken download', 'npm error code ECONNRESET\nnpm error aborted', 'registry-unavailable'],
+    ['a mirror that is down', 'npm error code E503\nnpm error 503 Service Unavailable', 'registry-unavailable'],
     ['a mirror that is behind', 'npm error code ETARGET\nnpm error notarget No matching version found', 'version-unavailable'],
   ])('tries the other ways to npm after %s, and says so if none works', async (_name, stderr, errorCode) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-channel-upgrade-routes-'));
@@ -198,9 +199,10 @@ describe('GuardianUpdateHandoff', () => {
       launch: vi.fn().mockResolvedValue(undefined), id: () => 'update-once',
     });
     await handoff.start('0.19.0', { chatId: 'oc_chat', requesterId: 'ou_admin' });
-    const run = vi.fn().mockResolvedValue({ code: 1, stdout: '', stderr: 'profile reload failed' });
+    const run = vi.fn().mockResolvedValue({ code: 1, stdout: '', stderr: ' WARN  GET https://r.test/x error (ECONNRESET). Will retry\nprofile reload failed' });
     await runGuardianUpdateWorker({ stateFile: file, id: 'update-once' }, { run, delayMs: 0 });
     expect(run).toHaveBeenCalledOnce();
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ errorCode: 'upgrade-failed' });
   });
 
   it('turns an unexpected runner rejection into a durable terminal failure', async () => {

@@ -18,9 +18,11 @@ describe('npmRoutes', () => {
   it('gives npm the remembered proxy, and does without it at last', () => {
     const [first, second, last] = npmRoutes({ DSH_LARK_UPGRADE_PROXY: 'http://127.0.0.1:1' });
     for (const route of [first, second]) {
-      expect(route?.env).toMatchObject({ HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1' });
+      expect(route?.env).toMatchObject({ npm_config_https_proxy: 'http://127.0.0.1:1', pnpm_config_https_proxy: 'http://127.0.0.1:1' });
+      expect(route?.env).not.toHaveProperty('HTTPS_PROXY');
     }
-    expect(last?.env).not.toHaveProperty('HTTPS_PROXY');
+    expect(second?.env).toMatchObject({ pnpm_config_registry: 'https://registry.npmjs.org' });
+    expect(last?.env).toEqual({ DSH_LARK_UPGRADE_PROXY: 'http://127.0.0.1:1' });
   });
 });
 

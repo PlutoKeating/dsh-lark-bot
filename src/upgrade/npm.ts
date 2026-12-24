@@ -14,6 +14,16 @@ export function npmCommand(
     : { command: tool, prefix: [] };
 }
 
+/**
+ * Settings for npm and for the pnpm it leads to, which reads `npm_config_*` up
+ * to version 10 and `pnpm_config_*` since. Unlike `HTTPS_PROXY`, these do not
+ * reach the Feishu connection of a bot restarted from this environment.
+ */
+function packageManagerEnv(settings: Record<string, string>): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(settings).flatMap(([key, value]) =>
+    [[`npm_config_${key}`, value], [`pnpm_config_${key}`, value]]));
+}
+
 export interface NpmRoute {
   registryArgs: string[];
   env: NodeJS.ProcessEnv;
@@ -26,14 +36,15 @@ export interface NpmRoute {
  */
 export function npmRoutes(env: NodeJS.ProcessEnv = process.env): NpmRoute[] {
   const override = registryOverride(env);
-  const configured = override ? ['--registry', override] : [];
-  const official = ['--registry', override ?? OFFICIAL_REGISTRY];
   const proxy = env.DSH_LARK_UPGRADE_PROXY;
-  const proxied = proxy ? { ...env, HTTPS_PROXY: proxy, HTTP_PROXY: proxy } : env;
+  const proxied = proxy ? { ...env, ...packageManagerEnv({ https_proxy: proxy, proxy }) } : env;
+  const route = (registry: string | undefined, base: NodeJS.ProcessEnv): NpmRoute => registry
+    ? { registryArgs: ['--registry', registry], env: { ...base, ...packageManagerEnv({ registry }) } }
+    : { registryArgs: [], env: base };
   return [
-    { registryArgs: configured, env: proxied },
-    { registryArgs: official, env: proxied },
-    { registryArgs: configured, env },
+    route(override, proxied),
+    route(override ?? OFFICIAL_REGISTRY, proxied),
+    route(override, env),
   ];
 }
 

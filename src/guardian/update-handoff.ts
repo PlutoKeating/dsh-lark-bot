@@ -56,8 +56,8 @@ export function guardianUpdateFailureHint(
       };
     case 'registry-unavailable':
       return {
-        zh: '下载时网络中断；已下载的部分会保留，请稍后重新发送 `/upgrade`。',
-        en: 'The download was interrupted. What is already downloaded is kept; send `/upgrade` again later.',
+        zh: '下载太慢或网络中断；已下载的部分会保留，请稍后重新发送 `/upgrade`。',
+        en: 'The download was too slow or interrupted. What is already downloaded is kept; send `/upgrade` again later.',
       };
     case 'version-unavailable':
       return {
@@ -90,6 +90,7 @@ export interface GuardianUpdateHandoffOptions {
 export interface GuardianUpdateWorkerOptions {
   run?: typeof captureOutput;
   delayMs?: number;
+  timeoutMs?: number;
   now?: () => Date;
 }
 
@@ -133,20 +134,21 @@ function classifyWorkerFailure(
   stdout: string,
   stderr: string,
 ): Pick<GuardianUpdateState, 'errorCode' | 'error'> {
-  const output = `${stderr}\n${stdout}`;
+  // A warning is about something the package manager already got past.
+  const output = `${stderr}\n${stdout}`.split('\n').filter((line) => !/\bWARN\b/iu.test(line)).join('\n');
   if (/\b(?:EACCES|EPERM)\b|permission denied|access is denied/iu.test(output)) {
     return {
       errorCode: 'filesystem-access',
       error: 'upgrade worker could not access its private working files',
     };
   }
-  if (/\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|EIDLETIMEOUT|ERR_SOCKET_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|UND_ERR_\w+)\b|socket hang up|network aborted|registry unavailable/iu.test(output)) {
+  if (/\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|E50\d|ENETUNREACH|EHOSTUNREACH|EIDLETIMEOUT|ERR_SOCKET_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|UND_ERR_\w+|\w+_NETWORK_ERROR)\b|socket hang up|network aborted|registry unavailable/iu.test(output)) {
     return {
       errorCode: 'registry-unavailable',
       error: 'upgrade worker lost its connection to the npm registry',
     };
   }
-  if (/\b(?:ETARGET|E404|ERR_PNPM_NO_MATCHING_VERSION)\b/u.test(output)) {
+  if (/\b(?:ETARGET|E404|ERR_PNPM_FETCH_404|ERR_PNPM_NO_MATCHING_VERSION)\b/u.test(output)) {
     return {
       errorCode: 'version-unavailable',
       error: 'the npm registry does not have the target version',
@@ -220,10 +222,12 @@ export async function runGuardianUpdateWorker(
     await ensurePrivateDirectory(cacheDir);
     await ensurePrivateDirectory(cwd);
     const { command, prefix } = npmCommand('npx');
-    const deadline = Date.now() + WORKER_TIMEOUT_MS;
+    const deadline = Date.now() + (options.timeoutMs ?? WORKER_TIMEOUT_MS);
     for (const { registryArgs, env } of npmRoutes()) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
+      // An installation cut off halfway would break every later attempt; the downloads beside it are sound.
+      await rm(join(cacheDir, '_npx'), { recursive: true, force: true });
       result = await run(
         command,
         [
@@ -242,7 +246,9 @@ export async function runGuardianUpdateWorker(
         { cwd, umask: 0o077, env },
       );
       if (result.code === 0) break;
-      failure = classifyWorkerFailure(result.code, result.stdout, result.stderr);
+      failure = Date.now() >= deadline - 100
+        ? { errorCode: 'registry-unavailable', error: 'upgrade worker ran out of time' }
+        : classifyWorkerFailure(result.code, result.stdout, result.stderr);
       if (failure.errorCode !== 'registry-unavailable' && failure.errorCode !== 'version-unavailable') break;
     }
   } catch (error) {
@@ -252,7 +258,6 @@ export async function runGuardianUpdateWorker(
       error instanceof Error ? `${error.name}: ${error.message}` : 'unknown worker failure',
     );
   }
-  if (failure.errorCode === 'filesystem-access') await rm(cacheDir, { recursive: true, force: true });
   const latest = await loadState(request.stateFile);
   if (!latest || latest.id !== request.id) return;
   // The reloaded bridge may have reconciled and even delivered success while
@@ -267,6 +272,7 @@ export async function runGuardianUpdateWorker(
     ...(result.code === 0 ? {} : failure),
   };
   await saveState(request.stateFile, finished);
+  if (failure.errorCode === 'filesystem-access') await rm(cacheDir, { recursive: true, force: true });
 }
 
 /**
