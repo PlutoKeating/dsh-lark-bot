@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -63,25 +63,24 @@ describe('buildLaunchdPlist', () => {
 });
 
 describe('LaunchdServiceController', () => {
-  it('bootstraps the agent and falls back to kickstart when already loaded', async () => {
-    const { run, calls } = fakeRunner((command, args) => {
-      if (command === 'launchctl' && args[0] === 'bootstrap') return { code: 113 };
-      return { code: 0 };
-    });
-    const controller = new LaunchdServiceController({
-      runCommand: run,
-      launchAgentDir: '/tmp/agents',
-      uid: 501,
-    });
-
-    await controller.installAndStart(makeSpec());
-
-    expect(calls.map((call) => call.args.join(' '))).toContain(
-      'bootstrap gui/501 /tmp/agents/io.dsh-lark-bot.plist',
-    );
-    expect(calls.map((call) => call.args.join(' '))).toContain(
-      'kickstart -k gui/501/io.dsh-lark-bot',
-    );
+  it.each(['installAndStart', 'restart'] as const)('%s loads the rewritten plist once the old agent is gone', async (action) => {
+    const agentDir = await mkdtemp(join(tmpdir(), 'dsh-lark-agents-'));
+    const plist = join(agentDir, 'io.dsh-lark-bot.plist');
+    await writeFile(plist, '<plist/>');
+    let prints = 0;
+    const { run, calls } = fakeRunner((_command, args) => ({ code: args[0] === 'print' && ++prints > 1 ? 113 : 0 }));
+    try {
+      await new LaunchdServiceController({ runCommand: run, launchAgentDir: agentDir, uid: 501 })[action](makeSpec());
+      expect(await readFile(plist, 'utf8')).toBe(buildLaunchdPlist(makeSpec()));
+      expect(calls.map((call) => call.args.join(' '))).toEqual([
+        'bootout gui/501/io.dsh-lark-bot',
+        'print gui/501/io.dsh-lark-bot',
+        'print gui/501/io.dsh-lark-bot',
+        `bootstrap gui/501 ${plist}`,
+      ]);
+    } finally {
+      await rm(agentDir, { recursive: true, force: true });
+    }
   });
 
   it('reports running status parsed from launchctl print output', async () => {

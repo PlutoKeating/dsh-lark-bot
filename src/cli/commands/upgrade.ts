@@ -36,6 +36,7 @@ import {
   restartGuardianService,
   restartProfileProcess,
 } from '../../upgrade/service.js';
+import { restartInstalledProfileService, type ManagedServiceRestartResult } from '../../service/integration.js';
 import {
   loadUpgradeState,
   saveUpgradeState,
@@ -82,6 +83,7 @@ export interface UpgradeOptions {
   installGuardianFn?: typeof installGuardian;
   restartGuardianFn?: typeof restartGuardianService;
   restartProfileFn?: typeof restartProfileProcess;
+  restartServiceFn?: typeof restartInstalledProfileService;
   pluginSpawnFn?: typeof runDshPlugin;
   runDoctorFn?: typeof runDoctorChecks;
   readInstalledPackageFn?: typeof readInstalledPackage;
@@ -258,7 +260,7 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
   const guardianMissing = guardian && !detection.guardian.installed;
 
   // Nothing to do?
-  if (!packageChanged && !guardianMissing && !options.force && !options.packageSpec) {
+  if (!packageChanged && !guardianMissing && !options.force && !options.packageSpec && !options.restart) {
     reportVersions(out, detection, target.version);
     write(
       out,
@@ -403,7 +405,21 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
         'profile reload failed after package upgrade; the new version is installed but pending restart',
       );
     }
-  } else if (detection.profileProcess && !options.restart) {
+  } else if (options.restart) {
+    // A service that no longer starts has no process to find; it is brought
+    // back here unless the user stopped it. The upgrade itself is done by now.
+    const service = await (options.restartServiceFn ?? restartInstalledProfileService)(profile)
+      .catch((error: unknown): ManagedServiceRestartResult => ({
+        installed: true,
+        restarted: false,
+        detail: error instanceof Error ? error.message : String(error),
+      }));
+    if (service.installed && !service.suppressed) {
+      write(out, service.restarted
+        ? `已重新启动后台服务（${profile}）。\n`
+        : `⚠️ 后台服务未能启动：${service.detail}。请运行 npx dsh-lark-bot@latest service logs --profile ${profile} 查看原因。\n`);
+    }
+  } else if (detection.profileProcess) {
     write(
       out,
       `⚠️ dsh profile 进程正在运行（pid ${detection.profileProcess.pid}）。为加载新版本，请手动重启：\n`,

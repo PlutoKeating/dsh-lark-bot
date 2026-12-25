@@ -10,6 +10,7 @@ export const runCommand: CommandRunner = (command, args, options) =>
       command,
       [...args],
       {
+        cwd: options?.cwd,
         env: options?.env,
         maxBuffer: 16 * 1024 * 1024,
         timeout: options?.timeoutMs ?? 30_000,

@@ -31,6 +31,9 @@ import {
   type ProfileProcess,
 } from '../guardian/process.js';
 
+/** Longer than any lifecycle operation takes. */
+const LIFECYCLE_LOCK_MS = 5 * 60_000;
+
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -140,14 +143,18 @@ export class ServiceManager {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       let ownerPid: number | undefined;
+      let startedAt = Date.now();
       try {
-        const owner = JSON.parse(await readFile(join(lockDir, 'owner.json'), 'utf8')) as { pid?: unknown };
+        const owner = JSON.parse(await readFile(join(lockDir, 'owner.json'), 'utf8')) as { pid?: unknown; startedAt?: unknown };
         if (typeof owner.pid === 'number') ownerPid = owner.pid;
+        if (typeof owner.startedAt === 'string') startedAt = Date.parse(owner.startedAt);
       } catch {
         // A newly created lock may not have written its owner file yet: fail
         // closed rather than stealing an active lifecycle operation.
       }
-      if (ownerPid === undefined || isPidAlive(ownerPid)) {
+      // An owner ended by its own restart leaves the lock, and its pid may be reused.
+      const expired = Date.now() - startedAt > LIFECYCLE_LOCK_MS;
+      if (!expired && (ownerPid === undefined || isPidAlive(ownerPid))) {
         throw new Error('另一个后台服务生命周期操作正在执行，请稍后重试。');
       }
       const staleDir = `${lockDir}.stale-${process.pid}-${Date.now()}`;
@@ -376,9 +383,10 @@ export class ServiceManager {
     if (!before.installed) throw new Error('后台服务尚未安装，请先运行 service install。');
     await this.rejectUnmanagedDuplicate(controller, spec);
     await this.prepareFiles(spec, controller.platform);
-    await controller.restart(spec);
+    // A restart asked for in chat may end this process along with the bot.
     await this.saveMetadata(controller.platform, spec);
     await this.saveIntent('running');
+    await controller.restart(spec);
     return controller.status(spec);
   }
 
