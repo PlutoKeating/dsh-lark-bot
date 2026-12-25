@@ -9,14 +9,17 @@ export interface RestartCardInput {
   scope: string;
   actorId: string;
   offerId: string;
-  /** Tasks running anywhere in this bot. */
+  /** Running tasks the reader of this chat may see. */
   running: readonly TaskContext[];
+  /** Tasks of other conversations, which this chat only learns the number of. */
+  elsewhere: number;
 }
 
 export function renderRestartCard(input: RestartCardInput): object {
   const decide = (decision: 'confirm' | 'cancel') => ({
     cmd: 'restart', decision, offerId: input.offerId, scope: input.scope, actorId: input.actorId,
   });
+  const more = Math.max(0, input.running.length - MAX_LISTED);
   const variant = (locale: CardLocale) => {
     const t = (zh: string, en: string): string => locale === 'zh_cn' ? zh : en;
     const title = t('重启机器人？', 'Restart the bot?');
@@ -24,13 +27,16 @@ export function renderRestartCard(input: RestartCardInput): object {
       summary: title,
       header: header(title, 'orange'),
       body: body(
-        md(input.running.length > 0
+        md(input.running.length + input.elsewhere > 0
           ? [
               t('这些任务会中断，会话和设置都保留：', 'These tasks will stop. Sessions and settings stay:'),
               ...input.running.slice(0, MAX_LISTED).map((task) =>
                 `- **${projectName(task)}** ${taskReminder(task, locale) ?? ''}`.trimEnd()),
-              ...(input.running.length > MAX_LISTED
-                ? [t(`- 还有 ${input.running.length - MAX_LISTED} 个`, `- ${input.running.length - MAX_LISTED} more`)]
+              ...(more > 0
+                ? [t(`- 还有 ${more} 个`, `- ${more} more`)]
+                : []),
+              ...(input.elsewhere > 0
+                ? [t(`- 其他会话里的 ${input.elsewhere} 个任务`, `- ${input.elsewhere} task(s) in other conversations`)]
                 : []),
             ].join('\n')
           : t('会话和设置都保留，好了会告诉你。', 'Sessions and settings stay. You will hear back when it is done.')),

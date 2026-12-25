@@ -5,6 +5,8 @@ export interface ActiveRunHandle {
   workspaceCwd: string;
   /** The message that started this run. */
   request?: string;
+  /** What a person last added while this run was going on. */
+  addition?: string;
   /** What the agent last said it is working on. */
   doing?: string;
   /** The last message the agent wrote in this run. */
@@ -28,6 +30,21 @@ export class ActiveRuns {
   private readonly waiting = new Set<() => void>();
   /** Runs somebody stopped instead of letting them finish. */
   private readonly interrupted = new WeakSet<ActiveRunHandle>();
+
+  /** What a session was last asked to do, for the turns dsh starts there by itself. */
+  private readonly lastTasks = new Map<string, Pick<ActiveRunHandle, 'request' | 'addition' | 'doing'>>();
+
+  rememberTask(sessionId: string, { request, addition, doing }: Pick<ActiveRunHandle, 'request' | 'addition' | 'doing'>): void {
+    this.lastTasks.set(sessionId, {
+      ...(request === undefined ? {} : { request }),
+      ...(addition === undefined ? {} : { addition }),
+      ...(doing === undefined ? {} : { doing }),
+    });
+  }
+
+  lastTask(sessionId: string): Pick<ActiveRunHandle, 'request' | 'addition' | 'doing'> | undefined {
+    return this.lastTasks.get(sessionId);
+  }
 
   set(scope: string, handle: ActiveRunHandle): void {
     const scoped = this.runs.get(scope) ?? new Map<string, ActiveRunHandle>();

@@ -289,8 +289,11 @@ function humanInputHandlers(
   workspaceCwd: string,
   sendOptions: SendOptions,
 ): Pick<AgentRunOptions, 'onApprovalRequest' | 'onUserQuestion'> {
-  const task = (): TaskContext => {
-    const run = input.activeRuns.list(input.scope).find((candidate) => candidate.runId === runId);
+  const task = (sessionId: string | undefined): TaskContext => {
+    // A turn dsh starts by itself reuses these handlers under a run id of its own.
+    const runs = input.activeRuns.list(input.scope);
+    const run = runs.find((candidate) => candidate.runId === runId) ??
+      runs.find((candidate) => sessionId !== undefined && candidate.sessionId?.() === sessionId);
     return run ? taskOf(run) : { cwd: workspaceCwd };
   };
   const shared = { channel: input.channel, chatId: input.chatId, scope: input.scope, task, ownerSessionId: runId, sendOptions };
@@ -312,12 +315,12 @@ function humanInputHandlers(
 }
 
 async function answerUserQuestions(
-  input: Parameters<typeof questionHandlerFor>[0] & { task: () => TaskContext },
+  input: Parameters<typeof questionHandlerFor>[0] & { task: (sessionId: string | undefined) => TaskContext },
   request: UserQuestionRequest,
 ): Promise<UserQuestionAnswer[] | undefined> {
   const ask = questionHandlerFor(input);
   // dsh's own question tool has no field for it; what the agent wrote before asking is the background.
-  const task = input.task();
+  const task = input.task(request.sessionId);
   const background = lastRemark(task);
   const answers: UserQuestionAnswer[] = [];
   for (const question of request.questions) {
@@ -364,7 +367,9 @@ async function followRun(
   const handle: ActiveRunHandle = {
     runId,
     workspaceCwd,
-    ...(input.messages[0] ? { request: input.messages[0] } : {}),
+    ...(input.messages[0]
+      ? { request: input.messages[0] }
+      : options.sessionId === undefined ? {} : input.activeRuns.lastTask(options.sessionId)),
     lastSaid: () => presenter.lastSaid,
     sessionId: () => activeSessionId,
     stop: run.stop,
@@ -455,7 +460,12 @@ async function followRun(
         resumeRejected = event.resumeRejected === true;
         return;
       }
-      if (event.type === 'steered') userMessages.push(event.text);
+      if (event.type === 'steered') {
+        userMessages.push(event.text);
+        handle.addition = event.text;
+        // It may have changed the task; until the agent says so again, quote the people.
+        delete handle.doing;
+      }
       if (event.type === 'thinking') await checkpoint('thinking');
       if (event.type === 'text' || event.type === 'final_text') await checkpoint('responding');
       if (event.type === 'tool_use') {
@@ -529,6 +539,7 @@ async function followRun(
     watchdog.stop();
     stopWatchingChat?.();
     for (const off of unsubscribe) off?.();
+    if (activeSessionId !== undefined) input.activeRuns.rememberTask(activeSessionId, handle);
     input.activeRuns.delete(input.scope, runId);
     for (const owner of [runId, activeSessionId]) {
       if (owner === undefined) continue;
@@ -622,7 +633,7 @@ export function approvalHandlerFor(
     } & CardUpdater;
     chatId: string;
     scope: string;
-    task: () => TaskContext;
+    task: (sessionId: string | undefined) => TaskContext;
     ownerSessionId?: string;
     sendOptions?: SendOptions;
     permissionPolicies?: PermissionPolicyStore;
@@ -636,7 +647,7 @@ export function approvalHandlerFor(
       try {
         await input.channel.sendMarkdown(
           input.chatId,
-          deniedNotice(input.task(), request.toolName, request.toolInput),
+          deniedNotice(input.task(request.sessionId), request.toolName, request.toolInput),
           input.sendOptions,
         );
       } catch (error) {
@@ -645,7 +656,7 @@ export function approvalHandlerFor(
       return 'rejected';
     }
     if (!input.approvals) return 'cancelled';
-    const task = input.task();
+    const task = input.task(request.sessionId);
     const cardRequest: ApprovalRequest = {
       ...request,
       id: `approval-${randomUUID().replaceAll('-', '')}`,

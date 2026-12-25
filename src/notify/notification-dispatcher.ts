@@ -36,7 +36,11 @@ export class NotificationDispatcher {
    * when the scope preference lists extra channels, fan out to those sinks.
    * Returns `false` when the event is disabled or no Feishu destination exists.
    */
-  async notify(scope: string, event: Exclude<NotificationEvent, 'urgent'>, task: TaskContext, waitingFor?: string): Promise<boolean> {
+  notify(scope: string, event: 'completed' | 'failed', task: TaskContext): Promise<boolean> {
+    return this.deliver(scope, event, outcomeNotice(event, task));
+  }
+
+  private async deliver(scope: string, event: NotificationEvent, title: BilingualTitle): Promise<boolean> {
     const preference = this.deps.preferences.resolve(scope, this.defaultPreference);
     if (!preference?.events.includes(event)) return false;
     const destination = preference.target
@@ -46,7 +50,6 @@ export class NotificationDispatcher {
       log.warn('notification', 'target-unavailable', { scope, target: preference.target });
       return false;
     }
-    const title = titleForEvent(event, task, waitingFor);
     try {
       await this.deps.send(destination.chatId, bilingualMarkdown(title.zh, title.en), {
         ...(destination.threadId ? { threadId: destination.threadId } : {}),
@@ -101,7 +104,7 @@ export class NotificationDispatcher {
   scheduleApprovalReminder(scope: string, toolName: string, task: TaskContext): () => void {
     const preference = this.deps.preferences.resolve(scope, this.defaultPreference);
     if (!preference?.events.includes('approval')) return () => undefined;
-    const timer = setTimeout(() => { void this.notify(scope, 'approval', task, toolName); }, preference.approvalReminderMs);
+    const timer = setTimeout(() => { void this.deliver(scope, 'approval', approvalNotice(task, toolName)); }, preference.approvalReminderMs);
     timer.unref?.();
     return () => clearTimeout(timer);
   }
@@ -129,28 +132,35 @@ export class NotificationDispatcher {
 }
 
 /** Says which project and task it is about: the reader may have several of them and this may arrive elsewhere. */
-function titleForEvent(event: Exclude<NotificationEvent, 'urgent'>, task: TaskContext, toolName?: string): BilingualTitle {
+function notice(headline: BilingualTitle, task: TaskContext, remark?: BilingualTitle): BilingualTitle {
+  return {
+    zh: [headline.zh, taskReminder(task, 'zh_cn'), remark?.zh].filter(Boolean).join('\n'),
+    en: [headline.en, taskReminder(task, 'en_us'), remark?.en].filter(Boolean).join('\n'),
+  };
+}
+
+function outcomeNotice(event: 'completed' | 'failed', task: TaskContext): BilingualTitle {
   const project = projectName(task);
-  const lines = (headline: string, locale: 'zh_cn' | 'en_us', remark?: string): string =>
-    [headline, taskReminder(task, locale), remark].filter(Boolean).join('\n');
   const remark = lastRemark(task);
-  switch (event) {
-    case 'completed':
-      return {
-        zh: lines(`✅ **${project}** 做完了`, 'zh_cn', remark && `结果：${remark}`),
-        en: lines(`✅ **${project}** is done`, 'en_us', remark && `Result: ${remark}`),
-      };
-    case 'failed':
-      return {
-        zh: lines(`⚠️ **${project}** 没做完，出错了`, 'zh_cn', remark && `停在：${remark}`),
-        en: lines(`⚠️ **${project}** stopped with an error`, 'en_us', remark && `Got to: ${remark}`),
-      };
-    case 'approval':
-      return {
-        zh: lines(`⏳ **${project}** 还在等你允许${toolName ? `：${toolVerb(toolName, 'zh_cn')}` : ''}`, 'zh_cn'),
-        en: lines(`⏳ **${project}** is still waiting for your approval${toolName ? `: ${toolVerb(toolName, 'en_us')}` : ''}`, 'en_us'),
-      };
-  }
+  return event === 'completed'
+    ? notice(
+        { zh: `✅ **${project}** 做完了`, en: `✅ **${project}** is done` },
+        task,
+        remark === undefined ? undefined : { zh: `结果：${remark}`, en: `Result: ${remark}` },
+      )
+    : notice(
+        { zh: `⚠️ **${project}** 没做完，出错了`, en: `⚠️ **${project}** stopped with an error` },
+        task,
+        remark === undefined ? undefined : { zh: `停在：${remark}`, en: `Got to: ${remark}` },
+      );
+}
+
+function approvalNotice(task: TaskContext, toolName: string): BilingualTitle {
+  const project = projectName(task);
+  return notice({
+    zh: `⏳ **${project}** 还在等你允许：${toolVerb(toolName, 'zh_cn')}`,
+    en: `⏳ **${project}** is still waiting for your approval: ${toolVerb(toolName, 'en_us')}`,
+  }, task);
 }
 
 function clonePreference(preference: NotificationPreference | undefined): NotificationPreference | undefined {

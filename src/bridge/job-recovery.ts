@@ -1,9 +1,8 @@
 import type { JobLedger, JobRecord } from '../bot/job-ledger.js';
 import type { PendingQueue } from '../bot/pending-queue.js';
 import { bilingualMarkdown } from '../card/i18n.js';
-import { clip } from '../card/kit.js';
-import { projectName, type TaskContext } from '../card/task-context.js';
-import { redactSecrets } from '../config/security.js';
+import { oneLine, projectName, type TaskContext } from '../card/task-context.js';
+import type { SessionStore } from '../session/store.js';
 import { log } from '../core/logger.js';
 import { queuedMessageFromDurable, type QueuedMessage } from './channel.js';
 import type { StreamingChannel } from './types.js';
@@ -40,6 +39,7 @@ export async function recoverDurableJobs(
   jobs: Pick<JobLedger, 'recoverInterrupted' | 'markRecoveryNotified'>,
   pending: Pick<PendingQueue<QueuedMessage>, 'push'>,
   channel: Pick<StreamingChannel, 'sendMarkdown'>,
+  sessions: Pick<SessionStore, 'recordExchange'>,
 ): Promise<JobRecoverySummary> {
   for (const record of plan.queued) {
     await channel.sendMarkdown(
@@ -62,6 +62,11 @@ export async function recoverDurableJobs(
   const newlyInterrupted = await jobs.recoverInterrupted(
     plan.running.map((record) => record.message.messageId),
   );
+  // "Continue" has to make sense also when dsh cannot resume its session and
+  // the next task starts from the bridge's own transcript.
+  for (const { message } of newlyInterrupted.filter(underway)) {
+    sessions.recordExchange(message.scope, message.workspaceCwd, [message.content], undefined);
+  }
   const interrupted = new Map<string, JobRecord>();
   for (const record of [...plan.interrupted, ...newlyInterrupted]) {
     interrupted.set(record.message.messageId, record);
@@ -201,14 +206,18 @@ function taskFor(record: JobRecord): TaskContext {
 }
 
 function quoted(record: JobRecord): string {
-  return clip(redactSecrets(record.message.content).replaceAll(/\s+/gu, ' ').trim(), 80);
+  return oneLine(record.message.content);
+}
+
+/** Whether the agent had begun to work on the message. Naming a session or starting one comes before that. */
+function underway({ checkpoint }: JobRecord): boolean {
+  return checkpoint !== undefined && checkpoint.stage !== 'queued' && checkpoint.stage !== 'starting';
 }
 
 /** The work is not repeated by itself: it may already have pushed, sent or deleted something. */
 function interruptedNotice(record: JobRecord): string {
   const project = projectName(taskFor(record));
-  // Without a session the agent never saw the message, so "continue" would mean nothing to it.
-  const resumable = record.checkpoint?.nativeSessionId !== undefined;
+  const resumable = underway(record);
   return bilingualMarkdown(
     [
       `⚠️ **${project}** 有件事做到一半，机器人重启了，现在停着。`,

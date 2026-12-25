@@ -25,7 +25,7 @@ describe('renderRestartCard', () => {
       { cwd: '/work/shop', doing: '修好登录页' },
       ...Array.from({ length: 6 }, (_, index) => ({ cwd: `/work/p${index}`, request: 'x' })),
     ];
-    const content = JSON.stringify(renderRestartCard({ scope: 'c', actorId: 'o', offerId: 'f', running }));
-    for (const shown of ['shop', '修好登录页', '还有 2 个']) expect(content).toContain(shown);
+    const content = JSON.stringify(renderRestartCard({ scope: 'c', actorId: 'o', offerId: 'f', running, elsewhere: 3 }));
+    for (const shown of ['shop', '修好登录页', '还有 2 个', '其他会话里的 3 个任务']) expect(content).toContain(shown);
   });
 });

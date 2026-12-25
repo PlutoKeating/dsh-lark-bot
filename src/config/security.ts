@@ -6,10 +6,12 @@ const REDACTED = '[redacted]';
 const SECRET_PATTERNS: readonly { label: string; pattern: RegExp; keyed: boolean }[] = [
   { label: 'bearer', pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g, keyed: false },
   { label: 'deepseek-key', pattern: /\bsk-[A-Za-z0-9_-]{8,}/g, keyed: false },
+  // The value needs a digit: `password: required` in a sentence or a type is no secret.
+  { label: 'named-secret', pattern: /([\w-]{0,40}(?:password|passwd|secret|token)|密码|密钥)\s*[=:：]\s*["']?(?=[!-~]*\d)[A-Za-z0-9._~+/=!@#%^&*-]{8,}/gi, keyed: true },
   { label: 'api-key', pattern: /\b(api[_-]?key)\s*[=:]\s*["']?[A-Za-z0-9._~+/=-]{8,}/gi, keyed: true },
 ];
 
-/** Redact common secret shapes (Bearer / sk- / api_key=…) from free text. */
+/** Redact common secret shapes (Bearer / sk- / api_key=… / password=…) from free text. */
 export function redactSecrets(text: string): string {
   let result = text;
   for (const { pattern, keyed } of SECRET_PATTERNS) {

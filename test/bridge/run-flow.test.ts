@@ -7,6 +7,7 @@ import type {
   AgentRun,
   AgentRunOptions,
 } from '../../src/adapters/types.js';
+import { taskOf } from '../../src/bot/running-tasks.js';
 import { ActiveRuns } from '../../src/bot/active-runs.js';
 import { ApprovalRegistry } from '../../src/bot/approvals.js';
 import type { PermissionPolicyStore } from '../../src/bot/permission-policy-store.js';
@@ -16,7 +17,7 @@ import {
   IdleWatchdog,
   approvalHandlerFor,
   questionHandlerFor,
-  runAgentBatch,
+  presentFollowUp, runAgentBatch,
 } from '../../src/bridge/run-flow.js';
 import type { StreamingChannel } from '../../src/bridge/types.js';
 import { SessionStore } from '../../src/session/store.js';
@@ -1420,6 +1421,41 @@ describe('what a card says about its run', () => {
     });
     const card = cards.find((content) => content.includes('question-submit'));
     for (const shown of ['shop', '清理支付模块', '旧接口还有三个调用方。', '旧接口删掉吗？']) expect(card).toContain(shown);
+  });
+});
+
+describe('what a turn dsh starts by itself is about', () => {
+  it('keeps the request and its later additions, and drops what the agent said before them', async () => {
+    const activeRuns = new ActiveRuns();
+    const seen: Array<ReturnType<typeof taskOf>> = [];
+    const look = () => { seen.push(taskOf(activeRuns.list('chat-a')[0]!)); };
+    const runOf = (runId: string, steps: () => AsyncGenerator<unknown>) => ({
+      runId, events: steps(), stop: vi.fn(), waitForExit: async () => true,
+    });
+    const adapter = {
+      id: 'dsh', displayName: 'DeepSeek Harness', isAvailable: async () => true,
+      checkAvailability: async () => ({ ok: true, error: undefined, version: 'test' }),
+      run: ({ runId }: AgentRunOptions) => runOf(runId, async function* () {
+        yield { type: 'system', sessionId: 's1', cwd: '/w', model: 'm' };
+        activeRuns.list('chat-a')[0]!.doing = '修登录页';
+        yield { type: 'steered', text: '改导出' };
+        yield { type: 'done', sessionId: 's1', terminationReason: 'normal' };
+      }),
+    } as unknown as AgentAdapter;
+    const input = {
+      scope: 'chat-a', chatId: 'chat-a', messages: ['修登录页'], adapter, activeRuns,
+      sessions: new SessionStore(':memory:'), workspaces: new WorkspaceStore(':memory:'),
+      channel: makeChannel().channel, defaultWorkspace: '/w',
+    };
+    await runAgentBatch(input);
+    await presentFollowUp({ ...input, messages: [] }, {
+      run: runOf('follow-up', async function* () {
+        look();
+        yield { type: 'done', sessionId: 's1', terminationReason: 'normal' };
+      }) as unknown as AgentRun,
+      sessionId: 's1', workspaceCwd: '/w',
+    });
+    expect(seen).toEqual([{ cwd: '/w', request: '修登录页', addition: '改导出' }]);
   });
 });
 

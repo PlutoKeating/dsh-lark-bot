@@ -2,12 +2,13 @@ import type { TaskContext } from '../card/task-context.js';
 import type { SessionStore } from '../session/store.js';
 import type { ActiveRunHandle, ActiveRuns } from './active-runs.js';
 
-export function taskOf(run: Pick<ActiveRunHandle, 'workspaceCwd' | 'doing' | 'request' | 'lastSaid'>): TaskContext {
+export function taskOf(run: Pick<ActiveRunHandle, 'workspaceCwd' | 'doing' | 'request' | 'addition' | 'lastSaid'>): TaskContext {
   const lastSaid = run.lastSaid?.();
   return {
     cwd: run.workspaceCwd,
     ...(run.doing === undefined ? {} : { doing: run.doing }),
     ...(run.request === undefined ? {} : { request: run.request }),
+    ...(run.addition === undefined ? {} : { addition: run.addition }),
     ...(lastSaid === undefined ? {} : { lastSaid }),
   };
 }

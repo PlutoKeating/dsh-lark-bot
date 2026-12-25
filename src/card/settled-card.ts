@@ -1,3 +1,5 @@
+import { redactSecrets } from '../config/security.js';
+import { oneLine } from './task-context.js';
 import type { ApprovalOutcome } from '../adapters/types.js';
 import type { PlanDecision } from '../bot/plan-approvals.js';
 import { log } from '../core/logger.js';
@@ -57,7 +59,8 @@ export function configureSettledText(commands: readonly AgentCommand[], outcome:
 }
 
 export function planSettledText(decision: PlanDecision | undefined, task: string): LocalizedText {
-  if (!decision) return { zh: `⏹ 计划确认已取消：${task}`, en: `⏹ Plan approval cancelled: ${task}` };
+  const subject = oneLine(task);
+  if (!decision) return { zh: `⏹ 计划确认已取消：${subject}`, en: `⏹ Plan approval cancelled: ${subject}` };
   const [zh, en] = decision.decision === 'revise'
     ? ['📝 按意见改计划', '📝 Changes requested']
     : decision.wholeTurn
@@ -65,12 +68,13 @@ export function planSettledText(decision: PlanDecision | undefined, task: string
       : ['✅ 按计划开始', '✅ Started'];
   const { feedback } = decision;
   return {
-    zh: [`${zh}：${task}`, feedback].filter(Boolean).join('\n'),
-    en: [`${en}: ${task}`, feedback].filter(Boolean).join('\n'),
+    zh: [`${zh}：${subject}`, feedback].filter(Boolean).join('\n'),
+    en: [`${en}: ${subject}`, feedback].filter(Boolean).join('\n'),
   };
 }
 
-export function questionSettledText(question: string, answer: string | string[] | undefined): LocalizedText {
+export function questionSettledText(asked: string, answer: string | string[] | undefined): LocalizedText {
+  const question = redactSecrets(asked);
   if (answer === undefined) return { zh: `⏹ 提问已取消：${question}`, en: `⏹ Question cancelled: ${question}` };
   const text = `${question}\n✅ **${Array.isArray(answer) ? answer.join('、') : answer}**`;
   return { zh: text, en: text };

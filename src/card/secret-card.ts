@@ -1,4 +1,5 @@
 import type { SecretRequestView } from '../secret/registry.js';
+import { redactSecrets } from '../config/security.js';
 import { localizedCard, type CardLocale } from './i18n.js';
 import { body, button, form, header, input as textInput, md, note } from './kit.js';
 import { projectName, reminderLine, type TaskContext } from './task-context.js';
@@ -13,7 +14,7 @@ export function renderSecretCard(input: SecretRequestView, task?: TaskContext): 
       header: header(title, 'orange', task && projectName(task)),
       body: body(
         ...(task ? reminderLine(task, locale) : []),
-        md([`**${input.reference}**`, input.purpose].join('\n')),
+        md([`**${input.reference}**`, redactSecrets(input.purpose)].join('\n')),
         form(
           `form-${input.id}`,
           textInput('secret', zh ? '粘贴到这里' : 'Paste it here', { input_type: 'password' }),

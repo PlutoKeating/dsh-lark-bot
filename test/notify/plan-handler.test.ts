@@ -33,7 +33,7 @@ describe('buildPlanHandler', () => {
     const resultPromise = handler({
       token: 't',
       sessionId: 'session-1',
-      task: '修好登录页',
+      task: '修好登录页 sk-abcdefghijkl1234',
       summary: '改两个文件',
       plan: '## Plan\n\n1. Inspect git@github.com:org/repo.git\n2. Change',
     });

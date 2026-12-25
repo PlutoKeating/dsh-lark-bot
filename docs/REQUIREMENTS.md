@@ -71,8 +71,7 @@
   任务执行。原消息上用表情回执显示状态。
 - 消息可靠性（issue #28）：普通 agent 消息必须以 messageId 幂等、先原子写 profile 级任务账本再
   进入内存队列；启动自动重放 queued，遗留 running 标记 interrupted 并保留安全 checkpoint，
-  不自动重跑可能已有外部副作用的任务。`/jobs` 按 scope + workspace 对账/显式重试，
-  重连提示显示统计，`/status` 显示排队条数。保证仅覆盖 bridge 已接收并落盘的事件，不宣称恢复平台从未投递的消息。
+  不自动重跑可能已有外部副作用的任务。`/jobs` 按 scope + workspace 对账/显式重试，`/status` 显示排队条数。保证仅覆盖 bridge 已接收并落盘的事件，不宣称恢复平台从未投递的消息。
 - 中断命令：`/new` 只打断并清空当前 workspace 的任务；`/stop` 仍可打断 scope 内任务。
   `/cd`、`/ws use` 切换前中断旧 workspace 的 active run，但其 native session、transcript、指标与归档保留。
 - 会话续跑 `/resume`；`/status` 以可原位刷新的卡片回答用户一眼想知道的事：在忙什么、什么在等他处理、项目目录与

@@ -25,6 +25,14 @@ describe('question cards', () => {
     ]) expect(JSON.stringify(card)).toContain('"tag":"form"');
   });
 
+  it('emphasizes only the question itself and hides secrets', () => {
+    const content = JSON.stringify(renderQuestionCard({
+      task, id: 'q', kind: 'text', background: '现在用的是 sk-abcdefghijkl1234', question: '选哪个？\n- **A**：快',
+    }));
+    expect(content).toContain('**选哪个？**\\n- **A**：快');
+    expect(content).not.toContain('sk-abcdefghijkl1234');
+  });
+
   it('spells out options that do not fit on a button', () => {
     const long = '先把旧接口保留一个版本，同时在日志里提醒调用方尽快迁移';
     const content = JSON.stringify(renderQuestionCard({ task, id: 'q', kind: 'single', question: 'How?', options: [long, 'No'] }));

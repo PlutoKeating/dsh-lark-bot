@@ -806,6 +806,8 @@ export async function startBridgeEngine(
         (sessionId) => {
           const speakers = sessionSpeakers.get(sessionId) ?? new Set();
           sessionSpeakers.set(sessionId, speakers.add(target.senderId ?? ''));
+          // A goal goes on in turns of dsh's own; this line is all a person said about it.
+          if (create) activeRuns.rememberTask(sessionId, { request: line });
         },
       );
     },
@@ -930,7 +932,7 @@ export async function startBridgeEngine(
     });
   };
   void deliverUpdateResult().catch((error) => log.fail('upgrade', error, { step: 'deliver-result' }));
-  await recoverDurableJobs(jobRecovery, jobs, pending, streaming);
+  await recoverDurableJobs(jobRecovery, jobs, pending, streaming, sessions);
   await notifyServer.start();
   process.env.DSH_LARK_NOTIFY_URL = notifyServer.url ?? '';
   process.env.DSH_LARK_ASK_URL = notifyServer.askUrl ?? '';

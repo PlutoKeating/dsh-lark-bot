@@ -13,6 +13,8 @@ export interface TaskContext {
   doing?: string;
   /** What a person asked for, in their own words. */
   request?: string;
+  /** What a person last added while the work was going on. */
+  addition?: string;
   /** The agent's latest message, which usually says why it does the next thing. */
   lastSaid?: string;
 }
@@ -20,8 +22,21 @@ export interface TaskContext {
 const MAX_LINE = 80;
 const MAX_REMARK = 160;
 
-function oneLine(value: string, max = MAX_LINE): string {
-  return clip(redactSecrets(value).replaceAll(/\s+/gu, ' ').trim(), max);
+/**
+ * Somebody's text as one line to quote inside Markdown. It must not mention
+ * people, open a code block or refer to an attachment by its internal key.
+ */
+export function oneLine(value: string, max = MAX_LINE): string {
+  const plain = redactSecrets(value)
+    .replaceAll(/!\[[^\]]*\]\([^)]*\)/gu, '[图片]')
+    .replaceAll(/<(file|audio|video|image|media|sticker|folder)\b[^>]*>/giu, '[附件]')
+    .replaceAll(/\]\(/gu, '] (')
+    .replaceAll(/\*\*|~~|`/gu, '')
+    .replaceAll('*', '＊')
+    .replaceAll('<', '＜')
+    .replaceAll(/\s+/gu, ' ')
+    .trim();
+  return clip(plain, max);
 }
 
 /** How the agent's latest message ends: the part that leads to what it does next. */
@@ -38,8 +53,12 @@ export function projectName(task: TaskContext): string {
 export function taskReminder(task: TaskContext, locale: CardLocale): string | undefined {
   const zh = locale === 'zh_cn';
   if (task.doing?.trim()) return zh ? `正在做：${oneLine(task.doing)}` : `Working on: ${oneLine(task.doing)}`;
-  if (task.request?.trim()) return zh ? `要求是：“${oneLine(task.request)}”` : `The request: “${oneLine(task.request)}”`;
-  return undefined;
+  if (!task.request?.trim()) return undefined;
+  const request = oneLine(task.request);
+  const addition = task.addition?.trim() ? oneLine(task.addition) : undefined;
+  return zh
+    ? `要求是：“${request}”${addition ? `，后来补充：“${addition}”` : ''}`
+    : `The request: “${request}”${addition ? `, then: “${addition}”` : ''}`;
 }
 
 export function reminderLine(task: TaskContext, locale: CardLocale): object[] {

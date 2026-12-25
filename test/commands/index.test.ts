@@ -225,6 +225,17 @@ describe('/restart', () => {
     expect(control.start).toHaveBeenCalledWith({ chatId: 'chat-a', messageId: 'msg-1' });
   });
 
+  it('names the tasks of other conversations only in a private chat', async () => {
+    for (const chatMode of ['group', 'p2p'] as const) {
+      const { ctx, sendCard } = admin();
+      ctx.activeRuns.set('private', { runId: 'r', workspaceCwd: '/w', request: '私下说的话', stop: async () => {} });
+      await tryHandleCommand('/restart', { ...ctx, chatMode });
+      const card = JSON.stringify(sendCard.mock.calls[0]![1]);
+      expect(card.includes('私下说的话')).toBe(chatMode === 'p2p');
+      expect(card.includes('其他会话里的 1 个任务')).toBe(chatMode === 'group');
+    }
+  });
+
   it('refuses non-admins and bots that nothing would start again', async () => {
     const other = admin();
     await tryHandleCommand('/restart now', { ...other.ctx, senderId: 'ou_other' });
