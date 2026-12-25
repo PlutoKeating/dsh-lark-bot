@@ -18,6 +18,7 @@ const TOOL_VERBS: Readonly<Record<string, readonly [zh: string, en: string]>> = 
   web_search: ['搜索网页', 'Search the web'],
   web_fetch: ['打开网页', 'Open'],
   lark_settings: ['查看机器人设置', 'Read bot settings'],
+  lark_start_task: ['另开一件事', 'Start a separate task'],
   lark_configure: ['改机器人设置', 'Change bot settings'],
 };
 

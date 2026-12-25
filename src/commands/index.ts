@@ -25,7 +25,8 @@ import type { SessionStore } from '../session/store.js';
 import type { SessionArchive } from '../session/archive.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
-import type { WorkspaceStore } from '../workspace/store.js';
+import type { Project, WorkspaceStore } from '../workspace/store.js';
+import type { NewTask } from '../bridge/start-task.js';
 import {
   renderStatusCard,
   type StatusCardInput,
@@ -120,6 +121,7 @@ export interface CommandContext {
   workspaces: WorkspaceStore;
   projects?: Pick<ProjectGroups, 'open' | 'linkTo'>;
   activities?: Pick<ProjectActivities, 'of'>;
+  startTask?: (project: Project, task: NewTask) => Promise<void>;
   overview?: Pick<ProjectOverview, 'opened' | 'showing'>;
   activeRuns: ActiveRuns;
   runPolicies: RunPolicyStore;

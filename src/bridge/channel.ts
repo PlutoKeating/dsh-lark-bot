@@ -3,6 +3,7 @@ import { AppPermissions } from '../onboard/permissions.js';
 import { ProjectGroups } from '../workspace/project-groups.js';
 import { ProjectActivities } from '../bot/project-activity.js';
 import { ProjectOverview } from './project-overview.js';
+import { startTask, type NewTask, type TaskStarterDeps } from './start-task.js';
 import { taskReminder } from '../card/task-context.js';
 import { type LarkChannel, type NormalizedMessage } from '@larksuite/channel';
 import type { AgentAdapter } from '../adapters/types.js';
@@ -40,7 +41,7 @@ import { log } from '../core/logger.js';
 import { bilingualMarkdown } from '../card/i18n.js';
 import type { SessionStore } from '../session/store.js';
 import type { SessionArchive } from '../session/archive.js';
-import type { WorkspaceStore } from '../workspace/store.js';
+import type { Project, WorkspaceStore } from '../workspace/store.js';
 import type { ChatBubbles } from './chat-bubbles.js';
 import type { MessageReactions } from './message-reactions.js';
 import { consoleCard, handleConsoleAction, isConsoleRequest } from '../commands/console.js';
@@ -295,6 +296,11 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     await overview.load();
   }
 
+  const { jobs, permissions: policies, scopeDirectory } = deps;
+  const starter: TaskStarterDeps | undefined = jobs && policies && scopeDirectory
+    ? { channel, isolation: isolationStore, scopeDirectory, permissions: policies, jobs, push: (scope, message) => deps.pending.push(scope, message) }
+    : undefined;
+
   const commandContext = (
     target: Pick<
       CommandContext,
@@ -305,6 +311,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     return {
       projects,
       ...(activities ? { activities } : {}),
+      ...(starter ? { startTask: (project: Project, task: NewTask) => startTask(starter, project, task) } : {}),
       ...(overview ? { overview } : {}),
       ...target,
       isolationStore,
@@ -1008,7 +1015,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   };
 }
 
-function durableMessageFor(message: QueuedMessage, scope: string): DurableQueuedMessage {
+export function durableMessageFor(message: QueuedMessage, scope: string): DurableQueuedMessage {
   return {
     messageId: message.messageId,
     scope,

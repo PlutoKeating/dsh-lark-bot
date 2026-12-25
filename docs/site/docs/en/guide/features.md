@@ -60,7 +60,7 @@ You can also pin common actions to a menu next to the message box. See [Configur
 
 ## Do several things at once
 
-Each group and each topic has its own context. Different projects run side by side in their own groups; for another job in the same project, start a new topic.
+Each group and each topic has its own context. Different projects run side by side in their own groups; for another job in the same project, start a new topic, or just say “start another one and look into the login error” and the bot opens the topic itself. You can hand out work from the direct chat too: “have my-app look into the login error” goes to the my-app group.
 
 A single conversation can run tasks in parallel too. Set “Messages mid-task” to Wait, then choose the number of “Parallel tasks” under More settings. The default is 2.
 
