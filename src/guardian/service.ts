@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  createLarkChannel,
   type CardActionEvent,
   type LarkChannel,
   type NormalizedMessage,
@@ -32,7 +31,7 @@ import type { RuntimeEnv } from '../config/env.js';
 import { restartInstalledProfileService } from '../service/integration.js';
 import { ConfigStore, type ProfileConfig } from '../config/profile-store.js';
 import { isEventFresh } from '../config/security.js';
-import { createSdkLogger } from '../bridge/sdk-logger.js';
+import { openLarkChannel } from '../bridge/sdk-channel.js';
 import { log } from '../core/logger.js';
 import {
   parseGuardianCommand,
@@ -105,7 +104,7 @@ export interface GuardianServiceOptions {
   /** Delay between the `/safemode exit` reply and channel disconnect (ms). */
   sendDelayMs?: number;
   now?: () => number;
-  createChannel?: typeof createLarkChannel;
+  createChannel?: typeof openLarkChannel;
   adapter?: AgentAdapter;
   findProcess?: (dshProfile: string) => Promise<ProfileProcess | undefined>;
   spawnDetachedFn?: typeof spawnDetached;
@@ -546,14 +545,13 @@ export class GuardianService {
       });
       return;
     }
-    const create = this.options.createChannel ?? createLarkChannel;
+    const create = this.options.createChannel ?? openLarkChannel;
     const channel = create({
       appId: config.accounts.appId,
       appSecret: config.accounts.appSecret,
       domain:
         config.tenant === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn',
       source: 'dsh-lark-bot-guardian',
-      logger: createSdkLogger(),
       policy: {
         dmMode: config.access.allowedUsers.length ? 'allowlist' : 'open',
         requireMention: true,

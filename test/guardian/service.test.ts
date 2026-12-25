@@ -270,7 +270,6 @@ async function makeHarness(
     handlers: channelMock.handlers,
     sent: channelMock.sent,
     patched: channelMock.patched,
-    createOptions: () => channelMock.createOptions,
     prompts,
     adapter,
     spawnDetachedFn,
@@ -333,7 +332,6 @@ describe('GuardianService', () => {
     });
     await harness.service.start();
     await until(() => harness.handlers.message !== undefined);
-    expect(harness.createOptions()?.logger).toBeDefined();
     expect(harness.service.snapshot().mode).toBe('takeover');
 
     // dsh comes back: fresh heartbeat → channel released.

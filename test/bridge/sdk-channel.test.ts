@@ -1,9 +1,9 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Writable } from 'node:stream';
-import { createLarkChannel } from '@larksuite/channel';
+import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { createSdkLogger } from '../../src/bridge/sdk-logger.js';
+import { openLarkChannel } from '../../src/bridge/sdk-channel.js';
 import { createLogger } from '../../src/core/logger.js';
 
 const SECRET = 'secretvalue0123456789';
@@ -17,19 +17,25 @@ function capture() {
       done();
     },
   });
-  return { logger: createSdkLogger(createLogger(output)), text: () => text };
+  return { logger: createLogger(output), text: () => text };
 }
 
 async function failingRequest(domain: string) {
   const { logger, text } = capture();
-  const channel = createLarkChannel({ appId: 'cli_test', appSecret: SECRET, domain, logger });
+  const channel = openLarkChannel({ appId: 'cli_test', appSecret: SECRET, domain }, logger);
+  const thrown: unknown[] = [];
   await channel.rawClient
     .request({ method: 'GET', url: '/open-apis/im/v1/chats?page_token=pagevalue' })
-    .catch(() => undefined);
+    .catch((error: unknown) => thrown.push(error));
+  await channel.send('oc_test', { markdown: 'hello' }).catch((error: unknown) => thrown.push(error));
+  expect(thrown).toHaveLength(2);
+  // Node prints an uncaught error with everything attached to it.
+  const uncaught = inspect(thrown, { depth: Infinity, showHidden: true });
+  for (const secret of [SECRET, TOKEN]) expect(uncaught).not.toContain(secret);
   return text();
 }
 
-describe('createSdkLogger', () => {
+describe('openLarkChannel', () => {
   it('keeps the App Secret out of the log when the token request cannot connect', async () => {
     const text = await failingRequest('http://127.0.0.1:1');
     expect(text).toContain('ECONNREFUSED');

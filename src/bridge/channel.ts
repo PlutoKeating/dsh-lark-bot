@@ -1,5 +1,5 @@
 import { answerCardActions } from './card-callbacks.js';
-import { createLarkChannel, type LarkChannel, type NormalizedMessage } from '@larksuite/channel';
+import { type LarkChannel, type NormalizedMessage } from '@larksuite/channel';
 import type { AgentAdapter } from '../adapters/types.js';
 import type { ActiveRuns } from '../bot/active-runs.js';
 import { ChannelHealthMonitor, type ChannelHealth } from './channel-health.js';
@@ -52,7 +52,7 @@ import {
   type GroupHistorySource,
 } from './group-message-poller.js';
 import type { ScopeDirectory } from './scope-directory.js';
-import { createSdkLogger } from './sdk-logger.js';
+import { openLarkChannel } from './sdk-channel.js';
 import { isolatedScope, memberOwnerForScope } from './scope-isolation.js';
 import { ReconnectNotifier } from './reconnect-notifier.js';
 import type { BotHandoffGuard } from '../bot/handoff-guard.js';
@@ -158,7 +158,7 @@ export interface StartChannelDeps {
   groupHistorySource?: GroupHistorySource;
   createDiagnosticBundle?: (request: DiagnosticRequestSnapshot) => Promise<DiagnosticFile>;
   stopGraceMs?: number;
-  createChannel?: typeof createLarkChannel;
+  createChannel?: typeof openLarkChannel;
   /**
    * Channel liveness watchdog (issue #108). The SDK's `wsConfig.pingTimeout`
    * (seconds) force-reconnects the WebSocket when no inbound frame arrives
@@ -198,13 +198,12 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       groupAllowlist: allowedChats,
     };
   };
-  const channel = (deps.createChannel ?? createLarkChannel)({
+  const channel = (deps.createChannel ?? openLarkChannel)({
     appId: deps.appId,
     appSecret: deps.appSecret,
     domain:
       deps.tenant === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn',
     source: 'dsh-lark-bot',
-    logger: createSdkLogger(),
     policy: {
       ...accessPolicy(),
       // Reply-to-question messages in groups intentionally do not require an
