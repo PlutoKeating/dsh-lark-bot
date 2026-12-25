@@ -42,6 +42,11 @@ function strings(value: unknown): string[] {
     : [];
 }
 
+/** The catalog writes 0 where a limit is not known. */
+function limitOf(value: unknown): number | undefined {
+  return typeof value === 'number' && value > 0 ? value : undefined;
+}
+
 function modelFromRecord(id: string, value: unknown): CatalogModel | undefined {
   if (!isRecord(value)) return undefined;
   const modalities = isRecord(value.modalities) ? value.modalities : {};
@@ -52,8 +57,8 @@ function modelFromRecord(id: string, value: unknown): CatalogModel | undefined {
   return {
     id,
     name: typeof value.name === 'string' ? value.name : undefined,
-    contextWindow: typeof limit.context === 'number' ? limit.context : undefined,
-    maxTokens: typeof limit.output === 'number' ? limit.output : undefined,
+    contextWindow: limitOf(limit.context),
+    maxTokens: limitOf(limit.output),
     inputModalities: inputModalities.length > 0 ? inputModalities : undefined,
   };
 }

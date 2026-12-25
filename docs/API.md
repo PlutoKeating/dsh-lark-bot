@@ -305,7 +305,6 @@ flush(): Promise<void>;
 ```ts
 export class DshProviderManager {
   listProviders(): Promise<DshProviderSummary[]>;
-  defaultModel(): Promise<string | undefined>;
   defaultModelSelection(): Promise<{ provider: string; model: string } | undefined>;
   resolveModelRoute(modelId: string): Promise<{ provider: string; model: string } | undefined>;
   resolveRuntimeModelRoute(modelId: string): Promise<{ provider: string; model: string } | undefined>;
@@ -328,14 +327,15 @@ export class DshProviderManager {
 
 pi-ai 协议白名单对齐官方 `supportedProtocols()`：`openai-completions` / `openai-responses` /
 `anthropic-messages`；自定义 provider 按官方 schema 需要 `api` + `baseURL` + 非空 `models`。
-模型能力（能否看图、上下文长度）只有一条规则，由 `DshProviderManager.listProviders()` 统一给出，界面与运行时读同一份结果：
+模型信息（名称、上下文长度、能否看图）只有一条规则，由 `DshProviderManager.listProviders()` 统一给出，界面与运行时读同一份结果：
 1. dsh 配置里声明的值优先，从不覆盖；
-2. 没有声明的，取公开目录里同一服务商（先按接口地址对应，对不上再按 id）同一模型的值；该服务商没有收录时，
-   只有其他收录了同名模型的服务商一致表示支持图片，才认为支持；
+2. 没有声明的，取公开目录里同一服务商同一模型的值。服务商按 id 或接口域名对应，同一域名下有多个套餐时依次看 id 和路径；
+   该服务商没有收录时，其他收录同名模型的服务商过半数表示支持图片，才认为支持；
 3. 都没有就是未知，不按模型名称猜测。用 `/model add <provider> <modelId> --input-modalities text,image` 声明，已存在的模型也可以。
 
-自定义 provider 只列出配置里的模型，因为 dsh 拒绝其他模型；没有写 `models` 时由 dsh 提供自带目录。编辑模型列表时按 id 合并，
-已有模型的其他字段原样保留。
+自定义 provider 只列出配置里的模型，因为 dsh 拒绝其他模型；没有写 `models` 时由 dsh 提供自带目录，机器人列出公开目录里的对应条目，
+取不到时接受任何明确写出的 `<provider>/<model>`。编辑模型列表时按 id 合并，已有模型的其他字段原样保留。所有修改都在文件锁内
+先读后写，同时到达的修改不会互相覆盖。
 `ModelsDevCatalog` 从 `https://models.dev/api.json` 读取 provider 展示名、模型、模态和上下文，采用 5 秒超时、16 MiB 响应上限、
 15 分钟进程内缓存和 stale-on-error，失败后 1 分钟内不再请求。首次拉取失败时返回 dsh 内置目录与已写入的显式目录，并把
 `agent-default-model` 指向的模型作为所属 provider 的条目，保证默认 route 仍可解析。可用 `DSH_LARK_MODEL_CATALOG_URL` 指向兼容镜像。
@@ -349,8 +349,9 @@ pi-ai 的 `baseURL` 由 `normalizeBaseUrl()` 归一化：填根域名（如 `htt
 `agent-default-model`（`/model default` 写入）> `DSH_LARK_MODEL`；代码不提供固定模型默认值。
 `/model default` 按 dsh 官方 schema 写入 `{ provider, model }`（provider 由
 `resolveModelRoute()` 从模型自动解析，找不到模型时报错）。每轮运行前
-`src/cli/commands/run.ts` 用 `resolveRuntimeModelRoute()` 解析路由，并把配置里缺少的图片能力与上下文长度写入该模型的条目
-（DeepSeek 官方为 `inputModalities`，自定义网关为 `input`），因为 dsh 把未声明的模型视为只支持文本、上下文 100 万。随后路由传给适配器：SDK 适配器
+`src/cli/commands/run.ts` 用 `resolveRuntimeModelRoute()` 解析路由，并在模型能看图而配置没有声明时写入该模型的条目
+（DeepSeek 官方为 `inputModalities`，自定义网关为 `input`），因为 dsh 把未声明的模型视为只支持文本。上下文长度只用于显示，不写入；
+DeepSeek 官方地址且没有自定义模型列表时由 dsh 跟随官方实时列表，也不写入。随后路由传给适配器：SDK 适配器
 （`src/adapters/dsh/sdk-adapter.ts`）在路由变化时为下一轮启动新进程，旧进程跑完手头任务再关闭，
 `linkCredentialRefIfMissing()` 在运行前把「凭据名 == provider ID」的老配置自动补齐
 `apiKeyEnv` 关联。dsh runtime 启动后异步注册 llm-pi-ai 路由（约几百毫秒），

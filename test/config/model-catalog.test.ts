@@ -61,4 +61,10 @@ describe('ModelsDevCatalog', () => {
     await expect(catalog.listProviders()).rejects.toThrow('offline');
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+
+  it('treats a limit of zero as unknown', async () => {
+    const body = { poe: { name: 'Poe', models: { m: { limit: { context: 0, output: 0 } } } } };
+    const catalog = new ModelsDevCatalog({ fetcher: vi.fn().mockResolvedValue(new Response(JSON.stringify(body))) });
+    expect((await catalog.listProviders())[0]?.models[0]).toMatchObject({ contextWindow: undefined, maxTokens: undefined });
+  });
 });

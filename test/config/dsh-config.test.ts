@@ -278,7 +278,25 @@ describe('DshProviderManager', () => {
         model('k3.2-flash', ['text', 'image'], 262_144), model('k3-text', ['text']), model('k3.1-pro', ['text', 'image'])),
       provider('vendor-a', undefined, model('agreed', ['text', 'image']), model('disputed', ['text', 'image'])),
       provider('vendor-b', undefined, model('agreed', ['text', 'image'], 1_000), model('disputed', ['text'])),
+      provider('vendor-c', undefined, model('agreed', ['text'])),
+      provider('togetherai', undefined, model('together-model', ['text'])),
+      provider('plan-a', 'https://shared.example/v1', model('both', ['text'], 1_000)),
+      provider('plan-b', 'https://shared.example/coding/v1', model('both', ['text', 'image'], 2_000)),
+      provider('plan-c', 'https://shared.example/other/v1', model('only-c', ['text', 'image'])),
+      provider('deepseek', 'https://api.deepseek.com', model('deepseek-new', ['text', 'image'])),
     ];
+
+    async function withSettings(
+      rows: Array<{ id: string; config: Record<string, unknown> }>,
+      run: (manager: DshProviderManager) => Promise<void>,
+      listProviders = async () => published,
+    ): Promise<void> {
+      await withHome(async (root) => {
+        await mkdir(join(root, '.dsh'), { recursive: true });
+        await writeFile(join(root, '.dsh', 'cordis.patch.yml'), stringify(rows));
+        await run(new DshProviderManager({ home: root, env: {}, catalog: { listProviders } }));
+      });
+    }
 
     async function withModels(
       models: Array<Record<string, unknown>>,
@@ -307,7 +325,7 @@ describe('DshProviderManager', () => {
         await manager.resolveRuntimeModelRoute('kimi/k3.2-flash');
         await manager.resolveRuntimeModelRoute('kimi/k3-text');
         expect(await stored()).toEqual([
-          { id: 'k3.2-flash', input: ['text', 'image'], contextWindow: 262_144 }, { id: 'k3-text' },
+          { id: 'k3.2-flash', input: ['text', 'image'] }, { id: 'k3-text' },
         ]);
       });
     });
@@ -328,11 +346,53 @@ describe('DshProviderManager', () => {
       });
     });
 
-    it('takes image input from other providers only when they agree, and never from the name', async () => {
+    it('takes image input from other providers when most of them say so, and never from the name', async () => {
       const models = [{ id: 'agreed' }, { id: 'disputed' }, { id: 'acme-vision-4o' }];
       await withModels(models, async (manager, stored) => {
         for (const { id } of models) await manager.resolveRuntimeModelRoute(`kimi/${id}`);
         expect(await stored()).toEqual([{ id: 'agreed', input: ['text', 'image'] }, { id: 'disputed' }, { id: 'acme-vision-4o' }]);
+      });
+    });
+
+    it('tells plans that share a host apart by their path, and finds a model in any of them', async () => {
+      const shared = { api: 'openai-responses', baseURL: 'https://shared.example/coding/v1', models: [{ id: 'both' }, { id: 'only-c' }] };
+      await withSettings([{ id: PIAI_NAMESPACE, config: { providers: { mine: shared } } }], async (manager) => {
+        const mine = (await manager.listProviders()).find(({ id }) => id === 'mine');
+        expect(mine).toMatchObject({ displayName: 'plan-b' });
+        expect(mine?.models.map(({ contextWindow, inputModalities }) => [contextWindow, inputModalities])).toEqual([
+          [2_000, ['text', 'image']], [undefined, ['text', 'image']],
+        ]);
+      });
+    });
+
+    it('serves a provider dsh ships without a model list of its own', async () => {
+      const row = { id: PIAI_NAMESPACE, config: { providers: { together: { apiKeyEnv: 'TOGETHER_API_KEY' } } } };
+      await withSettings([row], async (manager) => {
+        expect((await manager.listProviders()).find(({ id }) => id === 'together')?.models.map(({ id }) => id)).toEqual(['together-model']);
+      });
+      // Without the catalog only dsh can tell which models exist.
+      await withSettings([row], async (manager) => {
+        expect(await manager.resolveRuntimeModelRoute('together/any/model')).toEqual({ provider: 'together', model: 'any/model' });
+      }, async () => { throw new Error('offline'); });
+    });
+
+    it('leaves the model list to dsh on the official DeepSeek endpoint', async () => {
+      await withSettings([{ id: 'llm-deepseek', config: { apiKeyEnv: 'KEY' } }], async (manager) => {
+        expect(await manager.resolveRuntimeModelRoute('deepseek-new')).toEqual({ provider: DEEPSEEK_PROVIDER, model: 'deepseek-new' });
+        expect((await manager.readSettings())['llm-deepseek']).toEqual({ apiKeyEnv: 'KEY' });
+      });
+    });
+
+    it('loses nothing when several changes arrive at once', async () => {
+      await withModels([{ id: 'k3.2-flash' }, { id: 'k3.1-pro' }], async (manager, stored) => {
+        await Promise.all([
+          manager.resolveRuntimeModelRoute('kimi/k3.2-flash'),
+          manager.resolveRuntimeModelRoute('kimi/k3.1-pro'),
+          manager.addPiAiModel('kimi', { id: 'added' }),
+        ]);
+        expect(await stored()).toEqual([
+          { id: 'k3.2-flash', input: ['text', 'image'] }, { id: 'k3.1-pro', input: ['text', 'image'] }, { id: 'added' },
+        ]);
       });
     });
 

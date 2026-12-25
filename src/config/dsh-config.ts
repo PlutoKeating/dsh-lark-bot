@@ -14,8 +14,22 @@ import {
 
 export const DEEPSEEK_NAMESPACE = 'llm-deepseek' satisfies ModelRow;
 export const DEEPSEEK_PROVIDER = 'deepseek-official';
-/** DeepSeek in the public model catalog. */
-const DEEPSEEK_CATALOG_ID = 'deepseek';
+/** Providers dsh ships that the public model catalog lists under another id. */
+const CATALOG_IDS: Readonly<Record<string, string>> = {
+  [DEEPSEEK_PROVIDER]: 'deepseek',
+  'ant-ling': 'bailing',
+  fireworks: 'fireworks-ai',
+  'kimi-coding': 'kimi-code-plan-cn',
+  'openai-codex': 'openai',
+  'qwen-token-plan': 'alibaba-token-plan',
+  'qwen-token-plan-cn': 'alibaba-token-plan-cn',
+  'qwen-token-plan-individual': 'alibaba-token-plan',
+  'qwen-token-plan-individual-cn': 'alibaba-token-plan-cn',
+  together: 'togetherai',
+  'vercel-ai-gateway': 'vercel',
+  'zai-coding-cn': 'zhipuai-coding-plan',
+};
+const DEEPSEEK_ORIGIN = 'https://api.deepseek.com';
 /** Route that uses the DeepSeek account signed in through dsh instead of an API key. */
 export const DEEPSEEK_ACCOUNT_PROVIDER = 'deepseek-account';
 const DEEPSEEK_ACCOUNT_RECORD = 'deepseek-account-platform/default';
@@ -180,31 +194,41 @@ function origin(value: unknown): string | undefined {
   return typeof value === 'string' && URL.canParse(value) ? new URL(value).origin : undefined;
 }
 
-/** The public catalog entry of a provider: the one behind the same endpoint, or else of the same id. */
-function catalogProviderFor(
+/**
+ * Public catalog entries that describe a provider, best match first. Several
+ * plans of one vendor can share a host, so the provider's own id and then the
+ * closest path decide between them.
+ */
+function catalogEntriesFor(
   providers: readonly CatalogProvider[],
-  id: string,
+  providerId: string,
   baseURL: unknown,
-): CatalogProvider | undefined {
+): CatalogProvider[] {
+  const id = CATALOG_IDS[providerId] ?? providerId;
   const endpoint = origin(baseURL);
-  return (endpoint === undefined ? undefined : providers.find((provider) => origin(provider.api) === endpoint))
-    ?? providers.find((provider) => provider.id === id);
+  const path = (api: string | undefined) =>
+    api !== undefined && String(baseURL).startsWith(api) ? api.length : 0;
+  return providers
+    .filter((provider) => provider.id === id || (endpoint !== undefined && origin(provider.api) === endpoint))
+    .sort((a, b) => Number(b.id === id) - Number(a.id === id) || path(b.api) - path(a.api));
 }
 
 /**
  * Fill what a configured model leaves open with what is publicly known. The
  * configuration always wins. A model its own provider entry does not list, as
- * behind a private gateway, takes image input from the other providers that
- * offer the same model id, provided they all agree.
+ * behind a private gateway, accepts images when most of the other providers
+ * that offer the same model id say so.
  */
 function describeModel(
   model: DshModelEntry,
-  catalog: CatalogProvider | undefined,
+  entries: readonly CatalogProvider[],
   providers: readonly CatalogProvider[],
 ): DshModelEntry {
-  const known = catalog?.models.find(({ id }) => id === model.id);
-  const elsewhere = known ? [] : providers.flatMap(({ models }) => models.filter(({ id }) => id === model.id));
-  const image = elsewhere.length > 0 && elsewhere.every(({ inputModalities }) => inputModalities?.includes('image'));
+  const offers = (from: readonly CatalogProvider[]) =>
+    from.flatMap(({ models }) => models.filter(({ id }) => id === model.id));
+  const known = offers(entries)[0];
+  const elsewhere = known ? [] : offers(providers);
+  const image = elsewhere.filter(({ inputModalities }) => inputModalities?.includes('image')).length * 2 > elsewhere.length;
   return {
     id: model.id,
     name: model.name ?? known?.name,
@@ -354,12 +378,42 @@ async function readOptional(file: string): Promise<string | undefined> {
   }
 }
 
+/** A pi-ai provider's configuration with the given fields changed; a new one must be complete. */
+function providerSection(input: DshPiAiProviderInput, existing: unknown): Record<string, unknown> {
+  const section: Record<string, unknown> = isMapLike(existing) ? { ...existing } : {};
+  if (input.displayName !== undefined) section.displayName = input.displayName;
+  if (input.apiKeyEnv !== undefined) section.apiKeyEnv = input.apiKeyEnv;
+  if (input.api !== undefined) {
+    assertProtocol(input.api);
+    section.api = input.api;
+  }
+  if (input.baseURL !== undefined) section.baseURL = normalizeBaseUrl(input.baseURL);
+  if (input.models !== undefined) {
+    const current = rawModels(section.models);
+    section.models = input.models.map((model) =>
+      modelRecord(model, 'input', current.find(({ id }) => id === model.id)));
+  }
+  if (isMapLike(existing)) return section;
+  if (section.api === undefined) {
+    throw new Error('新增自定义 provider 必须指定 --api（openai-completions / openai-responses / anthropic-messages）');
+  }
+  if (section.baseURL === undefined) throw new Error('新增自定义 provider 必须指定 --base-url');
+  if (rawModels(section.models).length === 0) {
+    throw new Error('新增自定义 provider 至少需要一个 --model（models 不能为空）');
+  }
+  if (input.models?.some(({ id }) => id.length === 0)) throw new Error('--model 不能为空');
+  return section;
+}
+
 /** A provider the user configured wins over the built-in DeepSeek one. */
 function routeIn(providers: readonly DshProviderSummary[], selection: string): DshModelSelection | undefined {
   const separator = selection.indexOf('/');
   const model = separator > 0 ? selection.slice(separator + 1) : selection;
-  const offering = providers.filter((provider) =>
-    (separator <= 0 || provider.id === selection.slice(0, separator)) && provider.models.some(({ id }) => id === model));
+  const offering = providers.filter((provider) => separator > 0
+    // An empty list means that only dsh knows what the provider offers.
+    ? provider.id === selection.slice(0, separator)
+      && (provider.models.some(({ id }) => id === model) || (provider.namespace === PIAI_NAMESPACE && provider.models.length === 0))
+    : provider.models.some(({ id }) => id === model));
   const provider = offering.find(({ configured }) => configured) ?? offering[0];
   return provider && { provider: provider.id, model };
 }
@@ -452,18 +506,18 @@ export class DshProviderManager {
       typeof deepseek.apiKeyEnv === 'string' && deepseek.apiKeyEnv.length > 0
         ? deepseek.apiKeyEnv
         : DEEPSEEK_DEFAULT_API_KEY_ENV;
-    const catalog = catalogProviderFor(catalogProviders, DEEPSEEK_CATALOG_ID, deepseek.baseURL);
+    const entries = catalogEntriesFor(catalogProviders, DEEPSEEK_PROVIDER, deepseek.baseURL);
     const declared = parseModels(deepseekModels(deepseek));
     // dsh sends any model id to DeepSeek, so what the catalog adds can be used as well.
-    const others = (catalog?.models ?? []).filter(({ id }) => !declared.some((model) => model.id === id));
+    const others = (entries[0]?.models ?? []).filter(({ id }) => !declared.some((model) => model.id === id));
     return {
       id: DEEPSEEK_PROVIDER,
-      displayName: catalog?.name ?? DEEPSEEK_PROVIDER,
+      displayName: entries[0]?.name ?? DEEPSEEK_PROVIDER,
       namespace: DEEPSEEK_NAMESPACE,
       configured: Object.keys(deepseek).length > 0,
       credentialRef,
       credentialReady: await this.hasCredential(credentialRef),
-      models: [...declared.map((model) => describeModel(model, catalog, catalogProviders)), ...others],
+      models: [...declared.map((model) => describeModel(model, entries, catalogProviders)), ...others],
       managed: true,
     };
   }
@@ -500,21 +554,21 @@ export class DshProviderManager {
         typeof profile.apiKeyEnv === 'string' && profile.apiKeyEnv.length > 0
           ? profile.apiKeyEnv
           : undefined;
-      const catalog = catalogProviderFor(catalogProviders, id, profile.baseURL);
+      const entries = catalogEntriesFor(catalogProviders, id, profile.baseURL);
       const declared = parseModels(profile.models);
       summaries.push({
         id,
         displayName: typeof profile.displayName === 'string'
           ? profile.displayName
-          : catalog?.name ?? id,
+          : entries[0]?.name ?? id,
         namespace: PIAI_NAMESPACE,
         configured: true,
         credentialRef: ref,
         credentialReady: ref === undefined ? false : await this.hasCredential(ref),
         // dsh refuses a model missing from the list; without a list it serves its own catalog.
         models: declared.length > 0
-          ? declared.map((model) => describeModel(model, catalog, catalogProviders))
-          : catalog?.models ?? [],
+          ? declared.map((model) => describeModel(model, entries, catalogProviders))
+          : entries[0]?.models ?? [],
         managed: true,
       });
     }
@@ -536,7 +590,7 @@ export class DshProviderManager {
     const providers = await this.listProviders();
     const route = routeIn(providers, selection);
     const model = providers.find(({ id }) => id === route?.provider)?.models.find(({ id }) => id === route?.model);
-    if (route && model) await this.declareModel(route.provider, model);
+    if (route && model?.inputModalities?.includes('image')) await this.declareImageInput(route);
     return route;
   }
 
@@ -561,20 +615,16 @@ export class DshProviderManager {
     apiKeyEnv?: string;
     apiKey?: string;
   }): Promise<void> {
-    const current = this.deepseekSection();
-    const section = { ...current };
-    if (input.baseURL !== undefined) {
-      section.baseURL = normalizeDeepseekBaseUrl(input.baseURL);
-    }
-    if (input.apiKeyEnv !== undefined) section.apiKeyEnv = input.apiKeyEnv;
     if (input.apiKey !== undefined) {
-      const ref =
-        typeof section.apiKeyEnv === 'string' && section.apiKeyEnv.length > 0
-          ? section.apiKeyEnv
-          : DEEPSEEK_DEFAULT_API_KEY_ENV;
+      const stored = this.deepseekSection().apiKeyEnv;
+      const ref = input.apiKeyEnv ?? (typeof stored === 'string' && stored.length > 0 ? stored : DEEPSEEK_DEFAULT_API_KEY_ENV);
       await this.setCredential(ref, input.apiKey);
     }
-    await this.settings.write(DEEPSEEK_NAMESPACE, section);
+    await this.settings.update(DEEPSEEK_NAMESPACE, (section) => ({
+      ...section,
+      ...(input.baseURL === undefined ? {} : { baseURL: normalizeDeepseekBaseUrl(input.baseURL) }),
+      ...(input.apiKeyEnv === undefined ? {} : { apiKeyEnv: input.apiKeyEnv }),
+    }));
   }
 
   async removeDeepseekProvider(): Promise<void> {
@@ -588,114 +638,72 @@ export class DshProviderManager {
   }
 
   async addDeepseekModel(input: DshModelEntry): Promise<void> {
-    const current = this.deepseekSection();
-    const models = deepseekModels(current);
-    await this.settings.write(DEEPSEEK_NAMESPACE, {
-      ...current,
-      models: withModel(models, input, 'inputModalities', DEEPSEEK_PROVIDER),
+    await this.settings.update(DEEPSEEK_NAMESPACE, (section) => ({
+      ...section,
+      models: withModel(deepseekModels(section), input, 'inputModalities', DEEPSEEK_PROVIDER),
+    }));
+  }
+
+  /** dsh drops images for a model unless its entry declares them; write that down once. */
+  private async declareImageInput({ provider, model }: DshModelSelection): Promise<void> {
+    const image: DshModelEntry = { id: model, inputModalities: ['text', 'image'] };
+    if (provider === DEEPSEEK_PROVIDER) {
+      await this.settings.update(DEEPSEEK_NAMESPACE, (section) => {
+        // Without a list of its own, dsh follows the one DeepSeek publishes, image input included.
+        if (section.models === undefined && (origin(section.baseURL) ?? DEEPSEEK_ORIGIN) === DEEPSEEK_ORIGIN) return undefined;
+        const models = deepseekModels(section);
+        if (models.find(({ id }) => id === model)?.inputModalities !== undefined) return undefined;
+        return { ...section, models: withModel(models, image, 'inputModalities', provider) };
+      });
+      return;
+    }
+    await this.updateProviders((providers) => {
+      const section = providers[provider];
+      if (!isMapLike(section)) return undefined;
+      const models = rawModels(section.models);
+      const entry = models.find(({ id }) => id === model);
+      if (!entry || entry.input !== undefined) return undefined;
+      return { ...providers, [provider]: { ...section, models: withModel(models, image, 'input', provider) } };
     });
   }
 
-  /**
-   * Write down what is known about a model but missing from its dsh entry. dsh
-   * takes an undeclared model for text-only with a generic context window.
-   */
-  private async declareModel(providerId: string, model: DshModelEntry): Promise<void> {
-    const deepseek = providerId === DEEPSEEK_PROVIDER;
-    const field: ModalityField = deepseek ? 'inputModalities' : 'input';
-    const settings = await this.readSettings();
-    const piAi = isMapLike(settings[PIAI_NAMESPACE]) ? settings[PIAI_NAMESPACE] : {};
-    const providers = isMapLike(piAi.providers) ? piAi.providers : {};
-    const section = deepseek ? this.deepseekSection() : providers[providerId];
-    if (!isMapLike(section)) return;
-    const models = deepseek ? deepseekModels(section) : rawModels(section.models);
-    const existing = models.find(({ id }) => id === model.id);
-    const image = model.inputModalities?.includes('image') === true;
-    if (!existing && !(deepseek && image)) return;
-    const missing: DshModelEntry = {
-      id: model.id,
-      inputModalities: image && existing?.[field] === undefined ? model.inputModalities : undefined,
-      contextWindow: existing?.contextWindow === undefined ? model.contextWindow : undefined,
-    };
-    if (missing.inputModalities === undefined && missing.contextWindow === undefined) return;
-    const next = { ...section, models: withModel(models, missing, field, providerId) };
-    if (deepseek) await this.settings.write(DEEPSEEK_NAMESPACE, next);
-    else await this.settings.write(PIAI_NAMESPACE, { ...piAi, providers: { ...providers, [providerId]: next } });
+  /** Change the pi-ai providers; `undefined` leaves them alone. */
+  private async updateProviders(
+    change: (providers: Record<string, unknown>) => Record<string, unknown> | undefined,
+  ): Promise<void> {
+    await this.settings.update(PIAI_NAMESPACE, (piAi) => {
+      const providers = change(isMapLike(piAi.providers) ? piAi.providers : {});
+      if (providers === undefined) return undefined;
+      return Object.keys(providers).length === 0 ? null : { ...piAi, providers };
+    });
   }
 
   async removeDeepseekModel(id: string): Promise<boolean> {
-    const current = this.deepseekSection();
-    const models = deepseekModels(current);
-    const next = models.filter((model) => model.id !== id);
-    if (next.length === models.length) return false;
-    await this.settings.write(DEEPSEEK_NAMESPACE, { ...current, models: next });
-    return true;
+    let removed = false;
+    await this.settings.update(DEEPSEEK_NAMESPACE, (section) => {
+      const models = deepseekModels(section);
+      const next = models.filter((model) => model.id !== id);
+      removed = next.length < models.length;
+      return removed ? { ...section, models: next } : undefined;
+    });
+    return removed;
   }
 
   async upsertPiAiProvider(input: DshPiAiProviderInput): Promise<void> {
     validateProviderId(input.id);
-    const settings = await this.readSettings();
-    const piAi = isMapLike(settings[PIAI_NAMESPACE]) ? settings[PIAI_NAMESPACE] : {};
-    const providers = isMapLike(piAi.providers) ? piAi.providers : {};
-    const existing = isMapLike(providers[input.id]) ? providers[input.id] : undefined;
-    const section: Record<string, unknown> = existing === undefined ? {} : { ...existing };
-
-    if (input.displayName !== undefined) section.displayName = input.displayName;
-    if (input.apiKeyEnv !== undefined) section.apiKeyEnv = input.apiKeyEnv;
-    if (input.api !== undefined) {
-      assertProtocol(input.api);
-      section.api = input.api;
-    }
-    if (input.baseURL !== undefined) {
-      section.baseURL = normalizeBaseUrl(input.baseURL);
-    }
-    if (input.models !== undefined) {
-      const current = rawModels(section.models);
-      section.models = input.models.map((model) =>
-        modelRecord(model, 'input', current.find(({ id }) => id === model.id)));
-    }
-
-    if (existing === undefined) {
-      if (typeof section.api !== 'string') {
-        throw new Error('新增自定义 provider 必须指定 --api（openai-completions / openai-responses / anthropic-messages）');
-      }
-      assertProtocol(section.api);
-      if (typeof section.baseURL !== 'string') {
-        throw new Error('新增自定义 provider 必须指定 --base-url');
-      }
-      section.baseURL = normalizeBaseUrl(section.baseURL);
-      const models = rawModels(section.models);
-      if (models.length === 0) {
-        throw new Error('新增自定义 provider 至少需要一个 --model（models 不能为空）');
-      }
-      for (const model of models) {
-        if (typeof model.id !== 'string' || model.id.length === 0) {
-          throw new Error(`--model 缺少有效 id：${JSON.stringify(model)}`);
-        }
-      }
-    }
-
-    await this.settings.write(PIAI_NAMESPACE, {
-      ...piAi,
-      providers: { ...providers, [input.id]: section },
-    });
+    await this.updateProviders((providers) => ({
+      ...providers,
+      [input.id]: providerSection(input, providers[input.id]),
+    }));
   }
 
   async removePiAiProvider(id: string): Promise<boolean> {
-    const settings = await this.readSettings();
-    const piAi = isMapLike(settings[PIAI_NAMESPACE]) ? settings[PIAI_NAMESPACE] : {};
-    const providers = isMapLike(piAi.providers) ? piAi.providers : {};
-    if (!(id in providers)) return false;
-    const next: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(providers)) {
-      if (key !== id) next[key] = value;
-    }
-    if (Object.keys(next).length === 0) {
-      await this.settings.clear(PIAI_NAMESPACE);
-    } else {
-      await this.settings.write(PIAI_NAMESPACE, { ...piAi, providers: next });
-    }
-    return true;
+    let removed = false;
+    await this.updateProviders((providers) => {
+      removed = id in providers;
+      return removed ? Object.fromEntries(Object.entries(providers).filter(([key]) => key !== id)) : undefined;
+    });
+    return removed;
   }
 
   /**
@@ -720,42 +728,27 @@ export class DshProviderManager {
 
   async addPiAiModel(providerId: string, input: DshModelEntry): Promise<void> {
     validateProviderId(providerId);
-    const settings = await this.readSettings();
-    const piAi = isMapLike(settings[PIAI_NAMESPACE]) ? settings[PIAI_NAMESPACE] : {};
-    const providers = isMapLike(piAi.providers) ? piAi.providers : {};
-    const section = isMapLike(providers[providerId]) ? providers[providerId] : undefined;
-    if (section === undefined) {
-      throw new Error(`provider ${providerId} 不存在，请先用 /provider add 创建`);
-    }
-    const models = rawModels(section.models);
-    await this.settings.write(PIAI_NAMESPACE, {
-      ...piAi,
-      providers: {
+    await this.updateProviders((providers) => {
+      const section = providers[providerId];
+      if (!isMapLike(section)) throw new Error(`provider ${providerId} 不存在，请先用 /provider add 创建`);
+      return {
         ...providers,
-        [providerId]: { ...section, models: withModel(models, input, 'input', providerId) },
-      },
+        [providerId]: { ...section, models: withModel(rawModels(section.models), input, 'input', providerId) },
+      };
     });
   }
 
   async removePiAiModel(providerId: string, modelId: string): Promise<boolean> {
-    const settings = await this.readSettings();
-    const piAi = isMapLike(settings[PIAI_NAMESPACE]) ? settings[PIAI_NAMESPACE] : {};
-    const providers = isMapLike(piAi.providers) ? piAi.providers : {};
-    const section = isMapLike(providers[providerId]) ? providers[providerId] : undefined;
-    if (section === undefined) {
-      throw new Error(`provider ${providerId} 不存在`);
-    }
-    const models = rawModels(section.models);
-    const next = models.filter((model) => model.id !== modelId);
-    if (next.length === models.length) return false;
-    await this.settings.write(PIAI_NAMESPACE, {
-      ...piAi,
-      providers: {
-        ...providers,
-        [providerId]: { ...section, models: next },
-      },
+    let removed = false;
+    await this.updateProviders((providers) => {
+      const section = providers[providerId];
+      if (!isMapLike(section)) throw new Error(`provider ${providerId} 不存在`);
+      const models = rawModels(section.models);
+      const next = models.filter((model) => model.id !== modelId);
+      removed = next.length < models.length;
+      return removed ? { ...providers, [providerId]: { ...section, models: next } } : undefined;
     });
-    return true;
+    return removed;
   }
 
   async setCredential(ref: string, value: string): Promise<void> {

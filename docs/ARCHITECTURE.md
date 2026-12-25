@@ -127,7 +127,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    覆盖，由弱到强为各用户 profile 的 `cordis.patch.yml`、home 级 `$DSH_HOME/cordis.patch.yml`；bridge 只写 home 级，
    使用文件锁与原子写。凭据在 `$DSH_HOME/.credentials.yaml`（version 1，`refs` 存密钥值，`records` 存账号登录，
    0600）。桥接在每轮运行前调用 `DshProviderManager.resolveRuntimeModelRoute()` 把模型解析为「provider + model」，
-   并把选中模型缺少的图片能力与上下文长度幂等写入它的 dsh 配置，dsh 据此接受图片。SDK 适配器在
+   并把选中模型缺少的图片能力幂等写入它的 dsh 配置，dsh 据此接受图片。SDK 适配器在
    路由变化时为下一轮启动新进程（`/model use` 下一轮生效）；`agent-default-model`
    按 `{ provider, model }` 双字段写入。管理入口的主卡直接列出模型并以
    `provider/model` 路由执行 per-scope 热切换、标记按「scope > role > profile > dsh > env」
@@ -319,9 +319,9 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
     飞书侧的 scope 设置优先于这里的默认值。
 
 14. **模型能力只有一个来源（issue #80、#209）**：`DshProviderManager.listProviders()` 给出模型与能力，卡片、命令和运行时都读它。
-    dsh 配置里声明的值优先；缺少的由 models.dev 按接口地址和模型 id 补上；仍然没有就是未知，不按名称猜测。运行前把补上的值写入
-    dsh 配置，所以界面显示的与 dsh 执行的一致。自定义 provider 只列出 dsh 会接受的模型。写回时按模型 id 合并，保留其他字段；
-    持久化在 YAML AST 上定点更新目标模型，不替换 `models` 序列，以保留部署者写在模型条目和字段上的注释。
+    dsh 配置里声明的值优先；缺少的由 models.dev 补上；仍然没有就是未知，不按名称猜测。运行前把补上的图片能力写入
+    dsh 配置，dsh 才会把图片交给模型。自定义 provider 只列出 dsh 会接受的模型。修改在文件锁内
+    先读后写，按模型 id 合并并保留其他字段；被修改的配置行整行重写，行内注释不保留。
     目录短 TTL 缓存、stale-on-error，失败后 1 分钟内不重试，避免目录抖动阻断聊天；离线时 `agent-default-model` 仍可解析。
     按钮按 provider 去除公共前缀、每行最多两个，以保证移动端可辨认。
 
