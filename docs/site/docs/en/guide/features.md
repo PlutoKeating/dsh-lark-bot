@@ -52,7 +52,7 @@ Send “menu” and the bot replies with a console card. It also sends one when 
 | --- | --- |
 | Stop | Appears while a task is running |
 | New session | Start over with a clean context |
-| Switch project | Switch or save project folders |
+| Open a project | Go to the group of a project, or create it |
 | Switch model | Change models and manage model services and keys |
 | More | Permissions, settings, sessions and archives, role, status, jobs, updates and diagnostics |
 
@@ -60,23 +60,31 @@ You can also pin common actions to a menu next to the message box. See [Configur
 
 ## Do several things at once
 
-Each group and each topic has its own context and project folder. The simplest approach is one topic per job, or a new group created under More → Sessions and archives in the console.
+Each group and each topic has its own context. Different projects run side by side in their own groups; for another job in the same project, start a new topic, or just say “start another one and look into the login error” and the bot opens the topic itself. You can hand out work from the direct chat too: “have my-app look into the login error” goes to the my-app group.
 
 A single conversation can run tasks in parallel too. Set “Messages mid-task” to Wait, then choose the number of “Parallel tasks” under More settings. The default is 2.
 
-If the project folder is a Git repository, the bot prepares a separate working copy for each conversation, so tasks do not overwrite each other’s files.
+Tasks of one project share its folder, so you see every change at once. When two jobs would edit the same files, tell the agent to “use a separate worktree”.
 
 Groups use one session per topic by default. An admin can switch to one for the whole group or one per member under Settings → More settings.
 
-## Switch projects
+## One group per project
 
-Press Switch project in the console and enter a folder path, or send `/cd ~/projects/app`. Give folders you use often a name, and you can pick them from a list later.
+Press Open a project in the console, or send `/open ~/projects/app`. The bot creates a group named after the project, with you in it; opening the project again takes you back to the same group. A project you have used can be opened by name, as in `/open app`.
 
-Each folder keeps its own context, so you can switch back and carry on. Switching stops any task still running in the previous folder.
+Say what you want done in the group; no @ needed. To switch projects, switch groups. Tasks already running carry on.
+
+Bots created by older versions lack one permission. The first message in the group then has a “Stop needing @” button: open it and confirm once.
+
+## See every project in the direct chat
+
+Send “menu” in the direct chat with the bot, and one card shows every project with news. Those waiting for you come first, and a tap takes you to the group. The card updates itself when something changes.
+
+When a project needs your approval or answer, its group moves to the top of your chat list until you have dealt with it.
 
 ## Let the agent change settings
 
-Just say it: “use a stronger model”, “think harder about this one”, “make this the default model”. The agent can change whatever commands and cards can, and may suggest a change when the task needs one. Model, permissions, effort, role and timeout apply to the task that is running; starting a new session or switching projects waits until the turn ends.
+Just say it: “use a stronger model”, “think harder about this one”, “make this the default model”. The agent can change whatever commands and cards can, and may suggest a change when the task needs one. Model, permissions, effort, role and timeout apply to the task that is running; starting a new session waits until the turn ends.
 
 Your [permission setting](/en/guide/security) decides whether it asks first. When it does, a “Change these settings?” card shows the reason and the exact changes, with Approve and Decline.
 

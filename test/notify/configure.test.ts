@@ -42,7 +42,6 @@ async function setup(policy: PermissionPolicy) {
   const applyModel = vi.fn(async (): Promise<string | undefined> => undefined);
   const senders: Array<string | undefined> = [];
   const workspaces = new WorkspaceStore(':memory:');
-  workspaces.setCwd(SCOPE, '/tmp/project');
   const handler = buildConfigureHandler({
     sessions, tasks: new RunningTasks(activeRuns, sessions), scopeDirectory, approvals, permissionPolicies: store, activeRuns, channel, applyModel,
     actorForSession: () => 'starter',
@@ -217,9 +216,11 @@ describe('configure tools', () => {
 
   it('carry a request from the runtime to the bridge under the conversation it belongs to', async () => {
     const payloads: ConfigurePayload[] = [];
+    const started: unknown[] = [];
     server = new NotifyServer({
       token: 'secret', resolve: () => undefined, send: async () => {}, rootSessionId: () => 'root',
       configure: async (payload) => { payloads.push(payload); return { ok: true, result: 'done' }; },
+      startTask: async ({ task }) => { started.push(task); return { ok: true }; },
     });
     await server.start();
     const tools = new Map<string, RawToolDefinition>();
@@ -236,6 +237,8 @@ describe('configure tools', () => {
       { token: 'secret', sessionId: 'root', commands: ['/mode deep'], description: 'why' },
     ]);
     expect(() => tools.get('lark_configure')!.execute({ commands: [], description: 'why' }, exec)).toThrow(/empty/u);
+    await tools.get('lark_start_task')!.execute({ title: 'T', request: 'R' }, exec);
+    expect(started).toEqual([{ title: 'T', request: 'R' }]);
     mount('wrong');
     expect(await tools.get('lark_settings')!.execute({}, exec)).toMatchObject({ ok: false });
     expect(payloads).toHaveLength(2);

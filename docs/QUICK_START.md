@@ -55,23 +55,14 @@ dsh 以标准插件方式加载桥接引擎；首次启动（无凭据时）终�
 2. 使用飞书 App 扫码。
 3. 选择或创建 PersonalAgent 应用。
 4. 绑定成功后，桥接引擎在 dsh 进程内运行并发送欢迎卡片到私聊。
-5. 直接发送消息即可开始使用；群聊默认需要 `@bot`。发「菜单」打开控制台，停止、新会话、工作区、模型、权限和
+5. 直接发送消息即可开始使用；发 `/open <目录>` 给项目建一个群，在里面说话不用 @。发「菜单」打开控制台，停止、新会话、打开项目、模型、权限和
    设置都在上面。
 
-如需让 bot 接收群内未 @ 它的消息，先在目标群 `@bot` 一次以登记群聊，确认发送人已在
-`allowed_users`（扫码操作者默认加入，也可用 `/invite user <open_id>`），为应用授予
-`im:message.group_msg`，再以以下环境变量启动：
+不属于任何项目的群默认要 `@bot`。想在这些群里也免 @，设 `DSH_LARK_GROUP_NO_AT=true`：只听用户白名单里的人
+（扫码操作者默认在内，也可用 `/invite user <open_id>` 添加），并要求应用有 `im:message.group_msg` 权限。开启前请让群成员知情，
+并符合组织的数据与隐私政策。`npx dsh-lark-bot@latest doctor` 会检查这项权限。
 
-```bash
-DSH_LARK_GROUP_NO_AT=true DSH_LARK_GROUP_POLL_MS=3000 dsh --profile dsh-lark
-```
-
-这是显式 opt-in：bridge 会处理白名单成员的实时无 @ 消息，并只轮询已登记群聊；历史路径仅处理
-启动后的白名单真人消息，不回放历史积压；实时与轮询都再次校验当前用户/群白名单，
-请在开启前确认群成员知情并符合组织的数据与隐私政策。开启后可运行 `npx dsh-lark-bot@latest doctor`
-验证历史消息权限。
-
-在 Git 仓库中工作时，bot 会为每个会话自动创建独立 git worktree；非 Git 目录则直接使用你指定的目录。
+同一项目的会话都直接在项目目录里工作。
 
 桥接始终由 dsh profile 内插件运行。需要退出终端后常驻 / 登录自启时，可选执行：
 
@@ -123,7 +114,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | `/new` | 开始新会话 |
 | `/compact` | 把较早的对话压缩成摘要，腾出上下文 |
 | `/stop` | 终止当前 scope 的任务 |
-| `/cd <path>` | 切换到该目录的独立会话（切回可继续） |
+| `/open [项目名或目录]` | 打开项目：进入它的群，没有就建一个 |
 | `/status` | 看一眼当前状态：在忙什么、项目目录、模型、上下文用量 |
 | `/config` | 模型 / Provider / 凭据管理卡片 |
 | `/permission [ask\|allow\|deny\|bypass\|default] [global\|scope]` | 查看或设置权限（设置需管理员） |
@@ -270,7 +261,7 @@ dsh 正常运行时守护保持静默（不占用飞书通道）；dsh 下线或
 - 回复策略：`~/.dsh-lark/profiles/<profile>/reply-policies.json`（按 scope 保存进行中消息的处理方式、合并窗口、批量/频率限制和近似去重窗口，0600）
 - 执行模式：`~/.dsh-lark/profiles/<profile>/execution-modes.json`（按 scope 保存 `quick/balanced/deep`，0600）
 - 工作空间：`~/.dsh-lark/profiles/<profile>/workspaces.json`
-- Git worktree：`~/.dsh-lark/profiles/<profile>/worktrees/`
+- v0.23 及以前自动创建的 Git worktree：`~/.dsh-lark/profiles/<profile>/worktrees/`
 - 媒体目录：`~/.dsh-lark/profiles/<profile>/media/`
 - 运行日志：桥接引擎以 JSON Lines 输出到 stderr（由 dsh 宿主进程捕获；`logs/bot.log`
   是 0.6.0 独立服务时代的遗留路径，0.7.0 起不再写入）

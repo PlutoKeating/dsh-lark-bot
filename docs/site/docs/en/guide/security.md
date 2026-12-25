@@ -62,7 +62,7 @@ Changes take effect at once, without a restart.
 
 - The user list controls direct chats. After you scan, only you are on it, and the bot does not respond to direct messages from anyone else.
 - The group list controls groups. While it is empty, the bot works in any group it belongs to. Once you add a group, only listed groups work.
-- In an allowed group, every member can mention the bot. Do not add it to a group you don’t trust.
+- In an allowed group, every member can direct the bot, and in a project group without even mentioning it. Do not add it to a group you don’t trust, or people you don’t trust to a project group.
 
 `/notify list` shows the conversations and group IDs the bot knows.
 

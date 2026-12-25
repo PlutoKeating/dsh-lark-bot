@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { createLarkChannel, type LarkChannel, type LarkChannelOptions } from '@larksuite/channel';
 import { log, summarizeError, type Logger } from '../core/logger.js';
 
@@ -44,7 +45,9 @@ function stripCredentials(http: SdkHttp): void {
   http.interceptors.response.use(undefined, (error: FailedRequest) => {
     const { config, response } = error;
     error.config = config && { method: config.method, url: config.url };
-    error.response = response && { status: response.status, statusText: response.statusText, data: response.data };
+    // A failed download answers with a stream, which leads back to the request and its token.
+    const data = response?.data instanceof Readable ? undefined : response?.data;
+    error.response = response && { status: response.status, statusText: response.statusText, data };
     delete error.request;
     delete error.cause;
     return Promise.reject(error);

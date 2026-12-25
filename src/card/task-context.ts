@@ -9,6 +9,8 @@ import { clip, md, shortPath } from './kit.js';
 export interface TaskContext {
   /** Directory of the project. */
   cwd: string;
+  /** Its name, when it has a group; the last part of the directory otherwise. */
+  project?: string;
   /** What the agent says it is working on. */
   doing?: string;
   /** What a person asked for, in their own words. */
@@ -58,7 +60,7 @@ export function lastRemark(task: TaskContext): string | undefined {
 }
 
 export function projectName(task: TaskContext): string {
-  return shortPath(task.cwd);
+  return task.project ?? shortPath(task.cwd);
 }
 
 /** The agent's own description, else the person's words; undefined when neither is known. */

@@ -30,7 +30,6 @@ import type { SessionStore } from '../session/store.js';
 import type { SessionArchive } from '../session/archive.js';
 import type { RoleDefinition } from '../bot/role-store.js';
 import type { WorkspaceStore } from '../workspace/store.js';
-import type { GitWorktreeManager } from '../workspace/git-worktree.js';
 import { formatDuration, type ProcessOutcome } from '../card/process-card.js';
 import { redactSecrets, truncateUtf8Safe } from '../config/security.js';
 import type { StreamingChannel } from './types.js';
@@ -58,7 +57,8 @@ export interface RunFlowInput {
   workspaces: WorkspaceStore;
   /** Workspace selected when the inbound batch was queued; immutable for this run. */
   workspaceCwd?: string;
-  workspaceManager?: GitWorktreeManager;
+  /** Where the session of this scope works; the project directory when omitted. */
+  sessionDirectory?: (scope: string, project: string) => Promise<string>;
   activeRuns: ActiveRuns;
   runPolicies?: RunPolicyStore;
   /** Max concurrent runs allowed in the scope (queue enforces; guard is a fallback). */
@@ -71,6 +71,8 @@ export interface RunFlowInput {
   densityStore?: DensityStore;
   /** Everyone whose messages the run works on; people who join in later are added. */
   speakers?: Set<string>;
+  /** An agent in another conversation wrote the messages. */
+  handedOver?: boolean;
   channel: StreamingChannel;
   /** Announces messages posted by other parts of the bridge in this chat. */
   chatBubbles?: ChatBubbles;
@@ -140,10 +142,7 @@ async function runBatch(input: RunFlowInput): Promise<RunBatchOutcome> {
   const requestedCwd = input.workspaceCwd ??
     input.workspaces.cwdFor(input.scope) ?? input.defaultWorkspace;
   const activeInWorkspace = input.activeRuns.countWorkspace(input.scope, requestedCwd);
-  const workspace = input.workspaceManager
-    ? await input.workspaceManager.ensure(input.scope, requestedCwd)
-    : { cwd: requestedCwd };
-  const cwd = workspace.cwd;
+  const cwd = await input.sessionDirectory?.(input.scope, requestedCwd) ?? requestedCwd;
   // Only the first run in this scope+workspace resumes its native dsh session:
   // concurrent runs in the same workspace get fresh wire session ids, while a
   // sibling workspace may safely resume its own independent binding.
@@ -215,7 +214,7 @@ export async function runNativeCommand(
   const workspaceCwd = input.workspaceCwd ?? input.workspaces.cwdFor(input.scope) ?? input.defaultWorkspace;
   const stored = input.sessions.resumeFor(input.scope, workspaceCwd);
   if (stored === undefined && !create) return undefined;
-  const cwd = (await input.workspaceManager?.ensure(input.scope, workspaceCwd))?.cwd ?? workspaceCwd;
+  const cwd = await input.sessionDirectory?.(input.scope, workspaceCwd) ?? workspaceCwd;
   const sessionId = stored ?? `session-${randomUUID().replaceAll('-', '')}`;
   // Before the command runs: the turns it starts find their conversation through this binding.
   if (stored === undefined) input.sessions.set(input.scope, sessionId, workspaceCwd);
@@ -364,9 +363,11 @@ async function followRun(
   let outcome: RunOutcome = 'done';
   let failure: string | undefined;
 
+  const project = input.workspaces.projectIn(workspaceCwd)?.name;
   const handle: ActiveRunHandle = {
     runId,
     workspaceCwd,
+    ...(project === undefined ? {} : { project }),
     ...(input.messages[0]
       ? { request: input.messages[0] }
       : options.sessionId === undefined ? {} : input.activeRuns.lastTask(options.sessionId)),
@@ -374,6 +375,7 @@ async function followRun(
     sessionId: () => activeSessionId,
     stop: run.stop,
     ...(input.speakers ? { speakers: input.speakers } : {}),
+    ...(input.handedOver ? { handedOver: true } : {}),
     ...(run.steer ? { steer: run.steer } : {}),
   };
   input.activeRuns.set(input.scope, handle);
@@ -509,6 +511,8 @@ async function followRun(
       await presenter.discard();
       return { outcome: 'error', resumeFailed: true };
     }
+    const ended = watchdog.expired ? 'failed' : outcomeOf(outcome);
+    if (ended !== 'interrupted') handle.outcome = ended;
     if (outcome === 'error') log.fail('run-flow', new Error(failure ?? 'run failed'), { scope: input.scope, runId });
     await checkpoint('finalizing');
     await presenter.finish(outcome, outcome === 'idle_timeout'

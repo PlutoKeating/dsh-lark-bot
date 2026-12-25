@@ -70,8 +70,8 @@ export function buildApprovalHandler(
           : {}),
       };
     }
-    // These follow the policy themselves, command by command.
-    if (payload.toolName === 'lark_settings' || payload.toolName === 'lark_configure') {
+    // The first two follow the policy themselves, command by command; a new task takes it along.
+    if (['lark_settings', 'lark_configure', 'lark_start_task'].includes(payload.toolName)) {
       return { ok: true, outcome: 'allowed-once' };
     }
     if (policy === 'allow' || policy === 'bypass') return { ok: true, outcome: 'allowed-once' };

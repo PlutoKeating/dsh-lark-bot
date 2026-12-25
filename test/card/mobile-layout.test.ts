@@ -12,6 +12,7 @@ import { renderPlanApprovalCard } from '../../src/card/plan-approval-card.js';
 import { renderProcessCard } from '../../src/card/process-card.js';
 import { renderQuestionCard } from '../../src/card/question-card.js';
 import { renderSecretCard } from '../../src/card/secret-card.js';
+import { renderProjectChoiceCard, renderProjectOpenedCard, renderProjectWelcomeCard } from '../../src/card/project-card.js';
 import { renderStatusCard } from '../../src/card/status-card.js';
 import { renderUpdateCard } from '../../src/card/update-card.js';
 
@@ -26,12 +27,17 @@ const provider = (id: string, models: number) => ({
 const options = (count: number) => Array.from({ length: count }, (_, index) => ({ label: `o${index}`, value: `o${index}` }));
 
 const task = { cwd: '/work/shop', doing: 'd', request: 'r', lastSaid: 's' };
+const project = { chatId: 'oc_project', name: 'shop', cwd: '/work/shop', members: ['ou_owner'], lastOpened: 1 };
 const cards: Record<string, object> = {
+  'project opened': renderProjectOpenedCard(project, 'https://example.test', 'ou_other'),
+  'project opened, bot kept out': renderProjectOpenedCard(project, 'https://example.test', 'ou_admin', 'oc_scope'),
+  'project welcome': renderProjectWelcomeCard(project, { noAt: false, complete: false, url: 'https://example.test' }),
+  'project choice': renderProjectChoiceCard('shop', [project, { name: 'shop', cwd: '/old/shop' }], 'oc'),
   ...Object.fromEntries(CONSOLE_PAGES.flatMap((page) => [0, 2].map((running) => [`console ${page} ${running}`, renderConsoleCard({
     page, scope: 'oc', group: true, cwd: '/home/me/app', model: 'p/m', running,
     permission: { current: 'allow', inherits: false, global: 'ask' }, busyMode: 'steer', executionMode: 'balanced',
     density: 'standard', notifications: 'off', language: 'zh', isolation: 'topic', concurrency: 6, timeoutMinutes: 5,
-    workspaces: [{ name: 'web', cwd: '/web' }], roles: [{ id: 'r', name: 'R' }], role: 'R',
+    projects: [{ name: 'web', cwd: '/web' }], roles: [{ id: 'r', name: 'R' }], role: 'R',
   })]))),
   process: renderProcessCard({
     steps: [{ id: '1', name: 'bash', input: { command: 'pnpm test' }, status: 'running' }],

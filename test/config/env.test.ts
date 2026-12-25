@@ -17,7 +17,6 @@ describe('loadRuntimeEnv', () => {
     expect(env.runTimeoutMs).toBe(300_000);
     expect(env.stopGraceMs).toBe(5_000);
     expect(env.groupNoAt).toBe(false);
-    expect(env.groupPollMs).toBe(3_000);
     expect(env.botHandoffMax).toBe(6);
     expect(env.notificationDefault).toBe('off');
     expect(env.permissionDefault).toBe('ask');
@@ -90,16 +89,8 @@ describe('loadRuntimeEnv', () => {
     expect(env.heartbeatMs).toBe(10_000);
   });
 
-  it('parses group no-at polling settings and rejects unsafe intervals', () => {
-    const env = loadRuntimeEnv({
-      DSH_LARK_GROUP_NO_AT: 'true',
-      DSH_LARK_GROUP_POLL_MS: '5000',
-    });
-    expect(env.groupNoAt).toBe(true);
-    expect(env.groupPollMs).toBe(5_000);
-    expect(() => loadRuntimeEnv({ DSH_LARK_GROUP_POLL_MS: '999' })).toThrow(
-      /DSH_LARK_GROUP_POLL_MS/,
-    );
+  it('listens without a mention outside project groups only on request', () => {
+    expect(loadRuntimeEnv({ DSH_LARK_GROUP_NO_AT: 'true' }).groupNoAt).toBe(true);
   });
 
   it('parses the trusted bot handoff limit and rejects an unsafe value', () => {

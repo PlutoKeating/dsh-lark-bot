@@ -1,6 +1,6 @@
 import { CONSOLE_PAGES, renderConsoleCard, type ConsoleCardInput, type ConsolePage } from '../card/console-card.js';
 import { log } from '../core/logger.js';
-import { tryHandleCommand, type CommandContext } from './index.js';
+import { isCommand, tryHandleCommand, type CommandContext } from './index.js';
 
 /** Plain words that open the console, so nobody has to know a command. */
 const CONSOLE_WORDS = new Set(['菜单', '控制台', '设置', 'menu', 'console', 'settings']);
@@ -14,6 +14,13 @@ export async function consoleSettings(ctx: CommandContext): Promise<Omit<Console
   const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
   const timeoutMs = ctx.runPolicies.get(ctx.scope) ?? ctx.defaultRunTimeoutMs;
   const role = ctx.roleStore.roleForScope(ctx.scope);
+  const { activities, projects, senderId: person } = ctx;
+  const overview = async (): Promise<ConsoleCardInput['overview']> => {
+    if (ctx.chatMode !== 'p2p' || !person || !activities || !projects) return undefined;
+    await projects.checkMembers(activities.of(person).map(({ project }) => project.chatId));
+    return activities.of(person).map((entry) => ({ ...entry, url: projects.linkTo(entry.project.chatId) }));
+  };
+  const entries = await overview();
   return {
     scope: ctx.scope,
     group: ctx.chatMode !== 'p2p',
@@ -33,9 +40,10 @@ export async function consoleSettings(ctx: CommandContext): Promise<Omit<Console
     isolation: ctx.isolationStore?.get(ctx.chatId) ?? 'topic',
     concurrency: ctx.concurrencyStore.get(ctx.scope) ?? ctx.defaultScopeConcurrency,
     timeoutMinutes: Math.round(timeoutMs / 60_000),
-    workspaces: ctx.workspaces.listIndex().map(({ name, cwd: path }) => ({ name, cwd: path })),
+    projects: ctx.workspaces.knownProjects(),
     roles: ctx.roleStore.list().map(({ id, name }) => ({ id, name })),
     ...(role ? { role: role.name } : {}),
+    ...(entries ? { overview: entries } : {}),
   };
 }
 
@@ -45,7 +53,21 @@ export async function consoleCard(ctx: CommandContext, page: ConsolePage = 'home
 
 export async function handleMenu(args: string, ctx: CommandContext): Promise<void> {
   const page = CONSOLE_PAGES.find((candidate) => candidate === args.trim()) ?? 'home';
-  await ctx.channel.sendCard(ctx.chatId, await consoleCard(ctx, page), { replyTo: ctx.messageId });
+  await showPage(ctx, page, async (card) => ctx.channel.sendCard(ctx.chatId, card, { replyTo: ctx.messageId }));
+}
+
+/** The first page in a private chat is the overview, which stays true after it was shown. */
+async function showPage(
+  ctx: CommandContext,
+  page: ConsolePage,
+  show: (card: object) => Promise<string | undefined>,
+): Promise<void> {
+  const draw = async (): Promise<string | undefined> => show(await consoleCard(ctx, page));
+  if (page === 'home' && ctx.chatMode === 'p2p' && ctx.senderId && ctx.overview) {
+    await ctx.overview.open(ctx.chatId, ctx.senderId, draw);
+  } else {
+    await draw();
+  }
 }
 
 /** Feishu reports a card action as failed after three seconds. */
@@ -71,8 +93,17 @@ export async function handleConsoleAction(
     );
   }
   const page = CONSOLE_PAGES.find((candidate) => candidate === action.page);
+  if (typeof action.line === 'string' ? !isCommand(action.line) : page === undefined) {
+    const zh = '这张卡片是旧版的，请重新发「菜单」';
+    return { toast: { type: 'info', content: zh, i18n: { zh_cn: zh, en_us: 'This card is from an older version. Send “menu” for a new one.' } } };
+  }
   const refresh = async (): Promise<void> => {
-    if (page !== undefined) await ctx.channel.updateCard(ctx.messageId, await consoleCard(ctx, page));
+    if (page === undefined) return;
+    if (page !== 'home') ctx.overview?.leave(ctx.messageId);
+    await showPage(ctx, page, async (card) => {
+      await ctx.channel.updateCard(ctx.messageId, card);
+      return ctx.messageId;
+    });
   };
   if (typeof action.line === 'string') {
     const line = [action.line, argument?.replaceAll(/\s+/gu, ' ').trim()].filter(Boolean).join(' ');

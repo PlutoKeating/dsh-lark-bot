@@ -19,6 +19,8 @@ export class ApprovalRegistry {
   private readonly pending = new Map<string, PendingApproval>();
   private readonly settledListeners = new Map<string, Set<(sessionId: string | undefined) => void>>();
   private readonly toolCalls = new Map<string, unknown>();
+  /** Told whenever a request starts or stops waiting. */
+  onChange: () => void = () => {};
 
   register(
     scope: string,
@@ -32,6 +34,7 @@ export class ApprovalRegistry {
     if (existing) return Promise.resolve('cancelled');
     return new Promise<ApprovalOutcome>((resolve) => {
       this.pending.set(key, { scope, request, sessionId, resolve, settled: false, onDecided });
+      this.onChange();
     });
   }
 
@@ -115,7 +118,12 @@ export class ApprovalRegistry {
     }
   }
 
+  waitingScopes(): string[] {
+    return [...this.pending.values()].map(({ scope }) => scope);
+  }
+
   private notifySettled(scope: string, sessionId: string | undefined): void {
+    this.onChange();
     for (const listener of this.settledListeners.get(scope) ?? []) listener(sessionId);
   }
 }
