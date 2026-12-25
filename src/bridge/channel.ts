@@ -119,7 +119,7 @@ export interface StartChannelDeps {
   /** Fan-out registry backed by `notificationChannels` (issue #113). */
   notificationSinks?: OutboundSinkRegistry;
   /** Route reconnect / crash / heartbeat fault classes to outbound sinks. */
-  faultNotifier?: (scope: string, title: { zh: string; en: string }, detail?: string) => Promise<void>;
+  faultNotifier?: (scope: string, title: { zh: string; en: string }) => Promise<void>;
   replyPolicies?: ReplyPolicyStore;
   executionModes?: ExecutionModeStore;
   languagePolicies?: LanguagePolicyStore;
@@ -252,16 +252,6 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     commandChannel,
     deps.scopeDirectory,
     Date.now,
-    deps.jobs
-      ? (scope) => {
-          const cwd = deps.workspaces.cwdFor(scope) ?? deps.defaultWorkspace;
-          const counts = deps.jobs!.counts(scope, cwd);
-          return {
-            zhCn: `账本对账：queued ${counts.queued} · running ${counts.running} · interrupted ${counts.interrupted} · failed ${counts.failed}；详情见 \`/jobs\`。`,
-            enUs: `Ledger reconciliation: queued ${counts.queued} · running ${counts.running} · interrupted ${counts.interrupted} · failed ${counts.failed}; use \`/jobs\` for details.`,
-          };
-        }
-      : undefined,
     deps.faultNotifier,
   );
   const isolationStore = deps.isolationStore ?? EMPTY_ISOLATION_STORE;
@@ -580,8 +570,8 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           await commandChannel.sendMarkdown(
             msg.chatId,
             bilingualMarkdown(
-              `⚠️ 消息 \`${msg.messageId}\` 未能写入持久任务账本，因此没有接收或执行。请检查本机存储后重新发送；本次不会在后台悄悄运行。`,
-              `⚠️ Message \`${msg.messageId}\` could not be written to the durable job ledger, so it was not accepted or executed. Check local storage and resend it; this attempt will not run silently in the background.`,
+              '⚠️ 这条消息没有收下，也不会执行：电脑上存不了任务记录，可能是磁盘满了。处理好后请再发一次。',
+              '⚠️ This message was not accepted and will not run: the computer could not save the task record, perhaps because the disk is full. Fix that, then send it again.',
             ),
             { replyTo: msg.messageId, ...(msg.threadId ? { threadId: msg.threadId } : {}) },
           ).catch((noticeError) => log.fail('job-ledger', noticeError, {

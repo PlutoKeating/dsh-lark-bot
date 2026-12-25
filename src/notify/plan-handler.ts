@@ -1,4 +1,5 @@
 import type { PlanApprovalRegistry, PlanDecision } from '../bot/plan-approvals.js';
+import type { RunningTasks } from '../bot/running-tasks.js';
 import type { PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
@@ -11,6 +12,10 @@ import { redactEmails, redactSecrets } from '../config/security.js';
 export interface PlanPayload {
   token: string;
   sessionId: string;
+  /** What the plan achieves, in one line. */
+  task: string;
+  /** What will change and the main risk; all the decision card shows of the plan. */
+  summary: string;
   plan: string;
 }
 
@@ -26,6 +31,7 @@ export interface PlanHandlerDeps {
   sessions: SessionStore;
   scopeDirectory: ScopeDirectory;
   plans: PlanApprovalRegistry;
+  tasks: Pick<RunningTasks, 'describe'>;
   permissionPolicies?: PermissionPolicyStore;
   channel: {
     sendMarkdown(chatId: string, markdown: string, options?: SendOptions): Promise<void>;
@@ -41,6 +47,7 @@ export function buildPlanHandler(
   return async (payload, signal) => {
     const scope = deps.sessions.scopeForSession(payload.sessionId);
     if (!scope) return { ok: false, error: `unknown session: ${payload.sessionId}` };
+    const task = deps.tasks.describe(payload.sessionId, payload.task);
     if (deps.permissionPolicies?.get(scope) === 'bypass') {
       return {
         ok: true,
@@ -77,11 +84,11 @@ export function buildPlanHandler(
       }
       cardMessageId = await deps.channel.sendCard(
         destination.chatId,
-        renderPlanApprovalCard({ id: registered.id, actionScope: scope }),
+        renderPlanApprovalCard({ id: registered.id, task, summary: redactEmails(payload.summary), actionScope: scope }),
         options,
       );
       const result = await registered.promise;
-      await settleCard(deps.channel, cardMessageId, planSettledText(result));
+      await settleCard(deps.channel, cardMessageId, planSettledText(result, payload.task));
       if (!result) {
         return { ok: false, error: 'plan approval cancelled' };
       }

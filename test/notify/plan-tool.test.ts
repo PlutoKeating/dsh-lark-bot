@@ -30,7 +30,7 @@ describe('lark_request_plan_approval tool', () => {
     if (!tool) throw new Error('tool missing');
 
     await expect(tool.execute(
-      { plan: '1. inspect\n2. edit' },
+      { task: 'T', summary: 'S', plan: '1. inspect\n2. edit' },
       { agent: { session: { id: 'session-1' } } } as never,
     )).resolves.toEqual({ resolved: true, decision: 'approved', feedback: 'ship it' });
     expect(fetchMock).toHaveBeenCalledWith(
@@ -40,7 +40,7 @@ describe('lark_request_plan_approval tool', () => {
         body: JSON.stringify({
           token: 'secret',
           sessionId: 'session-1',
-          plan: '1. inspect\n2. edit',
+          task: 'T', summary: 'S', plan: '1. inspect\n2. edit',
         }),
       }),
     );
@@ -55,7 +55,7 @@ describe('lark_request_plan_approval tool', () => {
       endpoint: 'http://127.0.0.1:1234/plan',
       token: 'secret',
     });
-    await expect(definitions[0]!.execute({ plan: 'Plan' }, {} as never)).rejects.toThrow(
+    await expect(definitions[0]!.execute({ task: 'T', summary: 'S', plan: 'Plan' }, {} as never)).rejects.toThrow(
       'active session',
     );
   });
@@ -73,7 +73,7 @@ describe('lark_request_plan_approval tool', () => {
     } as never, { endpoint: 'http://127.0.0.1/plan', token: 'secret' });
 
     await expect(definitions[0]!.execute(
-      { plan: 'Plan' },
+      { task: 'T', summary: 'S', plan: 'Plan' },
       { agent: { session: { id: 'session-1' } } } as never,
     )).rejects.toThrow('message audit rejected');
   });
@@ -112,7 +112,7 @@ describe('lark_request_plan_approval tool', () => {
       kind: 'deny',
       reason: expect.stringContaining('[policy-denial layer=plan-gate]'),
     });
-    await definitions[0]!.execute({ plan: 'Edit a.ts' }, { agent } as never);
+    await definitions[0]!.execute({ task: 'T', summary: 'S', plan: 'Edit a.ts' }, { agent } as never);
     await expect(preExecute(edit, allow)).resolves.toEqual({ kind: 'allow' });
     await expect(preExecute(edit, allow)).resolves.toMatchObject({ kind: 'deny' });
 

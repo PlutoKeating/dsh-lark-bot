@@ -74,6 +74,7 @@ import type { SecretTargetType } from '../secret/registry.js';
 import { handleMenu } from './console.js';
 import { assertCommandCatalogMatches, renderCommandHelp } from './catalog.js';
 import type { NativeCommandResult } from '../adapters/types.js';
+import { taskOf } from '../bot/running-tasks.js';
 import { renderRestartCard } from '../card/restart-card.js';
 import type { ChannelRestart } from '../service/channel-restart.js';
 import { handleCompact, handleGoal } from './native.js';
@@ -600,11 +601,15 @@ async function handleRestart(args: string, ctx: CommandContext): Promise<void> {
     await ctx.restarts.start({ chatId: ctx.chatId, messageId: ctx.messageId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}) });
     return;
   }
+  const runs = ctx.activeRuns.entries();
+  // A group must not read what somebody asked for in another chat.
+  const visible = ctx.chatMode === 'p2p' ? runs : runs.filter(([scope]) => scope === ctx.scope);
   await ctx.channel.sendCard(ctx.chatId, renderRestartCard({
     scope: ctx.scope,
     actorId: ctx.senderId,
     offerId: ctx.restarts.offer(ctx.scope, ctx.senderId),
-    running: ctx.activeRuns.entries().length,
+    running: visible.map(([, run]) => taskOf(run)),
+    elsewhere: runs.length - visible.length,
   }), {
     ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
     replyTo: ctx.messageId,
@@ -1044,6 +1049,7 @@ async function handleAsk(args: string, ctx: CommandContext): Promise<void> {
     },
   })({
     kind: 'text',
+    task: { cwd },
     question,
     id: '',
   });

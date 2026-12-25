@@ -29,13 +29,16 @@ function message(messageId: string, threadId?: string): DurableQueuedMessage {
   };
 }
 
+const recordUnanswered = vi.fn();
+const sessions = { recordUnanswered };
+
 describe('recoverDurableJobs', () => {
   it('replays queued messages and requires explicit retry for interrupted work', async () => {
     const jobs = new JobLedger(':memory:');
     await jobs.enqueue(message('queued', 'thread-a'));
     await jobs.enqueue(message('running'));
     await jobs.markRunning(['running'], 'run-a');
-    await jobs.checkpoint(['running'], { stage: 'tool', detail: 'bash' });
+    await jobs.checkpoint(['running'], { stage: 'tool', detail: 'bash', nativeSessionId: 's' });
     const push = vi.fn();
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
 
@@ -44,7 +47,7 @@ describe('recoverDurableJobs', () => {
     // Simulate a live event arriving after the channel connects. It is not in
     // the frozen recovery plan and must be queued only by the live handler.
     await jobs.enqueue(message('live'));
-    const summary = await recoverDurableJobs(plan, jobs, { push }, { sendMarkdown });
+    const summary = await recoverDurableJobs(plan, jobs, { push }, { sendMarkdown }, sessions);
 
     expect(summary).toEqual({ queued: 1, interrupted: 1 });
     expect(push).toHaveBeenCalledOnce();
@@ -53,14 +56,16 @@ describe('recoverDurableJobs', () => {
     }));
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringContaining('queued'),
+      expect.stringMatching(/repo-a[\s\S]*message queued/),
       { replyTo: 'queued', threadId: 'thread-a' },
     );
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringMatching(/running[\s\S]*jobs retry running/),
+      expect.stringMatching(/repo-a[\s\S]*message running[\s\S]*「继续」/),
       { replyTo: 'running' },
     );
+    // A session that dsh cannot resume still knows what "continue" refers to.
+    expect(recordUnanswered).toHaveBeenCalledWith('chat-a', '/repo-a', 'message running');
     expect(jobs.get('running', 'chat-a', '/repo-a')?.state).toBe('interrupted');
     expect(jobs.get('live', 'chat-a', '/repo-a')?.state).toBe('queued');
   });
@@ -69,17 +74,19 @@ describe('recoverDurableJobs', () => {
     const jobs = new JobLedger(':memory:');
     await jobs.enqueue(message('running'));
     await jobs.markRunning(['running'], 'run-a');
+    // The session has a name before the agent has read anything.
+    await jobs.checkpoint(['running'], { stage: 'starting', nativeSessionId: 's' });
 
     await prepareDurableJobRecovery(jobs);
     expect(jobs.get('running', 'chat-a', '/repo-a')?.state).toBe('running');
 
     const nextPlan = await prepareDurableJobRecovery(jobs);
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
-    await recoverDurableJobs(nextPlan, jobs, { push: vi.fn() }, { sendMarkdown });
+    await recoverDurableJobs(nextPlan, jobs, { push: vi.fn() }, { sendMarkdown }, sessions);
 
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringContaining('jobs retry running'),
+      expect.stringMatching(/message running[\s\S]*再发一次/),
       { replyTo: 'running' },
     );
     expect(jobs.pendingRecoveryNotices()).toEqual([]);
@@ -92,12 +99,12 @@ describe('recoverDurableJobs', () => {
     const plan = await prepareDurableJobRecovery(jobs);
     const sendMarkdown = vi.fn().mockRejectedValueOnce(new Error('offline'));
 
-    await recoverDurableJobs(plan, jobs, { push: vi.fn() }, { sendMarkdown });
+    await recoverDurableJobs(plan, jobs, { push: vi.fn() }, { sendMarkdown }, sessions);
     expect(jobs.pendingRecoveryNotices()).toHaveLength(1);
 
     const retryPlan = await prepareDurableJobRecovery(jobs);
     sendMarkdown.mockResolvedValueOnce(undefined);
-    await recoverDurableJobs(retryPlan, jobs, { push: vi.fn() }, { sendMarkdown });
+    await recoverDurableJobs(retryPlan, jobs, { push: vi.fn() }, { sendMarkdown }, sessions);
     expect(sendMarkdown).toHaveBeenCalledTimes(2);
     expect(jobs.pendingRecoveryNotices()).toEqual([]);
   });
@@ -124,7 +131,7 @@ describe('recoverDurableJobs', () => {
     );
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringMatching(/尚未执行[\s\S]*jobs retry m1/),
+      expect.stringMatching(/没有执行[\s\S]*再发一次/),
       { replyTo: 'm1' },
     );
   });
@@ -145,7 +152,7 @@ describe('recoverDurableJobs', () => {
     expect(result).toBe(false);
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringMatching(/仍为 queued[\s\S]*重启 bridge/),
+      expect.stringMatching(/还没有执行[\s\S]*不用再发/),
       { replyTo: 'm1', threadId: 'thread-a' },
     );
   });
@@ -163,7 +170,7 @@ describe('recoverDurableJobs', () => {
     expect(persisted).toBe(false);
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringMatching(/终态落盘失败[\s\S]*jobs show m1/),
+      expect.stringMatching(/已经结束[\s\S]*不用理会/),
       { replyTo: 'm1', threadId: 'thread-a' },
     );
   });

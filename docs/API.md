@@ -676,6 +676,9 @@ usage 可用性：SDK 提供每次模型调用的 input/output/cache 计数。
 - `src/bot/density-store.ts`：per-scope 卡片密度覆盖；`/density` 命令读写。
 - `src/bot/approvals.ts`：`ApprovalRegistry`，pending 审批按 immutable scope + owner session +
   request id 注册；单卡失败、run 结束与 callback abort 只取消对应 id/session。
+- `src/card/task-context.ts`：`TaskContext`（项目目录、agent 说正在做的事、用户原话、agent 最近一句话），各卡片与通知按需取用。
+- `src/bot/running-tasks.ts`：`RunningTasks.of(sessionId)` 从进行中的 run 取 `TaskContext`；`describe()` 记下 agent 在提问或计划里
+  报的任务，同一 run 之后的审批卡沿用。
 - `src/bot/questions.ts`：`QuestionRegistry`，`/ask` / `lark_ask_user` 问答卡注册、card messageId 反向索引与答案结算；runtime 问题携带 sessionId，完成/失败只清理所属 session 或单个 id。
 - `src/bot/plan-approvals.ts`：`PlanApprovalRegistry`，计划门禁按 immutable scope + session 注册、决策与精确取消；
   `answerLatest(scope, text)` 用聊天文字结算最近的计划，批准词算批准，其余算修改意见。
@@ -950,8 +953,8 @@ topic/group scope，避免无人能操作 bot-owned 审批/问答卡。
 用户直接回复该卡输入文字后把答案返回；topic 卡使用 scope directory 保存的最近入站 messageId
 作为 `replyTo` anchor，确保卡片实际创建在原 thread 内
 给 runtime。`src/notify/ask-tool.ts` 是 cordis 插件（`dsh-lark-bot/ask`，
-`inject: ['tools']`）：注册 dsh 工具 `lark_ask_user`（`question` / `kind` /
-`options` / `header`，`timeoutMs` 10 分钟），执行时以 `exec.agent.session.id`
+`inject: ['tools']`）：注册 dsh 工具 `lark_ask_user`（必填 `task` / `background` / `question`，可选 `kind` /
+`options`，`timeoutMs` 10 分钟），执行时以 `exec.agent.session.id`
 定位会话并 POST 到 `DSH_LARK_ASK_URL` 阻塞等待答案；答案作为普通工具结果
 回到 agent 循环。问答卡按 native session 归属；等待期间仅暂停所属 run 的超时看门狗，run 结束
 调用 `settleSession`，单卡发送失败或 callback 断开调用 `cancel(scope,id)`，不会取消同 scope 的并发问题；用户答完卡后重新计时。
@@ -967,7 +970,7 @@ Node/Undici 默认 300 秒响应头或响应体空闲超时，现有 `response.j
 `PlanApprovalRegistry` + `renderPlanApprovalCard` 等待批准 / 继续规划和可选 feedback。
 计划出站前依次脱敏 secret 与 email/SSH `user@host` 形状，避免飞书消息审计误判；非取消类交付失败
 会 reject 工具调用，只有所属 run 明确取消才返回正常的 unresolved 结果。
-`src/notify/plan-tool.ts` 注册 `lark_request_plan_approval`（无固定 tool timeout，生命周期服从当前
+`src/notify/plan-tool.ts` 注册 `lark_request_plan_approval`（必填 `task` / `summary` / `plan`，决策卡显示前两项；无固定 tool timeout，生命周期服从当前
 run 的 AbortSignal）；决策作为工具结果返回同一 agent turn。pending plan 与 question 都会暂停 run
 idle watchdog；plan 按 session 计数/结算，callback 断开或 run 结束只取消对应 session，卡片原地变为已取消。
 
@@ -1180,5 +1183,5 @@ CLI：`dsh-lark-bot setup`（默认安装守护，`--no-guardian` 跳过）、
 - `LanguagePolicyStore.get|set|reset|flush`：profile 级 `{ui:'per-viewer', plain, agent}` 策略。
 - `SecretRequestRegistry.register|get|submit|cancel`：10 分钟 owner/scope-bound 一次性请求；submit 在写入前 claim，回执无 value。
 - `SecretTargetManager`：仅允许 `dsh-credential/<validated-ref>` 与 `app-secret/current|<profile>`。
-- localhost `POST /secret` 与 `lark_request_secret({target, reference, purpose?})`：用 sessionId 路由 scope，管理员授权后等待安全表单；响应仅含配置状态。
+- localhost `POST /secret` 与 `lark_request_secret({target, reference, purpose})`：用 sessionId 路由 scope，管理员授权后等待安全表单；响应仅含配置状态。
 - `/secret …`、`/language …` 与 `/key set <ref>` 是人工入口；普通聊天和 provider `--api-key` 不接受值。

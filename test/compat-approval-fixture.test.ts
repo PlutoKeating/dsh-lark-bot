@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
+import { ActiveRuns } from '../src/bot/active-runs.js';
+import { RunningTasks } from '../src/bot/running-tasks.js';
 import { ApprovalRegistry } from '../src/bot/approvals.js';
 import type { PermissionPolicyStore } from '../src/bot/permission-policy-store.js';
 import { ScopeDirectory } from '../src/bridge/scope-directory.js';
@@ -15,6 +17,7 @@ function productionApprovalHandler() {
   scopeDirectory.register('compat-scope', 'compat-chat', undefined);
   return buildApprovalHandler({
     sessions,
+    tasks: new RunningTasks(new ActiveRuns(), sessions),
     scopeDirectory,
     approvals: new ApprovalRegistry(),
     channel: { ...channelStubs(), sendCard: vi.fn() },

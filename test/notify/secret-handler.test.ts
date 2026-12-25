@@ -14,6 +14,7 @@ function harness(actor: string | undefined, admin = true) {
   const handler = buildSecretHandler({
     sessions: { scopeForSession: () => 'chat-a' } as never,
     scopes: { resolve: () => ({ chatId: 'chat-a', threadId: undefined, messageId: 'message-0' }) } as never,
+    tasks: { of: () => ({ cwd: '/work/shop' }) },
     requests, actorForSession: () => actor, isAdmin: () => admin, sendCard,
   });
   return { handler, set, sendCard };
@@ -22,7 +23,7 @@ function harness(actor: string | undefined, admin = true) {
 describe('secret callback handler', () => {
   it('requires the current session actor to be an administrator', async () => {
     const { handler, sendCard } = harness('ou_member', false);
-    await expect(handler({ token: 't', sessionId: 's', target: 'dsh-credential', reference: 'KEY' })).resolves.toEqual({ ok: false, error: 'administrator required' });
+    await expect(handler({ token: 't', sessionId: 's', target: 'dsh-credential', reference: 'KEY', purpose: 'auth' })).resolves.toEqual({ ok: false, error: 'administrator required' });
     expect(sendCard).not.toHaveBeenCalled();
   });
 

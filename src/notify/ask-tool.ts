@@ -36,14 +36,28 @@ export function apply(ctx: Context, config: Config = {}) {
   (ctx as ToolPluginContext).tools.register({
       name: 'lark_ask_user',
       description:
-        'Ask the user a question through a Feishu/Lark card when you need a decision, confirmation, or missing information before proceeding. The tool blocks until the user answers. Use it sparingly and only for choices or facts only the user can provide; resolve everything discoverable by inspection yourself first.',
+        'Ask the user a question through a Feishu/Lark card when you need a decision, confirmation, or missing information before proceeding. The tool blocks until the user answers. Use it sparingly and only for choices or facts only the user can provide; resolve everything discoverable by inspection yourself first. The user follows several projects and may read only this card, hours later, without remembering this conversation: the card has to be enough to decide.',
       timeoutMs: ASK_TOOL_TIMEOUT_MS,
       parameters: {
         type: 'object',
         additionalProperties: false,
-        required: ['question'],
+        required: ['task', 'background', 'question'],
         properties: {
-          question: { type: 'string', minLength: 1, description: 'The question to ask the user.' },
+          task: {
+            type: 'string',
+            minLength: 1,
+            description: 'What you are working on, in one short line in the user’s language, e.g. "Fix the login page that logs people out". Name the goal, not the current step. The card shows the project itself.',
+          },
+          background: {
+            type: 'string',
+            minLength: 1,
+            description: 'What came up that makes this question necessary, in one to three plain sentences: what you found or did, and what hangs on the answer. Explain names and terms the user has not used.',
+          },
+          question: {
+            type: 'string',
+            minLength: 1,
+            description: 'The one decision or fact you need. No "as above" or "this approach". When you recommend an option, say which and why.',
+          },
           kind: {
             type: 'string',
             enum: ['single', 'multi', 'text'],
@@ -53,9 +67,8 @@ export function apply(ctx: Context, config: Config = {}) {
           options: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Choices for single / multi questions.',
+            description: 'Choices for single / multi questions. Each says what happens when it is picked, in a few words.',
           },
-          header: { type: 'string', description: 'Optional short heading shown above the question.' },
         },
       },
       output: {
@@ -89,13 +102,14 @@ export function apply(ctx: Context, config: Config = {}) {
       },
       async execute(rawArgs, exec: RawToolExecution | undefined) {
         const args = objectArgs(rawArgs, 'lark_ask_user');
+        const task = requiredString(args, 'task', 'lark_ask_user');
+        const background = requiredString(args, 'background', 'lark_ask_user');
         const question = requiredString(args, 'question', 'lark_ask_user');
         const kindValue = optionalString(args, 'kind', 'lark_ask_user');
         if (kindValue !== undefined && !['single', 'multi', 'text'].includes(kindValue)) {
           throw new Error('lark_ask_user.kind must be single, multi, or text');
         }
         const options = optionalStringArray(args, 'options', 'lark_ask_user');
-        const header = optionalString(args, 'header', 'lark_ask_user');
         // The callback endpoint/token may be configured by the patch row or
         // injected at runtime: the bridge process sets the env vars when its
         // notify server starts, so read them lazily at execute time.
@@ -119,10 +133,11 @@ export function apply(ctx: Context, config: Config = {}) {
           body: JSON.stringify({
             token,
             sessionId,
+            task,
+            background,
             question,
             kind,
             ...(options && options.length > 0 ? { options } : {}),
-            ...(header === undefined ? {} : { header }),
           }),
           ...(exec?.signal === undefined ? {} : { signal: exec.signal }),
         });

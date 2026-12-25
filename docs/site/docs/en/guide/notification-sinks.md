@@ -77,6 +77,8 @@ After adding a channel, send this in each conversation you want to forward:
 
 After `sinks=`, list the `--id` values you chose, separated by commas. Notices also go to Feishu or Lark and mention you there.
 
+Each notice names the project and quotes a short part of the request and the result, so you need not look up the chat.
+
 To receive only some notices, add `events=`:
 
 ```text

@@ -7,7 +7,7 @@ import { PlanApprovalRegistry } from '../../src/bot/plan-approvals.js';
 
 function setup() {
   const activeRuns = new ActiveRuns();
-  activeRuns.set('a', { runId: 'r', sessionId: () => 'session-a', stop: async () => {} });
+  activeRuns.set('a', { runId: 'r', workspaceCwd: '/w', sessionId: () => 'session-a', stop: async () => {} });
   const approvals = new ApprovalRegistry();
   const plans = new PlanApprovalRegistry();
   const refreshPermissions = vi.fn().mockResolvedValue(undefined);

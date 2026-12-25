@@ -117,7 +117,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    最小消息/routing/workspace 快照再交给 `PendingQueue`，run-flow 只回报 starting/thinking/tool-name/
    responding/finalizing 等安全 checkpoint。启动且出站通道 ready 后自动重放 queued；遗留 running
    在 outbound ready 后转为 interrupted，并通过持久待通知标记投递原 chat/thread；发送失败会跨启动重试，
-   且必须由 `/jobs retry` 显式重跑以避免重复外部副作用。
+   不自动重跑以避免重复外部副作用：用户发「继续」接着做，或用 `/jobs retry` 从头重跑。
    账本按 scope + workspace 查询、终态最多保留 500 条；重连只对账已收妥事件，不能补造平台未投递事件。
    启动恢复集在 channel connect 前冻结，避免 live/replay 双重入队；首次、dispatch receipt 或终态
    落盘失败均向原会话显式告警。dispatch receipt 失败时不执行并明确落 failed/保留 queued；终态失败的

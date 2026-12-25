@@ -83,7 +83,7 @@ export function apply(ctx: Context, config: Config = {}) {
         description: {
           type: 'string',
           minLength: 1,
-          description: 'What changes and why, in one short sentence in the user’s language. It is shown on the approval card.',
+          description: 'What changes, why now, and what the user will notice, in one or two sentences in the user’s language. The approval card shows it to someone who may not remember this conversation.',
         },
       },
     },

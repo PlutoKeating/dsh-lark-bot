@@ -2,6 +2,7 @@ import { questionSettledText, settleCard } from '../card/settled-card.js';
 import { renderQuestionCard, type QuestionCardInput, type QuestionKind } from '../card/question-card.js';
 import { log } from '../core/logger.js';
 import type { QuestionRegistry } from '../bot/questions.js';
+import type { RunningTasks } from '../bot/running-tasks.js';
 import type { SessionStore } from '../session/store.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
@@ -9,10 +10,13 @@ import type { SendOptions } from '../bridge/send-options.js';
 export interface AskPayload {
   token: string;
   sessionId: string;
+  /** The task this belongs to, in one line. */
+  task: string;
+  /** What came up that makes the question necessary. */
+  background: string;
   question: string;
   kind?: QuestionKind;
   options?: string[];
-  header?: string;
 }
 
 export interface AskResult {
@@ -25,6 +29,7 @@ export interface AskHandlerDeps {
   sessions: SessionStore;
   scopeDirectory: ScopeDirectory;
   questions: QuestionRegistry;
+  tasks: Pick<RunningTasks, 'describe'>;
   channel: {
     sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
     updateCard(messageId: string, card: object): Promise<void>;
@@ -53,6 +58,8 @@ export function buildAskHandler(
       payload.kind ?? (payload.options && payload.options.length > 0 ? 'single' : 'text');
     const input: Omit<QuestionCardInput, 'id'> = {
       kind,
+      task: deps.tasks.describe(payload.sessionId, payload.task),
+      background: payload.background,
       question: payload.question,
       ...(payload.options && payload.options.length > 0
         ? { options: payload.options }

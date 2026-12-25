@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { ApprovalOutcome } from '../adapters/types.js';
 import type { ActiveRuns } from '../bot/active-runs.js';
+import type { RunningTasks } from '../bot/running-tasks.js';
 import type { ApprovalRegistry } from '../bot/approvals.js';
 import type { PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
+import type { TaskContext } from '../card/task-context.js';
 import { renderConfigureCard } from '../card/configure-card.js';
 import { configureSettledText, settleCard, type CardUpdater } from '../card/settled-card.js';
 import { describeSettings, runCommandQuietly, settingsGuidance } from '../commands/agent-settings.js';
@@ -34,7 +36,8 @@ export interface ConfigureHandlerDeps {
   approvals: ApprovalRegistry;
   permissionPolicies: Pick<PermissionPolicyStore, 'get'>;
   activeRuns: Pick<ActiveRuns, 'whenEnded'>;
-  onApprovalWaiting?: (scope: string, toolName: string) => () => void;
+  tasks: Pick<RunningTasks, 'of'>;
+  onApprovalWaiting?: (scope: string, toolName: string, task: TaskContext) => () => void;
   /** Whose rights the running turn has: the least trusted person whose messages it works on. */
   actorForSession(sessionId: string): string | undefined;
   commandContext(scope: string, senderId: string | undefined): CommandContext | undefined;
@@ -148,6 +151,7 @@ async function askPerson(
   const destination = deps.scopeDirectory.resolve(scope);
   if (!destination) return { outcome: 'cancelled', error: `unknown scope: ${scope}` };
   if (signal?.aborted) return { outcome: 'cancelled' };
+  const task = deps.tasks.of(sessionId);
   const id = `configure-${randomUUID().replaceAll('-', '')}`;
   let actorId: string | undefined;
   const decided = deps.approvals.register(
@@ -162,12 +166,12 @@ async function askPerson(
   try {
     const messageId = await deps.channel.sendCard(
       destination.chatId,
-      renderConfigureCard({ id, scope, description, commands }),
+      renderConfigureCard({ id, scope, task, description, commands }),
       destination.threadId && destination.messageId
         ? { threadId: destination.threadId, replyTo: destination.messageId }
         : undefined,
     );
-    stopReminder = deps.onApprovalWaiting?.(scope, TOOL);
+    stopReminder = deps.onApprovalWaiting?.(scope, TOOL, task);
     const outcome = await decided;
     await settleCard(deps.channel, messageId, configureSettledText(commands, outcome));
     return { outcome, ...(actorId === undefined ? {} : { actorId }) };

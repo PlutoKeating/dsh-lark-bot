@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ActiveRuns } from '../../src/bot/active-runs.js';
+import { RunningTasks } from '../../src/bot/running-tasks.js';
 import { buildAskHandler } from '../../src/notify/ask-handler.js';
 import { QuestionRegistry } from '../../src/bot/questions.js';
 import { SessionStore } from '../../src/session/store.js';
@@ -14,10 +16,12 @@ describe('buildAskHandler', () => {
     const questions = new QuestionRegistry();
     const sendCard = vi.fn().mockResolvedValue('question-card-message');
 
-    const handler = buildAskHandler({ sessions, scopeDirectory: directory, questions, channel: { ...channelStubs(), sendCard } });
+    const handler = buildAskHandler({ sessions, tasks: new RunningTasks(new ActiveRuns(), sessions), scopeDirectory: directory, questions, channel: { ...channelStubs(), sendCard } });
     const answerPromise = handler({
       token: 't',
       sessionId: 'session-1',
+      task: '修好登录页',
+      background: '两种做法都行',
       question: 'Which plan?',
       kind: 'single',
       options: ['A', 'B'],
@@ -28,6 +32,7 @@ describe('buildAskHandler', () => {
     const card = sendCard.mock.calls[0] as [string, object, unknown];
     expect(card[0]).toBe('oc_group');
     expect(card[2]).toEqual({ threadId: 'oc_thread', replyTo: 'om_anchor' });
+    for (const shown of ['project', '修好登录页', '两种做法都行']) expect(JSON.stringify(card[1])).toContain(shown);
     // Resolve the registered question the way the card submit path does.
     const registered = JSON.stringify(sendCard.mock.calls[0]?.[1] ?? {});
     const cardId = /"id":"([^"]+)"/.exec(registered)?.[1];
@@ -44,13 +49,13 @@ describe('buildAskHandler', () => {
     const sessions = new SessionStore(':memory:');
     const directory = new ScopeDirectory(':memory:');
     const handler = buildAskHandler({
-      sessions,
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions),
       scopeDirectory: directory,
       questions: new QuestionRegistry(),
       channel: { ...channelStubs(), sendCard: vi.fn() },
     });
     await expect(
-      handler({ token: 't', sessionId: 'nope', question: 'Q' }),
+      handler({ token: 't', sessionId: 'nope', task: 'T', background: 'B', question: 'Q' }),
     ).resolves.toEqual({ ok: false, error: 'unknown session: nope' });
   });
 
@@ -62,13 +67,13 @@ describe('buildAskHandler', () => {
     const questions = new QuestionRegistry();
     const sendCard = vi.fn().mockRejectedValue(new Error('send failed'));
     const handler = buildAskHandler({
-      sessions,
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions),
       scopeDirectory: directory,
       questions,
       channel: { ...channelStubs(), sendCard },
     });
     await expect(
-      handler({ token: 't', sessionId: 'session-1', question: 'Q' }),
+      handler({ token: 't', sessionId: 'session-1', task: 'T', background: 'B', question: 'Q' }),
     ).resolves.toEqual({ ok: false, error: 'send failed' });
     expect(questions.pendingCount('chat-a')).toBe(0);
   });
@@ -81,7 +86,7 @@ describe('buildAskHandler', () => {
     const questions = new QuestionRegistry();
     const sendCard = vi.fn().mockResolvedValue('question-card-message');
     const handler = buildAskHandler({
-      sessions,
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions),
       scopeDirectory: directory,
       questions,
       channel: { ...channelStubs(), sendCard },
@@ -89,7 +94,7 @@ describe('buildAskHandler', () => {
     const controller = new AbortController();
 
     const result = handler(
-      { token: 't', sessionId: 'session-1', question: 'Q' },
+      { token: 't', sessionId: 'session-1', task: 'T', background: 'B', question: 'Q' },
       controller.signal,
     );
     await vi.waitFor(() => expect(questions.pendingCount('chat-a')).toBe(1));
@@ -108,13 +113,13 @@ describe('buildAskHandler', () => {
     const first = questions.register('chat-a', { kind: 'text', question: 'Q1' }, 'session-a');
     questions.bindMessage('chat-a', first.id, 'card-a');
     const handler = buildAskHandler({
-      sessions,
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions),
       scopeDirectory: directory,
       questions,
       channel: { ...channelStubs(), sendCard: vi.fn().mockRejectedValue(new Error('send failed')) },
     });
 
-    await handler({ token: 't', sessionId: 'session-b', question: 'Q2' });
+    await handler({ token: 't', sessionId: 'session-b', task: 'T', background: 'B', question: 'Q2' });
 
     expect(questions.pendingForMessage('card-a')?.id).toBe(first.id);
     questions.resolve('chat-a', first.id, 'still active');

@@ -15,10 +15,6 @@ describe('ReconnectNotifier', () => {
       { ...channelStubs(), sendMarkdown },
       directory,
       () => now,
-      () => ({
-        zhCn: '账本：queued 2 · interrupted 1',
-        enUs: 'Ledger: queued 2 · interrupted 1',
-      }),
     );
 
     await notifier.reconnecting();
@@ -34,7 +30,7 @@ describe('ReconnectNotifier', () => {
     expect(sendMarkdown).toHaveBeenNthCalledWith(
       2,
       'chat-new',
-      expect.stringMatching(/4 秒[\s\S]*queued 2/),
+      expect.stringContaining('4 秒'),
       { replyTo: 'anchor-1', threadId: 'thread-1' },
     );
   });

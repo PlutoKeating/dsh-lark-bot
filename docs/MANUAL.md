@@ -331,8 +331,10 @@ npx dsh-lark-bot@latest bot remove reviewer
   `file_name`。文件总是发回当前 native session 对应的原聊天 / 话题，不能指定其他目标。bridge
   仅允许当前 workspace、当前 scope 的实际执行 worktree、当前 scope 归档目录与实例日志目录；
   校验 realpath、拒绝目录 / symlink 越界与不安全文件名，默认单文件上限 20 MiB。
+- 找你的消息都能单独看懂：审批、提问、计划、改设置、填密钥的卡片，以及做完、出错、等待审批的提醒，都写明是哪个项目、
+  在做什么、要你决定什么。项目和你的原话由机器人填，原因和摘要由 agent 写，缺了工具不会发出。
 - agent 侧工具 `lark_ask_user`（问答卡）：agent 需要你拍板、确认或补充信息时，向当前会话弹单选 / 多选 /
-  自由文本问答卡并等待。可以提交卡片，也可以直接打字作答（不必引用卡片，选项外的补充也接受）；同时有多张
+  自由文本问答卡并等待。卡上写明项目、正在做的事和为什么要问。可以提交卡片，也可以直接打字作答（不必引用卡片，选项外的补充也接受）；同时有多张
   问答卡时，直接打字回答最新一张，引用某张卡回复则精确回答那一张。等待期间暂停所属任务的空闲超时。
   dsh 自带的提问也走同样的卡片。与 `/ask`（你主动发结构化问题）方向相反。
 - agent 侧工具 `lark_settings` 与 `lark_configure`（agent 自己改设置）：前者读取当前会话与全局的全部设置、可选的模型 /
@@ -348,7 +350,7 @@ npx dsh-lark-bot@latest bot remove reviewer
 - 继承 dsh 插件：agent 运行在自动生成的 `dsh-lark-sdk` profile。你在其他 dsh profile（例如 `web`）安装的插件、对它们的
   配置，以及 `mcp-manager` 里的 MCP 服务器都会带进来；安装、升级、卸载或改配置后，下一条消息起生效。
   `dsh-lark-bot doctor` 的 `plugin:` 行列出每个插件是否载入，没载入时附 dsh 给出的原因。安全模式不带这些插件。
-- agent 侧工具 `lark_request_plan_approval`（计划门禁）：较大或高风险动作前先发完整计划，再等待批准、
+- agent 侧工具 `lark_request_plan_approval`（计划门禁）：较大或高风险动作前先发完整计划，再用一张带项目和计划摘要的卡片等待批准、
   「开始做，这轮不再问」或修改意见。直接打字同样有效：「可以」「批准」「同意」「好」「开始」「执行」「ok」「yes」等
   算批准，其他文字算修改意见。门禁没有固定截止时间，停止任务时一并取消。
 
@@ -461,7 +463,7 @@ npx dsh-lark-bot@latest guardian uninstall
   不含消息正文/transcript/凭据，并再次脱敏已知敏感值与主目录。群文件对成员可见，优先私聊使用。
 - 普通 agent 消息先原子写入 `jobs.json` 再排队。重启自动恢复 queued；running 转为 interrupted，
   保留最后阶段但不自动重复可能已有副作用的工具。`/jobs show` 对账后可用 `/jobs retry` 显式重跑；
-  重连提示显示当前 workspace 的账本统计，`/status` 显示排队条数。仅已被 bridge 接收并成功落盘的事件受此保证，
+  中断通知写明项目和你的原话，发「继续」接着做；`/status` 显示排队条数。仅已被 bridge 接收并成功落盘的事件受此保证，
   WebSocket 断开期间平台未投递的事件无法恢复。执行前 running receipt 落盘失败时不会启动任务，
   并明确落 failed 或保留 queued；中断通知持久化并在投递失败后跨启动重试。
 - 超出保留窗口的消息自动归档到 `~/.dsh-lark/profiles/<profile>/archives/`：每条归档同时写

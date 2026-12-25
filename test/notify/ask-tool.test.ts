@@ -42,7 +42,7 @@ describe('lark_ask_user tool plugin', () => {
     if (!tool) throw new Error('tool was not registered');
 
     const result = await tool.execute(
-      { question: 'Which approach?', options: ['A', 'B'] },
+      { task: 'T', background: 'B', question: 'Which approach?', options: ['A', 'B'] },
       { agent: { session: { id: 'session-1' } } } as never,
     );
 
@@ -54,6 +54,8 @@ describe('lark_ask_user tool plugin', () => {
         body: JSON.stringify({
           token: 'secret',
           sessionId: 'session-1',
+          task: 'T',
+          background: 'B',
           question: 'Which approach?',
           kind: 'single',
           options: ['A', 'B'],
@@ -74,7 +76,7 @@ describe('lark_ask_user tool plugin', () => {
     if (!tool) throw new Error('tool was not registered');
 
     await tool.execute(
-      { question: 'How many?' },
+      { task: 'T', background: 'B', question: 'How many?' },
       { agent: { session: { id: 'session-2' } } } as never,
     );
     const [, options] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -89,7 +91,7 @@ describe('lark_ask_user tool plugin', () => {
     if (!tool) throw new Error('tool was not registered');
 
     await expect(
-      tool.execute({ question: 'Q' }, {} as never),
+      tool.execute({ task: 'T', background: 'B', question: 'Q' }, {} as never),
     ).rejects.toThrow(/active session/);
   });
 
@@ -104,7 +106,7 @@ describe('lark_ask_user tool plugin', () => {
     if (!tool) throw new Error('tool was not registered');
 
     const result = await tool.execute(
-      { question: 'Q' },
+      { task: 'T', background: 'B', question: 'Q' },
       { agent: { session: { id: 'session-3' } } } as never,
     );
     expect(result).toEqual({ answered: false, error: 'unknown session' });
