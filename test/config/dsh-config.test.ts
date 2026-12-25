@@ -65,7 +65,7 @@ describe('DshProviderManager', () => {
         expect(source).toHaveBeenCalledTimes(2);
         await manager.upsertPiAiProvider(gateway('m'));
         await manager.listProviders();
-        expect(source).toHaveBeenLastCalledWith({ endpoints: { gateway: gatewaySection } }, false);
+        expect(source).toHaveBeenLastCalledWith({ endpoints: expect.objectContaining({ gateway: gatewaySection }) }, false);
         await manager.setCredential('GATEWAY_API_KEY', 'k');
         await manager.listProviders();
         // A process that runs already may still answer with the old key.
@@ -98,6 +98,29 @@ describe('DshProviderManager', () => {
       }, { now: () => now });
     });
 
+    it('starts dsh once, not for every look, while it cannot start', async () => {
+      let now = 0;
+      const source = vi.fn().mockRejectedValue(new Error('crashed'));
+      await withHome(async (_root, manager) => {
+        for (let look = 0; look < 3; look += 1) await manager.listProviders();
+        expect(source).toHaveBeenCalledTimes(1);
+        now = 60_000;
+        await manager.listProviders();
+        expect(source).toHaveBeenCalledTimes(2);
+      }, source, { now: () => now });
+    });
+
+    it('shows the last list when a new one takes too long', async () => {
+      let now = 0;
+      const source = vi.fn().mockResolvedValueOnce(answer(DEEPSEEK)).mockReturnValue(new Promise(() => {}));
+      await withHome(async (_root, manager) => {
+        await manager.listProviders();
+        now = 10 * 60_000;
+        expect((await manager.listProviders())[0]?.models).toHaveLength(2);
+        expect(source).toHaveBeenCalledTimes(2);
+      }, source, { now: () => now });
+    });
+
     it('offers only providers that are not set up yet', async () => {
       await withHome(async (_root, manager) => {
         expect((await manager.availableProviders()).map(({ id }) => id)).toEqual([DEEPSEEK_PROVIDER, 'openai', 'groq']);
@@ -105,7 +128,7 @@ describe('DshProviderManager', () => {
         await manager.connectProvider({ id: 'groq' }, 'GROQ_API_KEY');
         expect((await manager.availableProviders()).map(({ id }) => id)).toEqual(['openai']);
       }, async ({ endpoints }) => ({
-        providers: Object.keys(endpoints).map((id) => ({ id, name: id, models: [{ id: 'm' }] })),
+        providers: Object.keys(endpoints).filter((id) => id !== DEEPSEEK_PROVIDER).map((id) => ({ id, name: id, models: [{ id: 'm' }] })),
         available: [{ id: 'openai', name: 'OpenAI' }, { id: 'groq', name: 'Groq' }],
       }));
     });
@@ -166,18 +189,65 @@ describe('DshProviderManager', () => {
       ));
     });
 
-    it('registers a model with dsh once it is chosen, next to the ones dsh had', async () => {
+    /** dsh that serves what is registered, except for providers it cannot extend. */
+    const registering = (offered: Record<string, string[]>, shipped: Record<string, string[]>, fixed: string[] = []) => {
+      let manager: DshProviderManager;
+      return {
+        use: (next: DshProviderManager) => { manager = next; },
+        source: async () => {
+          const providers = await stored(manager);
+          return answer(...Object.keys(providers).map((id) => {
+            const written = providers[id]!.models as Array<{ id: string }> | undefined;
+            const served = (written?.map((model) => model.id) ?? shipped[id]!)
+              .filter((model) => !fixed.includes(id) || shipped[id]!.includes(model));
+            return { id, name: id, models: [
+              ...served.map((model) => ({ id: model })),
+              ...offered[id]!.filter((model) => !served.includes(model)).map((model) => ({ id: model, unserved: true as const })),
+            ] };
+          }));
+        },
+      };
+    };
+
+    it('registers a model with dsh once an admin chooses it, next to the ones dsh had', async () => {
+      const dsh = registering({ gateway: ['old', 'new'], openai: ['gpt', 'gpt-new'] }, { openai: ['gpt'] });
       await withHome(async (_root, manager) => {
+        dsh.use(manager);
         await manager.upsertPiAiProvider(gateway('old'));
         await manager.connectProvider({ id: 'openai' }, 'OPENAI_API_KEY');
-        for (const model of ['gateway/new', 'gateway/new', 'gateway/old', 'openai/gpt-new']) await manager.useModel(model);
+        await expect(manager.useModel('gateway/new', false)).rejects.toThrow('请管理员先选用一次');
+        for (const model of ['gateway/new', 'gateway/new', 'gateway/old', 'openai/gpt-new']) await manager.useModel(model, true);
+        expect(await manager.useModel('gateway/new', false)).toEqual({ provider: 'gateway', model: 'new' });
         const providers = await stored(manager);
         expect(providers.gateway?.models).toEqual([{ id: 'old' }, { id: 'new' }]);
         expect(providers.openai?.models).toEqual([{ id: 'gpt' }, { id: 'gpt-new' }]);
-      }, async () => answer(
-        { id: 'gateway', name: 'g', models: [{ id: 'old' }, { id: 'new', unserved: true }] },
-        { id: 'openai', name: 'o', models: [{ id: 'gpt' }, { id: 'gpt-new', unserved: true }] },
-      ));
+      }, dsh.source);
+    });
+
+    it('takes a model back that dsh cannot serve, and stops offering such models', async () => {
+      const dsh = registering({ router: ['a', 'new'] }, { router: ['a'] }, ['router']);
+      await withHome(async (_root, manager) => {
+        dsh.use(manager);
+        await manager.connectProvider({ id: 'router' }, 'KEY');
+        await expect(manager.useModel('router/new', true)).rejects.toThrow('dsh 还不能使用 new');
+        expect((await stored(manager)).router).toEqual({ apiKeyEnv: 'KEY' });
+        expect((await manager.listProviders())[0]?.models).toEqual([{ id: 'a' }]);
+      }, dsh.source);
+    });
+
+    it('keeps a bare name on the account when the API was never set up on purpose', async () => {
+      await withHome(async (root, manager) => {
+        await mkdir(join(root, '.dsh'), { recursive: true });
+        await writeFile(join(root, '.dsh', '.credentials.yaml'), stringify({
+          version: 1, refs: { DEEPSEEK_API_KEY: 'k' }, records: { 'deepseek-account-platform/default': { kind: 'oauth' } },
+        }));
+        for (const model of ['deepseek-flash', 'deepseek-v4-pro']) {
+          expect(await manager.resolveRuntimeModelRoute(model)).toEqual({ provider: DEEPSEEK_ACCOUNT_PROVIDER, model });
+        }
+        await manager.upsertPiAiProvider(gateway('deepseek-v4-pro'));
+        await manager.upsertDeepseekProvider({ apiKeyEnv: 'DEEPSEEK_API_KEY' });
+        expect(await manager.resolveRuntimeModelRoute('deepseek-v4-pro')).toEqual({ provider: DEEPSEEK_PROVIDER, model: 'deepseek-v4-pro' });
+      });
     });
 
     it('routes a chosen model for a run without asking anyone', async () => {
@@ -212,6 +282,7 @@ describe('DshProviderManager', () => {
     );
     expect(normalizeBaseUrl('https://gateway.example/v1')).toBe('https://gateway.example/v1');
     expect(() => normalizeBaseUrl('not a url')).toThrow(/不是合法 URL/);
+    expect(() => normalizeBaseUrl('https://user:pass@gateway.example')).toThrow(/不能带账号或密码/);
   });
 
   it('normalizes the deepseek official base URL without forcing /v1', async () => {

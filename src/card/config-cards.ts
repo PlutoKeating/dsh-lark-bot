@@ -76,7 +76,9 @@ export function renderConfigHubCard(input: ConfigHubInput): object {
     .flatMap((provider) => provider.models.map(({ id }) => ({ provider, id })));
   const inUse = ({ provider, id }: (typeof all)[number]) => `${provider.id}/${id}` === input.currentSelection;
   const models = [...all.filter(inUse), ...all.filter((model) => !inUse(model))].slice(0, MAX_LISTED_MODELS);
-  const stale = providers.filter((provider) => provider.stale !== undefined);
+  // An address that never listed its models is as good as it gets.
+  const outdated = providers.flatMap(({ displayName, stale }) =>
+    stale?.since === undefined ? [] : [{ displayName, time: clock(stale.since) }]);
   // Only the provider in use matters here; another one that is not set up is not a problem.
   const unusable = providers.length > 0
     && !providers.some(({ id, models: offered, stale: failed }) => id === current && (offered.length > 0 || failed));
@@ -91,9 +93,9 @@ export function renderConfigHubCard(input: ConfigHubInput): object {
         ...(unusable
           ? [md(zh ? '⚠️ 当前模型用不了，请换一个，或给它的服务商填密钥' : '⚠️ The current model cannot be used; pick another or set its provider’s key')]
           : []),
-        ...stale.map(({ displayName, stale: failed }) => note(failed!.since === undefined
-          ? (zh ? `${displayName} 的模型列表没有拉取到` : `Could not read the models of ${displayName}`)
-          : (zh ? `${displayName} 没有刷新成功，这是 ${clock(failed!.since)} 的列表` : `${displayName} was not refreshed; this list is from ${clock(failed!.since)}`))),
+        ...outdated.map(({ displayName, time }) => note(zh
+          ? `${displayName} 没有刷新成功，这是 ${time} 的列表`
+          : `${displayName} was not refreshed; this list is from ${time}`)),
         ...(models.length > 0
           ? [select({
               placeholder: zh ? '选择模型' : 'Choose a model',
@@ -230,13 +232,13 @@ const CONFIG_COPY: ReadonlyArray<readonly [string, string]> = [
   ['模型列表是空的', 'The model list is empty'],
   ['当前渠道无法打开安全表单', 'A secure form cannot be opened here'],
   ['没有保存过密钥', 'No key is stored'],
+  ['地址里不能带账号或密码，请把密钥填在安全表单里', 'The address must not contain a user name or password; enter the key in the secure form'],
   ['密钥或地址不对，请重新添加；地址本来就不提供列表，在下面继续', 'If the key or address is wrong, add it again; if the address never lists its models, go on below'],
   ['👇 在下面的卡片里填写密钥', '👇 Enter the key in the card below'],
   ['⚠️ 未知的向导流程，已取消。', '⚠️ Unknown wizard flow; cancelled.'],
   ['仅管理员可执行该操作，向导已取消。', 'Only admins can perform this operation; the wizard was cancelled.'],
   ['仅管理员可执行该操作。', 'Only admins can perform this operation.'],
   ['当前环境不支持交互卡片，请用文字命令完成该操作', 'Interactive cards are unavailable here; use the text command instead'],
-  ['管理卡片刷新失败', 'Management card refresh failed'],
   ['操作失败', 'Operation failed'],
   ['该项不能为空', 'This field cannot be empty'],
   ['【确认】', '**Confirm**'],
@@ -270,22 +272,9 @@ const CONFIG_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
   ['Provider：', 'Provider: '],
   ['字段：', 'Field: '],
   ['新值：', 'New value: '],
-  ['协议：', 'Protocol: '],
-  ['ID：', 'ID: '],
-  ['显示名称：', 'Display name: '],
   ['模型：', 'Models: '],
-  ['名称：', 'Name: '],
-  ['凭据引用：', 'Credential reference: '],
-  ['值：**（已隐藏）**', 'Value: **(hidden)**'],
-  ['将写入 dsh 默认模型：', 'Set dsh default model: '],
   ['将删除凭据引用：', 'Remove credential reference: '],
   ['将删除 provider：', 'Remove provider: '],
-  ['（管理卡片刷新失败：', '(Management card refresh failed: '],
-];
-
-const CONFIG_SUFFIX_COPY: ReadonlyArray<readonly [string, string]> = [
-  ['（本次写入值）', ' (value will be stored now)'],
-  ['（未写入值）', ' (value not stored)'],
 ];
 
 const CONFIG_SENTENCES: ReadonlyArray<readonly [RegExp, (first: string, second: string) => string]> = [
@@ -293,7 +282,9 @@ const CONFIG_SENTENCES: ReadonlyArray<readonly [RegExp, (first: string, second: 
   [/^已恢复默认模型 (`.+`)，下一条消息生效。$/u, (model) => `Back to the default model ${model} from the next message.`],
   [/^✅ 默认模型已设为 (`.+`)$/u, (model) => `✅ The default model is now ${model}`],
   [/^✅ 已添加 (\d+) 个模型$/u, (count) => `✅ Added ${count} model(s)`],
-  [/^✅ (.+) 可以用了，共 (\d+) 个模型$/u, (name, count) => `✅ ${name} is ready with ${count} model(s)`],
+  [/^✅ 已添加 (.+)，共 (\d+) 个模型$/u, (name, count) => `✅ Added ${name} with ${count} model(s)`],
+  [/^(.+) 是新模型，请管理员先选用一次$/u, (model) => `${model} is new; ask an admin to choose it once`],
+  [/^dsh 还不能使用 (.+)，请选其他模型$/u, (model) => `dsh cannot use ${model} yet; choose another model`],
   [/^⚠️ 已保存 (.+)，但没有拉取到最新模型：(.+)$/u, (name, reason) => `⚠️ Saved ${name}, but could not read its latest models: ${reason}`],
   [/^⚠️ 没有拉取到模型列表：(.+)$/u, (reason) => `⚠️ Could not read the model list: ${reason}`],
   [/^⚠️ 操作失败：(.+)$/u, (reason) => `⚠️ Operation failed: ${reason}`],
@@ -318,7 +309,5 @@ function translateConfigLine(line: string): string {
   let translated = line;
   const prefix = CONFIG_PREFIX_COPY.find(([zh]) => translated.startsWith(zh));
   if (prefix) translated = `${prefix[1]}${translated.slice(prefix[0].length)}`;
-  const suffix = CONFIG_SUFFIX_COPY.find(([zh]) => translated.endsWith(zh));
-  if (suffix) translated = `${translated.slice(0, -suffix[0].length)}${suffix[1]}`;
   return translated;
 }

@@ -1,8 +1,9 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parse, stringify } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ensureSdkProfile, resolveSdkLaunch } from '../../src/adapters/dsh/sdk-runtime.js';
 import { SdkDshAdapter } from '../../src/adapters/dsh/sdk-adapter.js';
@@ -62,7 +63,10 @@ describe.skipIf(!enabled)('models as dsh reports them (DSH_LARK_E2E=1)', () => {
     expect(of('nokey')).toEqual([]);
     expect(of('deepseek-official')).toEqual([]);
     expect(of('deepseek-account')).toEqual([]);
-    expect(available.map(({ id }) => id)).toContain('openai');
+    const withKey = available.map(({ id }) => id);
+    expect(withKey).toEqual(expect.arrayContaining(['openai', 'anthropic', 'google', 'huggingface', 'openrouter']));
+    expect(withKey).not.toContain('openai-codex');
+    expect(withKey).not.toContain('github-copilot');
 
     offered = ['listed', 'released-today'];
     const later = await adapter.listModels({ endpoints: endpoints() });
@@ -85,11 +89,31 @@ describe.skipIf(!enabled)('models as dsh reports them (DSH_LARK_E2E=1)', () => {
     const connected = await config.connectProvider({ id: 'fresh', baseURL }, 'NEW');
     expect(connected.problem).toBeUndefined();
     expect(connected.models).toEqual([{ id: 'listed' }, { id: 'released-today', unserved: true }]);
-    expect(await config.useModel('fresh/released-today')).toEqual({ provider: 'fresh', model: 'released-today' });
+    expect(await config.useModel('fresh/released-today', true)).toEqual({ provider: 'fresh', model: 'released-today' });
     const served = (await config.listProviders()).find(({ id }) => id === 'fresh');
     expect(served?.models).toEqual([{ id: 'listed' }, { id: 'released-today' }]);
 
     await config.setCredential('NEW', 'wrong');
     expect((await config.connectProvider({ id: 'fresh' }, 'NEW')).problem).toContain('check the API key');
+  }, 120_000);
+
+  it('says when DeepSeek refuses a key, and takes back a model that dsh cannot place', async () => {
+    const config = new DshProviderManager({
+      home: root, catalog: { readsImages: async () => false },
+      listModels: (request, fresh) => adapter.listModels(request, fresh),
+    });
+    const patch = join(root, '.dsh', 'cordis.patch.yml');
+    const rows = parse(await readFile(patch, 'utf8')) as Array<{ id: string; config: { providers: Record<string, unknown> } }>;
+    // OpenRouter's models use more than one protocol, so dsh cannot tell which one a new model needs.
+    const openrouter = { apiKeyEnv: 'GW', baseURL };
+    rows.find(({ id }) => id === 'llm-pi-ai')!.config.providers.openrouter = openrouter;
+    await writeFile(patch, stringify(rows));
+    await expect(config.useModel('openrouter/released-today', true)).rejects.toThrow('dsh 还不能使用');
+    const { providers } = (await config.readSettings())['llm-pi-ai'] as { providers: Record<string, unknown> };
+    expect(providers.openrouter).toEqual(openrouter);
+
+    await config.upsertDeepseekProvider({ baseURL });
+    expect((await config.connectProvider({ id: 'deepseek-official' }, 'BAD')).problem).toContain('check the API key');
+    expect((await config.connectProvider({ id: 'deepseek-official' }, 'GW')).problem).toBeUndefined();
   }, 120_000);
 });

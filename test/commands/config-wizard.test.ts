@@ -151,7 +151,7 @@ describe('config wizard', () => {
         return { providers: [{ id: '', name: '', models: offered }], available: [] };
       }
       return {
-        providers: Object.keys(endpoints).map((id) => ({
+        providers: Object.keys(endpoints).filter((id) => id !== 'deepseek-official').map((id) => ({
           id, name: id, models: good ? offered : [{ id: 'one' }], ...(good ? {} : { error: 'check the API key' }),
         })),
         available: [{ id: 'openai', name: 'OpenAI' }],
@@ -192,8 +192,8 @@ describe('config wizard', () => {
       expect(ctx.requestSecret).toHaveBeenCalledWith('OPENAI_API_KEY');
       expect(ctx.wizards.get('chat-a')).toBeUndefined();
       await enterKey('good');
-      expect(channel.markdowns.at(-1)).toContain('openai 可以用了，共 2 个模型');
-      expect(channel.markdowns.at(-1)).toContain('openai is ready with 2 model(s)');
+      expect(channel.markdowns.at(-1)).toContain('已添加 openai，共 2 个模型');
+      expect(channel.markdowns.at(-1)).toContain('Added openai with 2 model(s)');
       expect(text(lastCard(channel))).toContain('openai/two');
       expect((await ctx.dshConfig.readSettings())['llm-pi-ai']).toEqual({ providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' } } });
     });
@@ -206,7 +206,7 @@ describe('config wizard', () => {
       await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'https://gw.example' }, ctx);
       expect(ctx.requestSecret).toHaveBeenCalledWith('GW_EXAMPLE_API_KEY');
       await enterKey('good');
-      expect(channel.markdowns.at(-1)).toContain('gw.example 可以用了，共 2 个模型');
+      expect(channel.markdowns.at(-1)).toContain('已添加 gw.example，共 2 个模型');
       expect(text(lastCard(channel))).toContain('gw-example/two');
     });
   });
@@ -222,7 +222,7 @@ describe('config wizard', () => {
 
       await handleWizardCardAction(pick(lastCard(channel), 'openai-responses'), undefined, ctx);
       await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'one, three' }, ctx);
-      expect(channel.markdowns.at(-1)).toContain('gw.example 可以用了');
+      expect(channel.markdowns.at(-1)).toContain('已添加 gw.example');
       expect((await ctx.dshConfig.readSettings())['llm-pi-ai']).toEqual({ providers: { 'gw-example': {
         displayName: 'gw.example', api: 'openai-responses', baseURL: 'https://gw.example/v1',
         apiKeyEnv: 'GW_EXAMPLE_API_KEY', models: [{ id: 'one' }, { id: 'three' }],

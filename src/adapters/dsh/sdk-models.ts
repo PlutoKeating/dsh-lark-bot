@@ -17,31 +17,32 @@ interface Credentials {
   resolve(reference: string): Promise<{ value: string } | undefined>;
 }
 
+/** How dsh words a key that an endpoint refuses. */
+const KEY_REFUSED = 'check the API key';
+
+/** The reason ends up in logs and chats, so an address loses the password written into it. */
 function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return (error instanceof Error ? error.message : String(error)).replaceAll(/\/\/[^/@\s]+@/g, '//');
 }
 
-/** The models an endpoint advertises, in the first protocol it answers. */
+/** The models an endpoint advertises, in whichever protocol it answers. */
 async function readEndpoint(
   llm: LlmRuntime,
   { baseURL, api }: LarkEndpoint,
   auth: { provider?: string; apiKey?: string },
 ): Promise<string[]> {
-  const protocols = api === undefined ? ['openai-completions', 'anthropic-messages'] : [api];
-  let failure: unknown;
-  for (const protocol of protocols) {
-    try {
-      const models = await llm.discoverModels(
-        PI_AI,
-        { ...auth, api: protocol, ...(baseURL === undefined ? {} : { baseURL }) },
-        AbortSignal.timeout(LISTING_TIMEOUT_MS),
-      );
-      return models.map(({ id }) => id);
-    } catch (error) {
-      failure ??= error;
-    }
+  const protocols = api === undefined ? ['openai-completions', 'anthropic-messages', 'google-generative-ai'] : [api];
+  const signal = AbortSignal.timeout(LISTING_TIMEOUT_MS);
+  try {
+    const models = await Promise.any(protocols.map((protocol) => llm.discoverModels(
+      PI_AI, { ...auth, api: protocol, ...(baseURL === undefined ? {} : { baseURL }) }, signal,
+    )));
+    return models.map(({ id }) => id);
+  } catch (error) {
+    // The wrong protocols fail as well; a refused key says more than their "not found".
+    const reasons = (error as AggregateError).errors.map(reasonOf);
+    throw new Error(reasons.find((reason) => reason.includes(KEY_REFUSED)) ?? reasons[0]);
   }
-  throw failure;
 }
 
 /** Ask dsh itself which providers work and what they offer, so that the bridge keeps no list of its own. */
@@ -70,22 +71,28 @@ export async function listModels(ctx: Context, request: LarkModelsRequest): Prom
     const custom = entry?.declared === true;
     const endpoint = { baseURL: entry?.defaultBaseURL, ...request.endpoints[id] } as LarkEndpoint;
     const auth = custom ? { provider: id } : await keyOf(endpoint.apiKeyEnv);
-    // dsh follows DeepSeek's own list by itself; for the others it knows what it was built or configured with.
-    if (served.length === 0 || entry?.declared === undefined || !endpoint.baseURL || !auth) return { id, name, models: served };
+    if (served.length === 0 || !endpoint.baseURL || !auth) return { id, name, models: served };
     try {
       const offered = await readEndpoint(llm, endpoint, auth);
+      // dsh follows DeepSeek's own list by itself, but does not say when the key is refused.
+      if (entry?.declared === undefined) return { id, name, models: served };
       const more = offered
         .filter((model) => !served.some((other) => other.id === model))
         .map((model) => ({ id: model, unserved: true as const }));
       return { id, name, models: [...served, ...more] };
     } catch (error) {
-      return { id, name, models: served, error: reasonOf(error) };
+      const reason = reasonOf(error);
+      if (entry?.declared === undefined && !reason.includes(KEY_REFUSED)) return { id, name, models: served };
+      return { id, name, models: served, error: reason };
     }
   }));
   return {
     providers,
     available: directory
-      .filter(({ declared, defaultBaseURL }) => declared === false && defaultBaseURL !== undefined)
+      // Some routes take only a sign-in, which a key cannot replace.
+      .filter(({ declared, defaultBaseURL, nativeAuth }) =>
+        declared === false && defaultBaseURL !== undefined
+        && (!nativeAuth || nativeAuth.env.some((name) => name.endsWith('_KEY') || !nativeAuth.oauth)))
       .map(({ provider, displayName }) => ({ id: provider, name: displayName })),
   };
 }

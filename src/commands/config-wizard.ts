@@ -39,6 +39,7 @@ export type ConfigWizardFlowId =
 export interface ConfigWizardContext {
   scope: string;
   chatId: string;
+  threadId?: string;
   senderId: string;
   channel: CommandChannel;
   dshConfig: DshProviderManager;
@@ -59,8 +60,13 @@ export interface ConfigWizardContext {
 
 type StepAnswer = string | string[] | undefined;
 
+/** A dialog started in a topic stays there; its state belongs to that topic. */
+function inThread({ threadId }: ConfigWizardContext): { threadId?: string } {
+  return threadId === undefined ? {} : { threadId };
+}
+
 async function sendWizardMarkdown(ctx: ConfigWizardContext, markdown: string): Promise<void> {
-  await ctx.channel.sendMarkdown(ctx.chatId, bilingualMarkdown(markdown, configEnglish(markdown)));
+  await ctx.channel.sendMarkdown(ctx.chatId, bilingualMarkdown(markdown, configEnglish(markdown)), inThread(ctx));
 }
 
 /** Show a card in place of the tapped one, or below when there is none. False when neither worked. */
@@ -75,7 +81,7 @@ async function presentCard(ctx: ConfigWizardContext, card: object): Promise<bool
     }
   }
   try {
-    await ctx.channel.sendCard(ctx.chatId, card);
+    await ctx.channel.sendCard(ctx.chatId, card, inThread(ctx));
     return true;
   } catch (error) {
     log.warn('wizard', 'card-send-failed', { scope: ctx.scope, error });
@@ -509,7 +515,7 @@ async function connect(ctx: ConfigWizardContext, draft: DshProviderDraft, refere
   const { displayName, models, problem } = await ctx.dshConfig.connectProvider(draft, reference);
   if (models.length === 0) throw new Error(problem ?? '这个密钥用不了');
   return problem === undefined || draft.models
-    ? `✅ ${displayName} 可以用了，共 ${String(models.length)} 个模型`
+    ? `✅ 已添加 ${displayName}，共 ${String(models.length)} 个模型`
     : `⚠️ 已保存 ${displayName}，但没有拉取到最新模型：${problem}`;
 }
 
@@ -532,7 +538,12 @@ async function connectBelow(ctx: ConfigWizardContext, draft: DshProviderDraft, r
 }
 
 async function switchModel(ctx: ConfigWizardContext, selection: string): Promise<string> {
-  const route = await ctx.dshConfig.useModel(selection);
+  let route;
+  try {
+    route = await ctx.dshConfig.useModel(selection, ctx.accessManager.isAdmin(ctx.senderId));
+  } catch (error) {
+    return `⚠️ 操作失败：${error instanceof Error ? error.message : String(error)}`;
+  }
   if (!route) return '⚠️ 该模型已不可用，请刷新后重试。';
   const chosen = `${route.provider}/${route.model}`;
   ctx.models.set(ctx.scope, chosen);

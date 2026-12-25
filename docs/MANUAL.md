@@ -217,7 +217,8 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
   桥接自动解析），作为新会话的默认模型。
 - `/providers`：打开模型菜单。只列出配置过或能用的服务商；只有当前模型用不了时才提醒。
 - **添加服务商**：在菜单里选“管理模型和密钥 → 添加服务商”，选服务商，再在安全表单里填密钥。其他服务商多填一个接口地址。
-  填完立即拉取模型列表，密钥或地址不对会当场说明。少数地址不提供模型列表，这时再选协议并填写模型 ID。
+  填完立即拉取模型列表，服务商拒绝密钥时当场说明；OpenRouter 等服务商不核对密钥就给出列表，密钥不对要到发第一条消息时才知道。
+  少数地址不提供模型列表，这时再选协议并填写模型 ID。
 - `/provider add|update <id>`：新增 / 更新自定义 provider（`llm-pi-ai`）或 `deepseek-official`；
   自定义 provider 需要 `--api`（`openai-completions` / `openai-responses` / `anthropic-messages`）、
   `--base-url`（根域名如 `https://www.kingapi.xyz` 自动补全为 `/v1`）与至少一个 `--model`。
@@ -226,7 +227,8 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
   模型能否看图通常会自动识别；识别不了的（例如私有网关里的自定义名称），带上 `--input-modalities text,image` 再发一次即可声明，
   已有模型的其他设置不变。你写在 dsh 配置里的值始终优先。
 - 模型列表由 dsh 直接向各服务商拉取，打开菜单时超过 10 分钟就重新拉取，厂商上新后可以直接选用。拉取失败时显示上次的列表和时间。
-  出现新模型时，正在使用的模型不会自动更换。
+  出现新模型时，正在使用的模型不会自动更换。dsh 还没有登记的新模型由管理员首次选用，之后所有人都能选；
+  dsh 暂时不支持的（例如 OpenRouter 上 dsh 不认识的模型）会撤回并说明。
 - `/key set|remove|list`：引用名与状态读自 `$DSH_HOME/.credentials.yaml`；set 只打开安全密码表单，值由
   本地 bridge 直接写入；普通聊天和 `--api-key` 不消费值。provider 配置只保存 `apiKeyEnv` 引用，
   字面密钥不进入配置或聊天记录。
