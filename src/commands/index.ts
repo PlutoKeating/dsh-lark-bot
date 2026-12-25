@@ -239,7 +239,7 @@ const MAX_GROUP_NAME_LENGTH = 60;
 
 /** Open a chat via the Feishu applink (client-side deep link). */
 function groupAppLink(chatId: string): string {
-  return `https://applink.feishu.cn/client/chat/open?chatId=${encodeURIComponent(chatId)}`;
+  return `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(chatId)}`;
 }
 
 /**
