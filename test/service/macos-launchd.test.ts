@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -107,6 +107,19 @@ describe('LaunchdServiceController', () => {
       expect(status.state).toBe('running');
       expect(status.pid).toBe(777);
       expect(status.autostartEnabled).toBe(true);
+    } finally {
+      await rm(agentDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rewrites the plist of an older install on restart', async () => {
+    const agentDir = await mkdtemp(join(tmpdir(), 'dsh-lark-agents-'));
+    const plist = join(agentDir, 'io.dsh-lark-bot.plist');
+    await writeFile(plist, '<plist/>');
+    const { run } = fakeRunner(() => ({ code: 0 }));
+    try {
+      await new LaunchdServiceController({ runCommand: run, launchAgentDir: agentDir, uid: 501 }).restart(makeSpec());
+      expect(await readFile(plist, 'utf8')).toBe(buildLaunchdPlist(makeSpec()));
     } finally {
       await rm(agentDir, { recursive: true, force: true });
     }

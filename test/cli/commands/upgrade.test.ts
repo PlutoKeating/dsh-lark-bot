@@ -36,6 +36,7 @@ interface Harness {
   installGuardian: ReturnType<typeof vi.fn>;
   restartGuardian: ReturnType<typeof vi.fn>;
   restartProfile: ReturnType<typeof vi.fn>;
+  restartService: ReturnType<typeof vi.fn>;
   readInstalledPackage: ReturnType<typeof vi.fn>;
   runDoctor: ReturnType<typeof vi.fn>;
 }
@@ -68,6 +69,7 @@ function makeHarness(): Harness {
     installGuardian,
     restartGuardian,
     restartProfile,
+    restartService: vi.fn().mockResolvedValue({ installed: false, restarted: false, detail: 'not installed' }),
     readInstalledPackage,
     runDoctor,
   };
@@ -88,6 +90,7 @@ async function runWith(
     installGuardianFn: harness.installGuardian,
     restartGuardianFn: harness.restartGuardian,
     restartProfileFn: harness.restartProfile,
+    restartServiceFn: harness.restartService,
     readInstalledPackageFn: harness.readInstalledPackage,
     runDoctorFn: harness.runDoctor,
     listProcessesFn: async () => [],
@@ -103,6 +106,21 @@ async function installFakeGuardian(root: string): Promise<void> {
 }
 
 describe('dsh-lark-bot upgrade', () => {
+  it('brings back an installed service that no longer runs', async () => {
+    const harness = makeHarness();
+    harness.dshHome = await makeHome();
+    harness.larkHome = await makeHome();
+    harness.stateFile = join(harness.larkHome, 'upgrade-state.json');
+    await installFakePackage(harness.dshHome, 'dsh-lark', '0.10.2');
+    harness.restartService.mockResolvedValue({ installed: true, restarted: true, detail: 'active' });
+
+    await runWith(harness, { yes: true, restart: true, fetchLatestFn: async () => '0.11.0' });
+
+    expect(harness.restartProfile).not.toHaveBeenCalled();
+    expect(harness.restartService).toHaveBeenCalledWith('dsh-lark');
+    expect(harness.out.join('')).toContain('已重新启动后台服务');
+  });
+
   it('--check reports versions and running state without changing anything', async () => {
     const harness = makeHarness();
     harness.dshHome = await makeHome();

@@ -124,6 +124,8 @@ export class LaunchdServiceController implements ServiceController {
   }
 
   async restart(spec: ServiceSpec): Promise<void> {
+    // launchd reads the rewritten entry at the next login.
+    await writeFileAtomic(this.plistPath(spec), buildLaunchdPlist(spec));
     const kickstart = await this.run('launchctl', ['kickstart', '-k', this.serviceRef(spec)]);
     if (kickstart.code !== 0) {
       await this.installAndStart(spec);

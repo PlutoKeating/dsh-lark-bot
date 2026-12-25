@@ -15,7 +15,7 @@ export interface CommandResult {
 export type CommandRunner = (
   command: string,
   args: readonly string[],
-  options?: { env?: NodeJS.ProcessEnv; timeoutMs?: number },
+  options?: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number },
 ) => Promise<CommandResult>;
 
 export interface ServiceSpec {
@@ -48,6 +48,7 @@ export interface ServiceController {
   installAndStart(spec: ServiceSpec): Promise<void>;
   start(spec: ServiceSpec): Promise<void>;
   stop(spec: ServiceSpec): Promise<void>;
+  /** Also rewrites the startup entry, so an upgrade carries older installs along. */
   restart(spec: ServiceSpec): Promise<void>;
   uninstall(spec: ServiceSpec): Promise<void>;
   status(spec: ServiceSpec): Promise<ServiceStatus>;

@@ -131,6 +131,7 @@ export class SystemdServiceController implements ServiceController {
   }
 
   async restart(spec: ServiceSpec): Promise<void> {
+    await writeFileAtomic(this.unitPath(spec), buildSystemdUnit(spec));
     const reload = await this.run('systemctl', ['--user', 'daemon-reload']);
     if (reload.code !== 0) throw new Error(reload.stderr.trim() || 'systemd daemon-reload failed');
     const result = await this.run('systemctl', ['--user', 'restart', this.unitName(spec)]);
