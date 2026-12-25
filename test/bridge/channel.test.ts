@@ -876,19 +876,6 @@ describe('startChannel', () => {
     }));
     expect(pending.push).toHaveBeenCalledTimes(1);
 
-    await (fake.handlers.message as (msg: NormalizedMessage) => Promise<void>)(message({
-      messageId: 'switch-workspace',
-      content: '/cd /tmp',
-    }));
-    await (fake.handlers.message as (msg: NormalizedMessage) => Promise<void>)(message({
-      messageId: 'workspace-b-task',
-      content: 'work in project b',
-    }));
-    expect(pending.push).toHaveBeenCalledWith('chat-1', expect.objectContaining({
-      content: 'work in project b',
-      workspaceCwd: '/tmp',
-    }));
-
     isolationMode = 'member';
     await (fake.handlers.message as (msg: NormalizedMessage) => Promise<void>)(
       message({
@@ -1095,93 +1082,25 @@ describe('startChannel', () => {
     );
   });
 
-  it('routes polled no-at group messages through the live pipeline without duplicating events', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(10_000);
+  it('needs no mention in a project group, unless the message names somebody else', async () => {
     const fake = makeChannel();
-    const pending = {
-      push: vi.fn(),
-      size: vi.fn().mockReturnValue(0),
-      isFlushing: vi.fn().mockReturnValue(false),
-    };
-    const historyItem = (messageId: string) => ({
-      messageId,
-      chatId: 'oc-group',
-      createTime: 10_001,
-      senderId: 'ou-allowed',
-      senderType: 'user',
-      messageType: 'text',
-      deleted: false,
-    });
-    const groupHistorySource = {
-      listMessages: vi.fn().mockResolvedValue({
-        items: [historyItem('om-event'), historyItem('om-polled')],
-        hasMore: false,
-      }),
-      fetchMessage: vi.fn().mockImplementation(async (messageId: string) =>
-        message({
-          messageId,
-          chatId: 'oc-group',
-          chatType: 'group',
-          chatMode: 'group',
-          senderId: 'ou-allowed',
-          senderType: 'user',
-          senderIsBot: false,
-          content: messageId === 'om-event' ? 'event copy' : 'without mention',
-          createTime: 10_001,
-        }),
-      ),
-    };
-    const scopeDirectory = {
-      register: vi.fn(),
-      knownChats: () => [{ chatId: 'oc-group', chatMode: 'group' as const }],
-      resolve: vi.fn(),
-      resolveChat: vi.fn(),
-      knownScopes: vi.fn().mockReturnValue(['oc-group']),
-      flush: vi.fn(),
-    };
-    vi.mocked(fake.channel.connect).mockImplementation(async () => {
-      await (fake.handlers.message as (msg: NormalizedMessage) => Promise<void>)(
-        message({
-          messageId: 'om-event',
-          chatId: 'oc-group',
-          chatType: 'group',
-          chatMode: 'group',
-          senderId: 'ou-allowed',
-          senderType: 'user',
-          content: 'live event during connect',
-          createTime: 10_001,
-        }),
-      );
-      await (fake.handlers.message as (msg: NormalizedMessage) => Promise<void>)(
-        message({
-          messageId: 'om-unauthorized',
-          chatId: 'oc-group',
-          chatType: 'group',
-          chatMode: 'group',
-          senderId: 'ou-not-allowed',
-          senderType: 'user',
-          content: 'unmentioned unauthorized live event',
-          createTime: 10_001,
-        }),
-      );
-    });
-    let bridge: Awaited<ReturnType<typeof startChannel>> | undefined;
-    try {
-      bridge = await startChannel({
+    const pending = { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) };
+    const workspaces = new WorkspaceStore(':memory:');
+    workspaces.bindProject({ chatId: 'oc-project', name: 'shop', cwd: '/work/shop', owner: 'ou-1', lastOpened: 1 });
+    const start = async (groupNoAt: boolean) => {
+      await startChannel({
         appId: 'cli_test',
         appSecret: 'secret',
         tenant: 'feishu',
         adapter: fakeAdapter(),
         sessions: new SessionStore(':memory:'),
-        workspaces: new WorkspaceStore(':memory:'),
+        workspaces,
         activeRuns: new ActiveRuns(),
         runPolicies: new RunPolicyStore(),
         concurrencyStore: new ConcurrencyStore(),
         defaultScopeConcurrency: 2,
         retentionStore: new RetentionStore(),
         roleStore: new RoleStore(':memory:'),
-        scopeDirectory: scopeDirectory as never,
         archiver: {
           archive: vi.fn(),
           list: vi.fn().mockResolvedValue([]),
@@ -1207,32 +1126,30 @@ describe('startChannel', () => {
         } as never,
         pending: pending as never,
         defaultWorkspace: '/tmp/project',
-        eventFreshnessMs: 600_000,
-        groupNoAt: true,
-        groupPollMs: 3_000,
-        groupHistorySource,
+        groupNoAt,
         createChannel: fake.createChannel,
       });
+      return async (overrides: Partial<NormalizedMessage>): Promise<boolean> => {
+        pending.push.mockClear();
+        await (fake.handlers.message as (msg: NormalizedMessage) => Promise<void>)(message({
+          chatId: 'oc-project', chatType: 'group', chatMode: 'group', senderId: 'ou-guest', senderType: 'user', ...overrides,
+        }));
+        return pending.push.mock.calls.length === 1;
+      };
+    };
+    const heard = await start(false);
+    expect(await heard({})).toBe(true);
+    expect(pending.push.mock.calls[0]![1].workspaceCwd).toBe('/work/shop');
+    expect(await heard({ threadId: 'omt-1' })).toBe(true);
+    expect(pending.push.mock.calls[0]).toEqual(['oc-project:omt-1', expect.objectContaining({ workspaceCwd: '/work/shop' })]);
+    expect(await heard({ mentions: [{ key: '@_user_1', openId: 'ou-2' }] })).toBe(false);
+    expect(await heard({ mentionAll: true })).toBe(false);
+    expect(await heard({ mentions: [{ key: '@_user_1', openId: 'ou-bot' }], mentionedBot: true })).toBe(true);
+    expect(await heard({ chatId: 'oc-other', senderId: 'ou-allowed' })).toBe(false);
 
-      await vi.advanceTimersByTimeAsync(3_000);
-
-      expect(pending.push.mock.calls.map(([, msg]) => msg.messageId)).toEqual([
-        'om-event',
-        'om-polled',
-      ]);
-      expect(groupHistorySource.fetchMessage).toHaveBeenCalledTimes(1);
-      expect(scopeDirectory.register).toHaveBeenCalledWith(
-        'oc-group',
-        'oc-group',
-        undefined,
-        'group',
-        'om-event',
-        'ou-allowed',
-      );
-    } finally {
-      await bridge?.disconnect();
-      vi.useRealTimers();
-    }
+    const heardEverywhere = await start(true);
+    expect(await heardEverywhere({ chatId: 'oc-other', senderId: 'ou-allowed' })).toBe(true);
+    expect(await heardEverywhere({ chatId: 'oc-other' })).toBe(false);
   });
 
   it('routes wizard card actions to the interactive config flow', async () => {

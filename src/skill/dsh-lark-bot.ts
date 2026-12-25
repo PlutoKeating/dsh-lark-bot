@@ -33,7 +33,8 @@ ${renderSkillCommandIndex()}
 
 - Installation and lifecycle: \`setup\`, \`upgrade\`, \`doctor\`, \`service install|start|status|logs|restart|stop|uninstall\`, and \`guardian install|status|logs|restart|stop|uninstall\`.
 - Configuration: dsh Web settings for common bridge fields; official \`cordis.patch.yml\` for providers/models/default route; owner-only \`.credentials.yaml\` through the secure secret seam for values.
-- Sessions/workspaces: /new, /cd, /ws, /resume, /retention, /archive, /timeout, /concurrency, /stop.
+- Projects: every project directory has one Feishu group. When someone asks to open or switch to a project, run \`/open <name or path>\`; it answers with the way into the group. Conversations never change directory.
+- Sessions: /new, /resume, /retention, /archive, /timeout, /concurrency, /stop.
 - Policy/collaboration: /permission, /isolation, /role, /invite, /notify, /notifications, /replies.
 `;
 

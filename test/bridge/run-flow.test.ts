@@ -1104,13 +1104,7 @@ describe('runAgentBatch', () => {
         };
       },
     };
-    const manager = {
-      ensure: vi.fn().mockResolvedValue({
-        cwd: '/tmp/worktrees/chat-a',
-        created: true,
-        branch: 'dsh-lark/chat-a-1',
-      }),
-    };
+    const sessionDirectory = vi.fn(async () => '/tmp/worktrees/chat-a');
 
     await runAgentBatch({
       scope: 'chat-a',
@@ -1119,13 +1113,13 @@ describe('runAgentBatch', () => {
       adapter,
       sessions: new SessionStore(':memory:'),
       workspaces: new WorkspaceStore(':memory:'),
-      workspaceManager: manager as never,
+      sessionDirectory,
       activeRuns: new ActiveRuns(),
       channel: makeChannel().channel,
       defaultWorkspace: '/tmp/project',
     });
 
-    expect(manager.ensure).toHaveBeenCalledWith('chat-a', '/tmp/project');
+    expect(sessionDirectory).toHaveBeenCalledWith('chat-a', '/tmp/project');
     expect(observedCwd).toBe('/tmp/worktrees/chat-a');
   });
 

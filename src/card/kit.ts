@@ -46,6 +46,18 @@ export function button(content: string, value: object, options: ButtonOptions = 
   };
 }
 
+/** A button that opens a page or a chat instead of calling the bot. */
+export function link(content: string, url: string, type: ButtonOptions['type'] = 'primary'): object {
+  return {
+    tag: 'button',
+    text: { tag: 'plain_text', content: clip(content, 100) },
+    type,
+    size: 'large',
+    width: 'fill',
+    behaviors: [{ type: 'open_url', default_url: url }],
+  };
+}
+
 export interface SelectOptions {
   placeholder: string;
   options: ReadonlyArray<readonly [value: string, text: string]>;

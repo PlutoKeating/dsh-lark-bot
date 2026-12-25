@@ -29,10 +29,6 @@ describe('ScopeDirectory', () => {
       expect(reloaded.resolve('chat-b:thread-1')?.threadId).toBe('thread-1');
       expect(reloaded.resolve('chat-b:thread-1')?.messageId).toBe('om-anchor');
       expect(reloaded.knownScopes().sort()).toEqual(['chat-a', 'chat-b:thread-1']);
-      expect(reloaded.knownChats()).toEqual([
-        { chatId: 'oc_group', chatMode: 'group' },
-        { chatId: 'oc_topic', chatMode: 'topic' },
-      ]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

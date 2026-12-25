@@ -42,7 +42,6 @@ async function setup(policy: PermissionPolicy) {
   const applyModel = vi.fn(async (): Promise<string | undefined> => undefined);
   const senders: Array<string | undefined> = [];
   const workspaces = new WorkspaceStore(':memory:');
-  workspaces.setCwd(SCOPE, '/tmp/project');
   const handler = buildConfigureHandler({
     sessions, tasks: new RunningTasks(activeRuns, sessions), scopeDirectory, approvals, permissionPolicies: store, activeRuns, channel, applyModel,
     actorForSession: () => 'starter',

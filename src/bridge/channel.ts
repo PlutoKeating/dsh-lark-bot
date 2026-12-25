@@ -1,4 +1,6 @@
 import { answerCardActions } from './card-callbacks.js';
+import { AppPermissions } from '../onboard/permissions.js';
+import { ProjectGroups } from '../workspace/project-groups.js';
 import { type LarkChannel, type NormalizedMessage } from '@larksuite/channel';
 import type { AgentAdapter } from '../adapters/types.js';
 import type { ActiveRuns } from '../bot/active-runs.js';
@@ -46,11 +48,7 @@ import { EXECUTION_MODE_NAMES } from '../card/execution-mode-card.js';
 import { settleCard, type LocalizedText } from '../card/settled-card.js';
 import { updateProgressText } from '../card/update-card.js';
 import type { SendOptions } from './send-options.js';
-import { adaptLarkChannel } from './lark-channel.js';
-import {
-  GroupMessagePoller,
-  type GroupHistorySource,
-} from './group-message-poller.js';
+import { adaptLarkChannel, groupExists } from './lark-channel.js';
 import type { ScopeDirectory } from './scope-directory.js';
 import { openLarkChannel } from './sdk-channel.js';
 import { isolatedScope, memberOwnerForScope } from './scope-isolation.js';
@@ -147,15 +145,13 @@ export interface StartChannelDeps {
   setDefaultModelPreference?: (model: string) => Promise<void>;
   accessDefaultDeny?: boolean;
   eventFreshnessMs?: number;
+  /** Also listen without a mention in groups that belong to no project, to allowlisted people. */
   groupNoAt?: boolean;
-  groupPollMs?: number;
   /** Trusted fleet lookup for inbound bot-to-bot @ handoffs. */
   isTrustedBot?: (openId: string) => Promise<boolean>;
   botHandoffMax?: number;
   handoffGuard?: Pick<BotHandoffGuard, 'recordHuman' | 'recordBot'>;
   jobs?: JobLedger;
-  /** Injectable history source for deterministic tests. */
-  groupHistorySource?: GroupHistorySource;
   createDiagnosticBundle?: (request: DiagnosticRequestSnapshot) => Promise<DiagnosticFile>;
   stopGraceMs?: number;
   createChannel?: typeof openLarkChannel;
@@ -255,7 +251,14 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     deps.faultNotifier,
   );
   const isolationStore = deps.isolationStore ?? EMPTY_ISOLATION_STORE;
-  let groupPoller: GroupMessagePoller | undefined;
+  const permissions = new AppPermissions(deps.appId, channel);
+  const projects = new ProjectGroups({
+    workspaces: deps.workspaces,
+    channel: commandChannel,
+    groupExists: (chatId) => groupExists(channel, chatId),
+    permissions,
+    tenant: deps.tenant,
+  });
 
   const commandContext = (
     target: Pick<
@@ -265,6 +268,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   ): CommandContext => {
     const { scope } = target;
     return {
+      projects,
       ...target,
       isolationStore,
       sessions: deps.sessions,
@@ -371,12 +375,8 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     return allowedChats.length === 0 || allowedChats.includes(chatId);
   };
 
-  const processMessage = async (
-    msg: NormalizedMessage,
-    alreadyClaimed = false,
-  ): Promise<void> => {
+  const processMessage = async (msg: NormalizedMessage): Promise<void> => {
     channelHealth.observeMessage();
-    if (groupPoller && !alreadyClaimed && !groupPoller.claim(msg.messageId)) return;
     const chatMode = msg.chatMode ?? msg.chatType;
     const botSender = msg.senderType === 'bot';
     if (msg.senderType && msg.senderType !== 'user' && !botSender) return;
@@ -428,26 +428,12 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     const repliedQuestion = msg.replyToMessageId
       ? deps.questions?.pendingForMessage(msg.replyToMessageId)
       : undefined;
-    if (
-      chatMode !== 'p2p' &&
-      !msg.mentionedBot &&
-      deps.groupNoAt !== true &&
-      repliedQuestion === undefined
-    ) {
-      return;
-    }
-    if (
-      chatMode !== 'p2p' &&
-      !msg.mentionedBot &&
-      deps.groupNoAt === true &&
-      repliedQuestion === undefined
-    ) {
-      const access = deps.accessManager.snapshot();
-      if (
-        !msg.senderId ||
-        !access.allowedUsers.includes(msg.senderId) ||
-        (access.allowedChats.length > 0 && !access.allowedChats.includes(msg.chatId))
-      ) return;
+    if (chatMode !== 'p2p' && !msg.mentionedBot && repliedQuestion === undefined) {
+      // In a project's own group every message is for the bot, unless it names somebody else.
+      if (msg.mentionAll || msg.mentions.length > 0) return;
+      const listening = deps.workspaces.projectOf(msg.chatId) !== undefined ||
+        (deps.groupNoAt === true && deps.accessManager.snapshot().allowedUsers.includes(msg.senderId));
+      if (!listening) return;
     }
     if (repliedQuestion) {
       const answer = textualReplyAnswer(msg.rawContentType, msg.content);
@@ -597,17 +583,6 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       deps.pending.push(scope, queuedMessage);
     }
   };
-
-  if (deps.groupNoAt && deps.scopeDirectory) {
-    groupPoller = new GroupMessagePoller({
-      pollIntervalMs: deps.groupPollMs ?? 3_000,
-      freshnessMs: deps.eventFreshnessMs ?? 600_000,
-      source: deps.groupHistorySource ?? larkGroupHistorySource(channel),
-      knownChats: () => deps.scopeDirectory?.knownChats() ?? [],
-      access: () => deps.accessManager.snapshot(),
-      onMessage: (message) => processMessage(message, true),
-    });
-  }
 
   const answerCardAction = answerCardActions(channel);
   channel.on({
@@ -791,6 +766,14 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           return toast('error', '状态刷新失败', 'Status refresh failed');
         }
       }
+      if (value?.cmd === 'project-permissions') {
+        const project = deps.workspaces.projectOf(event.chatId);
+        if (project) {
+          void projects.welcome(project, event.messageId)
+            .catch((error: unknown) => log.fail('project', error, { step: 'permissions' }));
+        }
+        return toast('info', '按钮马上换成授权页面，请再点一次', 'The button is about to open the permission page; tap it once more');
+      }
       if (value?.cmd === 'console') {
         const form = event.action.formValue?.value;
         try {
@@ -960,15 +943,6 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   });
   if (channel.rawClient && deps.quickCommandsFile) void syncQuickCommands(channel.rawClient, deps.quickCommandsFile);
   channelHealth.start();
-  if (groupPoller) {
-    groupPoller.start();
-    if (deps.accessManager.snapshot().allowedUsers.length === 0) {
-      log.warn('group-poller', 'no-allowed-users', {
-        reason: 'group no-at polling requires an explicit allowedUsers entry',
-      });
-    }
-    log.info('group-poller', 'started', { pollIntervalMs: deps.groupPollMs ?? 3_000 });
-  }
   return {
     channel,
     channelHealth: () => channelHealth.snapshot(),
@@ -987,8 +961,8 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       return entry.messageId ? context : { ...context, channel: unquoted(commandChannel) };
     },
     disconnect: async () => {
-      await groupPoller?.stop();
       channelHealth.stop();
+      permissions.stop();
       await channel.disconnect();
     },
   };
@@ -1068,60 +1042,6 @@ function textualReplyAnswer(messageType: string, content: string): string | unde
   if (messageType !== 'text' && messageType !== 'post') return undefined;
   const answer = content.trim();
   return answer || undefined;
-}
-
-function larkGroupHistorySource(channel: LarkChannel): GroupHistorySource {
-  return {
-    async listMessages(input) {
-      const response = await channel.rawClient.im.message.list({
-        params: {
-          container_id_type: 'chat',
-          container_id: input.chatId,
-          start_time: input.startTime,
-          sort_type: 'ByCreateTimeAsc',
-          page_size: input.pageSize,
-          ...(input.pageToken ? { page_token: input.pageToken } : {}),
-        },
-      });
-      if (response.code !== undefined && response.code !== 0) {
-        throw new Error(
-          `Feishu message history failed (${response.code}): ${response.msg ?? 'unknown error'}`,
-        );
-      }
-      const items = (response.data?.items ?? []).flatMap((item) => {
-        const messageId = item.message_id;
-        const senderId = item.sender?.id;
-        const createTime = normalizeHistoryTime(item.create_time);
-        if (!messageId || !senderId || createTime === undefined) return [];
-        return [{
-          messageId,
-          chatId: item.chat_id ?? input.chatId,
-          createTime,
-          senderId,
-          senderType: item.sender?.sender_type ?? '',
-          messageType: item.msg_type ?? '',
-          deleted: item.deleted === true,
-        }];
-      });
-      // `next_page_token` replaces `page_token`, which Feishu stopped returning on 2026-12-01.
-      const data = response.data as { next_page_token?: string; page_token?: string } | undefined;
-      const pageToken = data?.next_page_token ?? data?.page_token;
-      return {
-        items,
-        hasMore: response.data?.has_more === true,
-        ...(pageToken ? { pageToken } : {}),
-      };
-    },
-    fetchMessage: (messageId) => channel.fetchMessage(messageId),
-    getChatMode: (chatId) => channel.getChatMode(chatId),
-  };
-}
-
-function normalizeHistoryTime(value: string | undefined): number | undefined {
-  if (!value) return undefined;
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-  return parsed < 1_000_000_000_000 ? parsed * 1_000 : parsed;
 }
 
 function unquoted(channel: CommandChannel): CommandChannel {

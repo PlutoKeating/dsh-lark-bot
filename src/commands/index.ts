@@ -1,7 +1,6 @@
 import { log } from '../core/logger.js';
-import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ActiveRuns } from '../bot/active-runs.js';
@@ -72,6 +71,8 @@ import { renderUpdateCard, updateProgressText } from '../card/update-card.js';
 import type { LanguagePolicyStore } from '../bot/language-policy-store.js';
 import type { SecretTargetType } from '../secret/registry.js';
 import { handleMenu } from './console.js';
+import { handleOpen } from './open.js';
+import type { ProjectGroups } from '../workspace/project-groups.js';
 import { assertCommandCatalogMatches, renderCommandHelp } from './catalog.js';
 import type { NativeCommandResult } from '../adapters/types.js';
 import { taskOf } from '../bot/running-tasks.js';
@@ -115,6 +116,7 @@ export interface CommandContext {
   chatMode: 'p2p' | 'group' | 'topic';
   sessions: SessionStore;
   workspaces: WorkspaceStore;
+  projects?: Pick<ProjectGroups, 'open' | 'linkTo'>;
   activeRuns: ActiveRuns;
   runPolicies: RunPolicyStore;
   concurrencyStore: ConcurrencyStore;
@@ -234,155 +236,6 @@ async function mentionUpdate(ctx: CommandContext): Promise<void> {
   } catch {
     // Without the registry there is simply nothing to mention.
   }
-}
-
-const MAX_GROUP_NAME_LENGTH = 60;
-
-/** Open a chat via the Feishu applink (client-side deep link). */
-function groupAppLink(chatId: string): string {
-  return `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(chatId)}`;
-}
-
-/**
- * `/newg <群名>` — create a new group chat via the Feishu API, invite the
- * requesting user, and reply with a link. Because each scope (chat) owns an
- * independent session, chatting in the new group automatically starts a fresh
- * session there while the current session stays untouched.
- */
-async function handleNewGroup(args: string, ctx: CommandContext): Promise<void> {
-  const name = args.trim();
-  if (!name) {
-    await reply(ctx, '用法：`/newg <群名>` — 自动新建群聊并开始新会话', 'Usage: `/newg <name>` — create a group and start a new session');
-    return;
-  }
-  if (name.length > MAX_GROUP_NAME_LENGTH) {
-    await reply(
-      ctx,
-      `群名过长（上限 ${String(MAX_GROUP_NAME_LENGTH)} 字符，当前 ${String(name.length)}）。`,
-      `The group name is too long (limit ${String(MAX_GROUP_NAME_LENGTH)} characters; received ${String(name.length)}).`,
-    );
-    return;
-  }
-  if (!ctx.senderId) {
-    await reply(ctx, '无法识别发送者 open_id，不能自动建群。', 'The sender open_id is unavailable, so the group cannot be created automatically.');
-    return;
-  }
-  try {
-    const { chatId } = await ctx.channel.createChat({
-      name,
-      chatType: 'private',
-      chatMode: 'group',
-      inviteUserIds: [ctx.senderId],
-      userIdType: 'open_id',
-    });
-    await reply(
-      ctx,
-      [
-        `✅ 已创建群聊：**${name}**`,
-        `- 群 ID：\`${chatId}\``,
-        `- 已将你加入群聊，新会话将在群里自动开始（当前会话不受影响）`,
-        '',
-        `👉 [打开群聊](${groupAppLink(chatId)})`,
-      ].join('\n'),
-      [
-        `✅ Created group: **${name}**`,
-        `- Group ID: \`${chatId}\``,
-        '- You were added to the group. A separate session starts there; this session is unchanged.',
-        '',
-        `👉 [Open group](${groupAppLink(chatId)})`,
-      ].join('\n'),
-    );
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await reply(ctx, `❌ 建群失败：\`${message}\``, `❌ Failed to create the group: \`${message}\``);
-  }
-}
-
-async function handleCd(args: string, ctx: CommandContext): Promise<void> {
-  const path = args.trim();
-  if (!path) {
-    await reply(ctx, '用法：`/cd <path>`', 'Usage: `/cd <path>`');
-    return;
-  }
-  const normalized = path.replace(/^～/u, '~');
-  const expanded = normalized === '~'
-    ? homedir()
-    : normalized.startsWith('~/')
-      ? join(homedir(), normalized.slice(2))
-      : normalized;
-  const cwd = resolve(expanded);
-  const target = await stat(cwd).catch(() => undefined);
-  if (!target?.isDirectory()) {
-    await reply(ctx, `目录不存在或不是目录：\`${cwd}\`。`, `The path does not exist or is not a directory: \`${cwd}\`.`);
-    return;
-  }
-  const previous = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
-  const interrupted = cwd === previous
-    ? 0
-    : await ctx.activeRuns.interruptWorkspace(ctx.scope, previous);
-  ctx.workspaces.setCwd(ctx.scope, cwd);
-  await reply(
-    ctx,
-    `已切换工作目录：\`${cwd}\`；该工作区的会话会独立恢复。${interrupted > 0 ? `已中断原工作区 ${String(interrupted)} 个运行中任务（会话数据保留）。` : ''}`,
-    `Switched workspace to \`${cwd}\`; its independent session will resume.${interrupted > 0 ? ` Interrupted ${String(interrupted)} running task(s) in the previous workspace (session data was preserved).` : ''}`,
-  );
-}
-
-async function handleWs(args: string, ctx: CommandContext): Promise<void> {
-  const [sub, ...rest] = args.trim().split(/\s+/);
-  const name = rest.join(' ').trim();
-
-  if (!sub || sub === 'list') {
-    await handleMenu('workspace', ctx);
-    return;
-  }
-
-  if (sub === 'save') {
-    if (!name) {
-      await reply(ctx, '用法：`/ws save <name>`', 'Usage: `/ws save <name>`');
-      return;
-    }
-    const current = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
-    ctx.workspaces.saveNamed(name, current);
-    await reply(ctx, `已保存工作空间：**${name}** → \`${current}\``, `Saved workspace: **${name}** → \`${current}\``);
-    return;
-  }
-
-  if (sub === 'use') {
-    if (!name) {
-      await reply(ctx, '用法：`/ws use <name>`', 'Usage: `/ws use <name>`');
-      return;
-    }
-    const cwd = ctx.workspaces.getNamed(name);
-    if (!cwd) {
-      await reply(ctx, `未找到工作空间：**${name}**`, `Workspace not found: **${name}**`);
-      return;
-    }
-    const previous = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.defaultWorkspace;
-    const interrupted = cwd === previous
-      ? 0
-      : await ctx.activeRuns.interruptWorkspace(ctx.scope, previous);
-    ctx.workspaces.setCwd(ctx.scope, cwd);
-    ctx.workspaces.touchNamed(name);
-    await reply(
-      ctx,
-      `已切换到工作空间：**${name}** → \`${cwd}\`；该工作区的会话会独立恢复。${interrupted > 0 ? `已中断原工作区 ${String(interrupted)} 个运行中任务（会话数据保留）。` : ''}`,
-      `Switched to workspace **${name}** → \`${cwd}\`; its independent session will resume.${interrupted > 0 ? ` Interrupted ${String(interrupted)} running task(s) in the previous workspace (session data was preserved).` : ''}`,
-    );
-    return;
-  }
-
-  if (sub === 'remove') {
-    if (!name) {
-      await reply(ctx, '用法：`/ws remove <name>`', 'Usage: `/ws remove <name>`');
-      return;
-    }
-    const removed = ctx.workspaces.removeNamed(name);
-    await reply(ctx, removed ? `已删除工作空间：**${name}**` : `未找到工作空间：**${name}**`, removed ? `Removed workspace: **${name}**` : `Workspace not found: **${name}**`);
-    return;
-  }
-
-  await reply(ctx, '未知 `/ws` 子命令，请使用 list / save / use / remove。', 'Unknown `/ws` subcommand. Use list / save / use / remove.');
 }
 
 export type StatusContext = Pick<
@@ -1056,7 +909,6 @@ async function handleAsk(args: string, ctx: CommandContext): Promise<void> {
   if (answer !== undefined) {
     const text = Array.isArray(answer) ? answer.join('、') : answer;
     // The question belongs to the workspace selected when its card was sent.
-    // A later /cd must not redirect the answer into another project's history.
     ctx.sessions.recordExchange(ctx.scope, cwd, [text], undefined);
     await reply(ctx, '已记录你的回答，并写入会话上下文。', 'Recorded your answer in the session context.');
   } else {
@@ -1273,9 +1125,8 @@ const handlers: Record<string, Handler> = {
   '/new': handleNew,
   '/reset': handleNew,
   '/clear': handleNew,
-  '/newg': handleNewGroup,
-  '/cd': handleCd,
-  '/ws': handleWs,
+  '/open': handleOpen,
+  '/cd': handleOpen,
   '/status': handleStatus,
   '/jobs': handleJobs,
   '/version': handleVersion,

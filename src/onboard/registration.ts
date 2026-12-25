@@ -1,6 +1,7 @@
 import { registerApp, type RegisterAppOptions, type RegisterAppResult } from '@larksuite/channel';
 import qrcode from 'qrcode-terminal';
 import type { LarkTenant } from '../config/env.js';
+import { APP_ADDONS } from './permissions.js';
 
 export interface OnboardedApp {
   appId: string;
@@ -32,10 +33,7 @@ export async function onboardPersonalAgent(
 
   const result = await register({
     source: deps.source ?? DEFAULT_SOURCE,
-    // Card callbacks are a separate application capability in Feishu/Lark.
-    // A WebSocket can be healthy and receive messages while silently never
-    // receiving card.action.trigger unless this callback is enabled.
-    addons: { callbacks: { items: ['card.action.trigger'] } },
+    addons: APP_ADDONS,
     ...(deps.signal ? { signal: deps.signal } : {}),
     onQRCodeReady: (info) => {
       print('请使用飞书 / Lark App 扫描以下二维码，创建或选择 PersonalAgent 应用：');

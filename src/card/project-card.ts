@@ -1,0 +1,66 @@
+import { randomUUID } from 'node:crypto';
+import type { KnownProject, Project } from '../workspace/store.js';
+import { localizedCard, type CardLocale } from './i18n.js';
+import { body, button, header, inlineCode, link, md, note } from './kit.js';
+
+/** Sent where someone asked for the project: the way into its group. */
+export function renderProjectOpenedCard(project: Project, url: string, reader: string): object {
+  const variant = (locale: CardLocale) => {
+    const zh = locale === 'zh_cn';
+    return {
+      summary: zh ? `打开 ${project.name}` : `Open ${project.name}`,
+      header: header(project.name, 'blue'),
+      body: body(
+        ...(reader === project.owner
+          ? []
+          : [md(zh
+              ? `进不去的话，请 <at id="${project.owner}"></at> 拉你进群。`
+              : `If you cannot enter, ask <at id="${project.owner}"></at> to add you to the group.`)]),
+        link(zh ? '进入项目群' : 'Go to the project group', url),
+      ),
+    };
+  };
+  return localizedCard({ zhCn: variant('zh_cn'), enUs: variant('en_us') });
+}
+
+export type GroupReading =
+  | { state: 'on' }
+  | { state: 'off'; url?: string };
+
+/** The first message of a project group. */
+export function renderProjectWelcomeCard(project: Project, reading: GroupReading): object {
+  const refresh = { cmd: 'project-permissions', version: randomUUID().slice(0, 8) };
+  const variant = (locale: CardLocale) => {
+    const zh = locale === 'zh_cn';
+    const turnOn = zh ? '开启免 @' : 'Stop needing @';
+    return {
+      summary: project.name,
+      header: header(project.name, 'blue'),
+      body: body(
+        md(reading.state === 'on'
+          ? (zh ? '在这个群里直接说要做什么，不用 @ 我。' : 'Say what you want done in this group. No need to @ me.')
+          : (zh ? '在这个群里 @ 我，说要做什么。' : '@ me in this group and say what you want done.')),
+        md(zh ? '想同时做另一件事，就新开一个话题。' : 'To work on something else at the same time, start a new thread.'),
+        note(inlineCode(project.cwd)),
+        ...(reading.state === 'on' ? [] : [reading.url ? link(turnOn, reading.url) : button(turnOn, refresh, { type: 'primary' })]),
+      ),
+    };
+  };
+  return localizedCard({ zhCn: variant('zh_cn'), enUs: variant('en_us') });
+}
+
+/** Several directories match what someone called the project. */
+export function renderProjectChoiceCard(query: string, projects: readonly KnownProject[], scope: string): object {
+  const version = randomUUID().slice(0, 8);
+  const variant = (locale: CardLocale) => {
+    const zh = locale === 'zh_cn';
+    const title = zh ? `打开哪个 ${query}？` : `Which ${query}?`;
+    return {
+      summary: title,
+      header: header(title, 'blue'),
+      body: body(...projects.slice(0, 10).map(({ cwd }) =>
+        button(cwd, { cmd: 'console', version, line: `/open ${cwd}`, scope }))),
+    };
+  };
+  return localizedCard({ zhCn: variant('zh_cn'), enUs: variant('en_us') });
+}

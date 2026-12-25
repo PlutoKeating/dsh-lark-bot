@@ -2,6 +2,16 @@
 
 > 前半部分是面向用户的版本迁移说明，后半部分是更新链路的架构（组件、路径、执行顺序与已知边界）。
 
+## 从 0.23 升级到 0.24
+
+`npx dsh-lark-bot@latest upgrade --profile <name> --yes --restart`，或由管理员在飞书发 `/upgrade`。所有数据保留。
+
+- 一个项目一个群：用 `/open <项目名或目录>` 打开。`/cd` 是它的别名，不再改变当前会话的目录；`/ws` 和 `/newg` 已删除，
+  保存过的名字可以直接 `/open <名字>`。以前的会话留在原处，目录不变。
+- 项目群里不用 @。旧应用要补一次权限：点项目群第一条消息里的「开启免 @」。
+- 新会话直接在项目目录里工作，不再自动建 Git worktree。已经建过的 worktree 继续归原会话使用。
+- `DSH_LARK_GROUP_POLL_MS` 已删除，可以从环境变量里去掉。
+
 ## 从 0.22 升级到 0.23
 
 `npx dsh-lark-bot@latest upgrade --profile <name> --yes --restart`，或由管理员在飞书发 `/upgrade`。所有数据保留，没有需要手动处理的设置。

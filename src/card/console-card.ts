@@ -4,13 +4,14 @@ import type { PermissionPolicy } from '../bot/permission-policy-store.js';
 import type { BusyMode } from '../bot/reply-policy-store.js';
 import type { CardDensity } from './density.js';
 import { EXECUTION_MODE_NAMES } from './execution-mode-card.js';
+import type { KnownProject } from '../workspace/store.js';
 import { localizedCard, type CardLocale } from './i18n.js';
 import {
-  body, button, field, form, header, inlineCode, input as textInput, md, note, select, shortPath, type ButtonOptions,
+  body, button, field, form, header, input as textInput, md, select, shortPath, type ButtonOptions,
 } from './kit.js';
 
 export const CONSOLE_PAGES = [
-  'home', 'permission', 'permission-global', 'settings', 'advanced', 'workspace', 'session', 'role', 'maintenance',
+  'home', 'permission', 'permission-global', 'settings', 'advanced', 'projects', 'session', 'role', 'maintenance',
 ] as const;
 export type ConsolePage = (typeof CONSOLE_PAGES)[number];
 
@@ -30,7 +31,7 @@ export interface ConsoleCardInput {
   isolation: 'group' | 'topic' | 'member';
   concurrency: number;
   timeoutMinutes: number;
-  workspaces: Array<{ name: string; cwd: string }>;
+  projects: readonly KnownProject[];
   roles: Array<{ id: string; name: string }>;
   role?: string;
 }
@@ -99,16 +100,16 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
         );
       });
 
-    const workspace = input.workspaces.find(({ cwd }) => cwd === input.cwd)?.name;
+    const project = input.projects.find(({ cwd }) => cwd === input.cwd)?.name;
     const pages: Record<ConsolePage, { title: string; elements: () => object[] }> = {
       home: {
-        title: workspace ?? shortPath(input.cwd),
+        title: project ?? shortPath(input.cwd),
         elements: () => [
           ...(input.running > 0
             ? [button(t('停止任务', 'Stop'), run({ line: '/stop', quiet: true }), { type: 'danger' })]
             : []),
           button(t('新会话', 'New session'), run({ line: '/new' }), { type: 'primary' }),
-          button(t('切换项目', 'Switch project'), go('workspace')),
+          button(t('打开项目', 'Open a project'), go('projects')),
           button(t('切换模型', 'Switch model'), run({ line: '/config' })),
           select({
             placeholder: t('更多', 'More'),
@@ -200,19 +201,17 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
           button(t('← 返回', '← Back'), go('settings'), { type: 'text' }),
         ],
       },
-      workspace: {
-        title: t('切换项目', 'Switch project'),
+      projects: {
+        title: t('打开项目', 'Open a project'),
         elements: () => [
-          note(inlineCode(input.cwd)),
-          ...(input.workspaces.length > 0
-            ? [choose('/ws use', workspace ?? '',
-                input.workspaces.slice(0, 50).map(({ name }) => [name, name] as const),
-                t('选择项目', 'Choose a project'))]
+          ...(input.projects.length > 0
+            ? [select({
+                placeholder: t('选择项目', 'Choose a project'),
+                options: input.projects.slice(0, 50).map(({ name, cwd }) => [cwd, name] as const),
+                value: run({ line: '/open' }),
+              })]
             : []),
-          entry('workspace_path', t('或输入目录，如 ~/projects/app', 'Or a directory, e.g. ~/projects/app'), t('打开目录', 'Open directory'), { line: '/cd' }),
-          ...(workspace === undefined
-            ? [entry('workspace_save', t('给当前目录起名，方便下次选', 'Name this directory to pick it later'), t('保存名字', 'Save name'), { line: '/ws save', quiet: true })]
-            : []),
+          entry('project_path', t('或输入目录，如 ~/projects/app', 'Or a directory, e.g. ~/projects/app'), t('打开', 'Open'), { line: '/open' }),
           back,
         ],
       },
@@ -223,7 +222,6 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
           button(t('最近聊了什么', 'Recent context'), run({ line: '/resume' })),
           button(t('归档并导出', 'Archive and export'), run({ line: '/archive' })),
           button(t('归档列表', 'Archives'), run({ line: '/archive list' })),
-          entry('session_group', t('新群名称', 'New group name'), t('建群开新会话', 'Create group'), { line: '/newg' }),
           back,
         ],
       },

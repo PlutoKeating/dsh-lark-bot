@@ -56,7 +56,7 @@ import { onboardPersonalAgent } from '../../onboard/registration.js';
 import { prepareAttachments } from '../../media/attachments.js';
 import { SessionStore } from '../../session/store.js';
 import { archiveScopeSlug, SessionArchive } from '../../session/archive.js';
-import { GitWorktreeManager } from '../../workspace/git-worktree.js';
+import { sessionDirectory } from '../../workspace/session-directory.js';
 import { WorkspaceStore } from '../../workspace/store.js';
 import { startHeartbeat } from '../../guardian/heartbeat.js';
 import { currentVersion } from '../../upgrade/update-check.js';
@@ -277,9 +277,8 @@ export async function startBridgeEngine(
       );
     },
   });
-  const worktreeManager = new GitWorktreeManager({
-    worktreesRoot: paths.profilePath(profileName, 'worktrees'),
-  });
+  const directoryOf = (scope: string, project: string) =>
+    sessionDirectory(paths.profilePath(profileName, 'worktrees'), scope, project);
   await Promise.all([
     sessions.load(),
     jobs.load(),
@@ -425,7 +424,7 @@ export async function startBridgeEngine(
       sessions,
       scopeDirectory,
       allowedRoots: async (_sessionId, scope, workspace) => {
-        const executionRoot = (await worktreeManager.ensure(scope, workspace)).cwd;
+        const executionRoot = await directoryOf(scope, workspace);
         return [
           workspace,
           executionRoot,
@@ -555,7 +554,7 @@ export async function startBridgeEngine(
       sessions,
       workspaces,
       workspaceCwd: target.workspaceCwd,
-      workspaceManager: worktreeManager,
+      sessionDirectory: directoryOf,
       activeRuns,
       runPolicies,
       archiver,
@@ -786,7 +785,6 @@ export async function startBridgeEngine(
     accessDefaultDeny: env.accessDefaultDeny,
     eventFreshnessMs: env.eventFreshnessMs,
     groupNoAt: env.groupNoAt,
-    groupPollMs: env.groupPollMs,
     isTrustedBot: (openId) => fleet.isTrustedPeer(openId, profileName),
     botHandoffMax: env.botHandoffMax,
     handoffGuard,

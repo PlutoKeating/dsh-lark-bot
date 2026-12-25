@@ -24,7 +24,6 @@ export interface RuntimeEnv {
   /** Opt-in group history polling to receive messages that do not mention the bot. */
   groupNoAt: boolean;
   /** Poll interval for group no-at history reads (minimum 1000ms). */
-  groupPollMs: number;
   /** Maximum consecutive bot @ handoffs observed by one instance before it stops. */
   botHandoffMax: number;
   /** Max agent runs allowed concurrently per scope (default 2). */
@@ -80,7 +79,6 @@ const DEFAULTS = {
   model: '',
   runTimeoutMs: 300_000,
   stopGraceMs: 5_000,
-  groupPollMs: 3_000,
   botHandoffMax: 6,
   scopeConcurrency: 2,
   retentionMsgs: 40,
@@ -234,12 +232,6 @@ export function loadRuntimeEnv(
       'DSH_LARK_STOP_GRACE_MS',
     ),
     groupNoAt: parseBoolean(source.DSH_LARK_GROUP_NO_AT, false),
-    groupPollMs: parseIntAtLeast(
-      source.DSH_LARK_GROUP_POLL_MS,
-      DEFAULTS.groupPollMs,
-      1_000,
-      'DSH_LARK_GROUP_POLL_MS',
-    ),
     botHandoffMax: parseIntAtLeast(
       source.DSH_LARK_BOT_HANDOFF_MAX,
       DEFAULTS.botHandoffMax,

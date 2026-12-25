@@ -1,0 +1,73 @@
+import { stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { bilingualMarkdown } from '../card/i18n.js';
+import { inlineCode, shortPath } from '../card/kit.js';
+import { renderProjectChoiceCard, renderProjectOpenedCard } from '../card/project-card.js';
+import type { KnownProject } from '../workspace/store.js';
+import { handleMenu } from './console.js';
+import type { CommandContext } from './index.js';
+
+/**
+ * What someone means by a project: a name used before, a path, or a folder
+ * next to the projects already known.
+ */
+export async function findProjects(
+  query: string,
+  known: readonly KnownProject[],
+  home = homedir(),
+): Promise<KnownProject[]> {
+  const path = query.replace(/^～/u, '~');
+  const absolute = path === '~' ? home : /^~[\\/]/u.test(path) ? join(home, path.slice(2)) : path;
+  if (isAbsolute(absolute)) return directories([resolve(absolute)], known);
+  const named = known.filter(({ name, cwd }) =>
+    [name, shortPath(cwd)].some((candidate) => candidate.toLowerCase() === query.toLowerCase()));
+  const existing = await directories(named.map(({ cwd }) => cwd), known);
+  if (existing.length > 0) return existing;
+  const parents = new Set([...known.map(({ cwd }) => dirname(cwd)), home]);
+  return directories([...parents].map((parent) => join(parent, path)), known);
+}
+
+async function directories(paths: readonly string[], known: readonly KnownProject[]): Promise<KnownProject[]> {
+  const found = await Promise.all([...new Set(paths)].map(async (cwd) =>
+    (await stat(cwd).catch(() => undefined))?.isDirectory() ? [cwd] : []));
+  return found.flat().map((cwd) => known.find((project) => project.cwd === cwd) ?? { name: shortPath(cwd), cwd });
+}
+
+/** `/open <name or path>`: the group of a project, created the first time. */
+export async function handleOpen(args: string, ctx: CommandContext): Promise<void> {
+  const query = args.trim();
+  const say = (zh: string, en: string): Promise<void> =>
+    ctx.channel.sendMarkdown(ctx.chatId, bilingualMarkdown(zh, en), { replyTo: ctx.messageId });
+  if (!query) return handleMenu('projects', ctx);
+  const found = await findProjects(query, ctx.workspaces.knownProjects());
+  if (found.length === 0) {
+    return say(
+      `电脑上没找到 ${inlineCode(query)}。请发完整路径，例如 \`/open ~/projects/app\`。`,
+      `${inlineCode(query)} was not found on the computer. Send the full path, for example \`/open ~/projects/app\`.`,
+    );
+  }
+  if (found.length > 1) {
+    await ctx.channel.sendCard(ctx.chatId, renderProjectChoiceCard(query, found, ctx.scope), { replyTo: ctx.messageId });
+    return;
+  }
+  const { cwd } = found[0]!;
+  if (ctx.workspaces.projectOf(ctx.scope)?.cwd === cwd) {
+    return say('这里就是这个项目的群，直接说要做什么。', 'This is the group of that project. Just say what you want done.');
+  }
+  if (!ctx.senderId || !ctx.projects) {
+    return say('认不出是谁要打开项目，请在飞书里直接发一次。', 'Nobody to invite: send this command from a chat yourself.');
+  }
+  // With an allowlist of groups, the bot stays silent in a new one until an administrator adds it.
+  const restricted = ctx.accessManager.snapshot().allowedChats.length > 0;
+  if (restricted && !ctx.workspaces.projectIn(cwd) && !ctx.accessManager.isAdmin(ctx.senderId)) {
+    return say('机器人只在指定的群里工作，新项目要请管理员来打开。', 'The bot only works in approved groups, so an administrator has to open a new project.');
+  }
+  const { project, created } = await ctx.projects.open(cwd, ctx.senderId);
+  if (restricted && created) await ctx.accessManager.addChat(project.chatId);
+  await ctx.channel.sendCard(
+    ctx.chatId,
+    renderProjectOpenedCard(project, ctx.projects.linkTo(project.chatId), ctx.senderId),
+    { replyTo: ctx.messageId },
+  );
+}

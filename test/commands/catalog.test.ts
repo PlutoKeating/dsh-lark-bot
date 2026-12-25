@@ -42,7 +42,7 @@ describe('command catalog', () => {
     expect(rule('/permission bypass global')).toEqual([true, true, false]);
     expect(rule('/invite list')).toEqual([false, true, false]);
     expect(rule('/provider add x')).toEqual([true, true, false]);
-    expect(rule('/ws use x')).toEqual([true, false, true]);
+    expect(rule('/open shop')).toEqual([false, false, false]);
     expect(rule('/archive list')).toEqual([false, false, false]);
     expect(rule('/archive LIST')).toEqual([true, false, false]);
     expect(rule('/reset')).toEqual([true, false, true]);

@@ -23,7 +23,6 @@ export interface RuntimeEnv {
   runTimeoutMs: number;
   stopGraceMs: number;
   groupNoAt: boolean;
-  groupPollMs: number;
   botHandoffMax: number;
   scopeConcurrency: number;
   notificationDefault: NotificationDefault;
@@ -61,9 +60,8 @@ export function loadRuntimeEnv(source?: NodeJS.ProcessEnv): RuntimeEnv;
 - `DSH_LARK_MAX_TOKENS`：可选，SDK-created agent 的每请求输出 token 上限。
 - `DSH_LARK_ACCESS_DEFAULT_DENY`：无白名单时是否拒绝私聊（默认 `false`，兼容 onboarding）。
 - `DSH_LARK_EVENT_FRESHNESS_MS`：过期消息拒绝窗口（默认 `600000`，`0` 关闭）。
-- `DSH_LARK_GROUP_NO_AT`：是否轮询已登记群聊的未 @ 消息（默认 `false`）；开启时必须配置
-  非空 `allowedUsers`，并要求应用具有 `im:message.group_msg` 权限。
-- `DSH_LARK_GROUP_POLL_MS`：无 @ 群消息轮询间隔（默认 `3000`，最小 `1000` 毫秒）。
+- `DSH_LARK_GROUP_NO_AT`：不属于任何项目的群是否也免 @（默认 `false`），只听 `allowedUsers` 里的人，并要求应用具有
+  `im:message.group_msg` 权限。项目群不受此项影响，始终免 @。
 - `DSH_LARK_PROFILE` / `DSH_LARK_DSH_PROFILE`：多实例 service 自动写入的 bridge/dsh profile
   identity；普通单实例无需手工设置。
 - `DSH_LARK_BOT_HANDOFF_MAX`：共享 fleet 中连续可信 bot @ 交接上限，默认 `6`、最小 `2`；
@@ -408,7 +406,7 @@ dsh 兼容矩阵的**单一事实来源**为 `src/config/dsh-compat.ts`（`DSH_C
 仅在 run 已知 native session 与有效模型时更新对应身份的快照；`metricsFor(scope, cwd, currentIdentity)` 只在 workspace 与身份完全一致时返回
 `contextUsedTokens/contextWindow`，否则仅返回累计 token，避免模型切换、会话自愈或并行 run 交错后
 误报旧占用。`clear(scope,cwd)`（由 `/new`、`/reset` 使用）只清当前 workspace 的会话与指标，
-`/cd` / `/ws use` 会中断原 workspace active run，但不清理其数据，切回可续接；`clearSession(scope,cwd)` 的原生绑定自愈保留该 workspace 的
+`clearSession(scope,cwd)` 的原生绑定自愈保留该 workspace 的
 指标和 transcript。v0.16.0 以前格式的文件在启动时改名为 `sessions.json.v1.bak`，并从空状态开始。
 
 `src/bot/job-ledger.ts` 的 `JobLedger` 使用独立 `jobs.json` schema 1。`enqueue(message)` 仅在原子
@@ -459,29 +457,18 @@ export async function onboardPersonalAgent(deps?: RegistrationDeps): Promise<Onb
 默认使用 `@larksuite/channel` 的 `registerApp`，终端打印二维码等待扫码；可通过 `deps` 注入
 `register` / `renderQr` / `print` 便于测试。
 
-### 2.4 Git worktree · Git worktree manager
+### 2.4 项目群 · Project groups
 
-`src/workspace/git-worktree.ts` 提供：
+- `src/workspace/project-groups.ts` 的 `ProjectGroups.open(cwd, person)` 返回 `{ project, created }`：同一目录并发打开只建一个群，
+  已绑定的群仍存在时直接返回，已解散或无人时重建。`welcome(project, messageId?)` 发出或更新群里的第一张卡，补权限完成后原地更新。
+- `src/workspace/store.ts` 的 `WorkspaceStore` 保存 `projects`（chatId → 名称、目录、打开人）；`cwdFor(scope)` 对项目群的主聊天、话题和
+  成员 scope 都返回项目目录。旧版本的 `chats` 与 `named` 只读沿用，出现在 `knownProjects()` 里。
+- `src/workspace/session-directory.ts` 的 `sessionDirectory(worktreesRoot, scope, project)` 返回执行目录：项目目录，或旧版本已为该
+  scope 建好的 worktree。
+- `src/onboard/permissions.ts` 的 `AppPermissions`：`canReadGroups()` 查询权限，`upgrade()` 返回补权限页面与结果。
+- `src/commands/open.ts` 的 `findProjects(query, known)` 按名称、路径、已知项目的同级目录查找。
 
-```ts
-export interface WorktreeEnsureResult {
-  cwd: string;
-  created: boolean;
-  branch?: string;
-}
-
-export class GitWorktreeManager {
-  ensure(scope: string, base: string): Promise<WorktreeEnsureResult>;
-  isGitRepository(cwd: string): Promise<boolean>;
-}
-```
-
-当前目录是 Git 仓库时，`runAgentBatch` 为每个 scope + canonical base path 在
-`~/.dsh-lark/profiles/<profile>/worktrees/<scope-slug>-<path-hash>/` 创建 `dsh-lark/<slug>-*` 分支的 worktree
-（slug 经过净化并做 realpath containment 校验）；非 Git 目录保持原路径。若 base 下有
-`.dsh-lark/AGENTS.md` 或 `AGENTS.md` 且目标 worktree 没有，则复制为目标根目录 `AGENTS.md`。
-
-`src/workspace/store.ts` 维护命名工作区 `lastUsed` 索引；`/ws` 打开控制台的「切换项目」页。消息进入 pending queue 时固化 workspace cwd；即使等待期间
+消息进入 pending queue 时固化 workspace cwd；即使等待期间
 切换工作台，该消息仍在原项目执行。pending queue 只合并同一固化 workspace 的连续消息，其他
 workspace 的消息按原快照重新排队，不会串入同一次 run，也不会因 debounce batch 丢失。
 
@@ -696,7 +683,7 @@ button `value` 统一编码成 V2 `behaviors:[{type:'callback',value}]`；表单
 `replyToMessageId` 命中 pending 卡时，bridge 在命令/任务队列之前把非空 text/post 正文作为字符串答案。
 未引用卡片的普通文字消息用来回答该 scope 最近的提问（`latestPending`），没有提问时用来回答最近的计划；以 `/` 开头的
 消息仍是命令。文字答案不强制映射回选项，因而可表达补充说明。
-群聊 channel 底层允许事件进入 bridge 后再执行 mention gate：普通消息仍要求 @（`groupNoAt` 除外），
+群聊 channel 底层允许事件进入 bridge 后再执行 mention gate：项目群的消息放行，除非只 @ 了别人；其他群的普通消息仍要求 @（`groupNoAt` 除外），
 只有 pending-card reply 免 @；topic scope 必须匹配 thread，member scope 必须匹配 sender open_id，拒绝路径不结算也不入队。
 
 `src/notify/plan-tool.ts` 注册 `lark_request_plan_approval` raw-schema dsh 工具，并通过
@@ -736,7 +723,7 @@ headers/body inactivity timeout 把仍有效的人机决策误判为 `fetch fail
 
 已接入：`src/core/logger.ts`（字段名 + 字符串正则双重脱敏）、`src/media/attachments.ts`
 （containment + UTF-8 安全读取；图片下载后由 `image-file.ts` 按 magic bytes 限定为
-PNG/JPEG/WebP/GIF 并补扩展名）、`src/workspace/git-worktree.ts`（containment）、
+PNG/JPEG/WebP/GIF 并补扩展名）、
 `src/bridge/channel.ts`（默认拒绝 dmMode + 过期消息）。详细威胁模型见根目录 `SECURITY.md`。
 
 ## 6. 结构化日志 · Structured logging
@@ -853,7 +840,7 @@ export interface Logger {
 - `src/bridge/channel.ts`：`startChannel(deps)` 建立飞书长连接，路由 `message` / `cardAction`
   与机器人菜单、进群事件，处理卡片按钮；bot sender 只有在 fleet identity
   唯一、enabled、真实 @ 当前 bot 时进入任务管线，且跳过 slash-command dispatch。
-- `src/bridge/run-flow.ts`：`runAgentBatch(input)` 单次 agent 运行（worktree 确保、事件消费、
+- `src/bridge/run-flow.ts`：`runAgentBatch(input)` 单次 agent 运行（执行目录、事件消费、
   超时看门狗、审批/问答接线）；`approvalHandlerFor` / `questionHandlerFor` 提供卡片回调。
 - `src/bridge/lark-channel.ts`：`adaptLarkChannel` 把 `LarkChannel` 适配为 `StreamingChannel`。
   `openCard(chatId, card, options)` 返回 `LiveCard`：`update(card)` 合并 300 ms 内的变化并单路串行更新，
@@ -875,7 +862,7 @@ export interface Logger {
 `src/media/outbound-files.ts` 的 `prepareOutboundFile` 负责 agent 结果文件的 realpath、普通文件、
 basename 与默认 20 MiB 上限校验。`src/notify/file-handler.ts` 以 native session 反查 immutable
 scope/workspace 与 chat/thread，允许根由 bridge 计算为当前 workspace、该 scope 的实际执行
-worktree、该 scope 归档目录和实例日志；runtime 提交的 cwd 只用于解析相对路径，不能扩大允许根。
+目录、该 scope 归档目录和实例日志；runtime 提交的 cwd 只用于解析相对路径，不能扩大允许根。
 
 `src/diagnostics/bundle.ts` 的 `createDiagnosticBundle(input)` 生成下载文件：环境/版本、非敏感配置
 计数、当前 scope+workspace 的 model/session/run/pending/job 摘要、managed service 状态，以及
@@ -912,14 +899,6 @@ destination, secret, enabled, mentionMap? }`，`OutboundSinkRegistry.broadcast(i
 交付 seam。默认直接透传；启用策略后按 scope 等待合并窗口，每条取至多 `maxBatchSize`，超出项留在
 内存队列并按 `minIntervalMs` 继续发送。单项保留原 reply/thread；多项保留 thread、移除单一 reply
 anchor，并在正文标出每个原 messageId。发送失败 reject 对应批次，由 `RunPresenter` 改用纯文本卡片重发；其他批次不丢失。
-
-`src/bridge/group-message-poller.ts` 提供 opt-in `GroupMessagePoller`（issue #50）：通过飞书
-`im.message.list` 对 `ScopeDirectory` 中已知的 group/topic 做增量轮询，再使用
-`LarkChannel.fetchMessage` 归一化并复用实时消息处理管线。每个 chat 维护内存水位，实时事件与
-轮询路径共享 message ID claim；分页按创建时间升序处理。轮询只接受进程启动后的、fresh、
-未删除、非 system、非 bot 且位于显式 `allowedUsers`（以及可选 `allowedChats`）中的消息；单群
-失败不阻塞其他群，处理失败不会推进该消息水位。`doctor` 在功能开启且已有登记群时真实探测
-历史 API 权限。
 
 `src/bot/fleet-store.ts` 持久化 `fleet.json`：实例名 → bridge profile / dsh profile / 独立 DSH_HOME /
 enabled / 官方 bot open_id/name。启动连接后通过 `LarkChannel.getBotIdentity()` 登记；`bot add`

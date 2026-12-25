@@ -33,7 +33,7 @@ export async function consoleSettings(ctx: CommandContext): Promise<Omit<Console
     isolation: ctx.isolationStore?.get(ctx.chatId) ?? 'topic',
     concurrency: ctx.concurrencyStore.get(ctx.scope) ?? ctx.defaultScopeConcurrency,
     timeoutMinutes: Math.round(timeoutMs / 60_000),
-    workspaces: ctx.workspaces.listIndex().map(({ name, cwd: path }) => ({ name, cwd: path })),
+    projects: ctx.workspaces.knownProjects(),
     roles: ctx.roleStore.list().map(({ id, name }) => ({ id, name })),
     ...(role ? { role: role.name } : {}),
   };

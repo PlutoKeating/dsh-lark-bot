@@ -7,7 +7,7 @@ description: Commands you can use with dsh-lark-bot in chat and in a terminal.
 
 You can do most things by pressing buttons in the console, which opens when you send “menu”. Use this page to look up a command.
 
-Send commands in the chat. In a group, mention the bot first. Parts in square brackets are optional, and a vertical bar means choose one. Send `/help` for the full list in your version.
+Send commands in the chat. Mention the bot first in ordinary groups; project groups need no mention. Parts in square brackets are optional, and a vertical bar means choose one. Send `/help` for the full list in your version.
 
 ## Most used
 
@@ -24,7 +24,6 @@ Send commands in the chat. In a group, mention the bot first. Parts in square br
 | Command | What it does |
 | --- | --- |
 | `/compact` | Summarize the older conversation to free up context |
-| `/newg <name>` | Create a group with its own session |
 | `/resume` | Show recent context |
 | `/retention [N\|default]` | Set how many messages a session keeps |
 | `/archive [note]` | Archive and export this session |
@@ -36,11 +35,7 @@ Send commands in the chat. In a group, mention the bot first. Parts in square br
 
 | Command | What it does |
 | --- | --- |
-| `/cd <path>` | Switch to the session for a folder |
-| `/ws list` | List saved folders |
-| `/ws save <name>` | Save the current folder under a name |
-| `/ws use <name>` | Switch to a saved folder |
-| `/ws remove <name>` | Remove the saved name. The folder is not deleted |
+| `/open [project or path]` | Open a project: go to its group, or create it |
 
 ## Tasks
 

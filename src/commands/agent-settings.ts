@@ -31,7 +31,7 @@ export async function describeSettings(ctx: CommandContext): Promise<string> {
     '[Choices]',
     `models: ${models.join(', ') || 'none'}`,
     `roles: ${settings.roles.map(({ id }) => id).join(', ') || 'none'}`,
-    `workspaces: ${settings.workspaces.map(({ name, cwd }) => `${name}=${cwd}`).join(', ') || 'none'}`,
+    `projects: ${settings.projects.map(({ name, cwd }) => `${name}=${cwd}`).join(', ') || 'none'}`,
     '',
     '[Commands for lark_configure]',
     ...renderAgentCommandUsage(),

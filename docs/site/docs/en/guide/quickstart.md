@@ -43,13 +43,15 @@ In the direct chat, say what you want done:
 Take a look at this project and tell me what it does in three sentences
 ```
 
-To work on a particular project, switch to its folder first:
+To work on a particular project, open it:
 
 ```text
-/cd ~/projects/my-app
+/open ~/projects/my-app
 ```
 
-In a group, add the bot and mention it with @. Send “menu” to open the console, where the common actions live. Next, read [Everyday use](/en/guide/features).
+The bot creates a group named after the project, with you in it. Say what you want done there; no @ needed. Every project has its own group, so switching projects means switching groups.
+
+Send “menu” to open the console, where the common actions live. Next, read [Everyday use](/en/guide/features).
 
 ## Keep it online
 

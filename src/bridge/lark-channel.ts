@@ -13,39 +13,42 @@ const CARD_PATCH_ATTEMPTS = 3;
 const CARD_PATCH_RETRY_MS = 500;
 
 /**
- * Feishu signals that the target message no longer exists (it was recalled,
- * replaced, or evicted) by returning HTTP 400 with error code `230011` and a
- * message of "The message was withdrawn". Such a card can never be patched again.
- * The classifier walks the thrown error object (which may be an Axios-style error with
- * `response.data` as an object or array, or the raw `[rawError, {code,msg}]`
- * tuple the SDK surfaces) and looks for `code 230011` or a "withdrawn" message.
+ * Whether Feishu refused a request with one of these codes. The SDK throws the
+ * code in several shapes: an Axios-style error with `response.data` as an
+ * object or array, or a `[rawError, {code, msg}]` tuple.
  */
-function isMessageWithdrawn(error: unknown): boolean {
+function refusedWith(error: unknown, codes: readonly number[]): boolean {
   const seen = new Set<unknown>();
   const stack: unknown[] = [error];
   while (stack.length > 0) {
     const node = stack.pop();
-    if (node === null || node === undefined) continue;
-    if (typeof node === 'string') {
-      if (node.toLowerCase().includes('withdrawn')) return true;
-      continue;
-    }
-    if (typeof node !== 'object' || seen.has(node)) continue;
+    if (node === null || typeof node !== 'object' || seen.has(node)) continue;
     seen.add(node);
     if (Array.isArray(node)) {
-      for (const item of node) stack.push(item);
+      stack.push(...node as unknown[]);
       continue;
     }
     const record = node as Record<string, unknown>;
-    if (record['code'] === 230011) return true;
-    if (typeof record['message'] === 'string' && record['message'].toLowerCase().includes('withdrawn')) return true;
-    if (typeof record['msg'] === 'string' && record['msg'].toLowerCase().includes('withdrawn')) return true;
-    for (const key of ['response', 'data', 'error', 'errors']) {
-      const value = record[key];
-      if (value !== undefined && value !== null) stack.push(value);
-    }
+    if (typeof record.code === 'number' && codes.includes(record.code)) return true;
+    stack.push(record.response, record.data, record.error, record.errors);
   }
   return false;
+}
+
+/** The card was recalled or replaced and can never be patched again. */
+const MESSAGE_WITHDRAWN = [230011];
+/** No such group, a dissolved one, or one the bot was removed from. */
+const GROUP_GONE = [232006, 232009, 232011, 99992356];
+
+/** False once a group was dissolved, everybody left it, or the bot was removed. */
+export async function groupExists(channel: Pick<LarkChannel, 'rawClient'>, chatId: string): Promise<boolean> {
+  try {
+    const { data } = await channel.rawClient.im.v1.chat.get({ path: { chat_id: chatId } });
+    return data?.chat_status === 'normal' && data.user_count !== '0';
+  } catch (error) {
+    if (refusedWith(error, GROUP_GONE)) return false;
+    throw error;
+  }
 }
 
 function toLarkSendOptions(options: BridgeSendOptions | undefined): SendOptions {
@@ -112,7 +115,7 @@ class PatchedCard implements LiveCard {
         await this.channel.updateCard(this.messageId, card);
         return;
       } catch (error) {
-        if (isMessageWithdrawn(error)) {
+        if (refusedWith(error, MESSAGE_WITHDRAWN)) {
           // Someone removed the card on purpose; the messages carry the result.
           this.gone = true;
           return;

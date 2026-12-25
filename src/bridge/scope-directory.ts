@@ -134,25 +134,6 @@ export class ScopeDirectory {
     };
   }
 
-  /** Unique chats observed by the bridge, including their persisted mode. */
-  knownChats(): Array<{
-    chatId: string;
-    chatMode: 'p2p' | 'group' | 'topic' | undefined;
-  }> {
-    const chats = new Map<
-      string,
-      { chatId: string; chatMode: 'p2p' | 'group' | 'topic' | undefined }
-    >();
-    for (const entry of Object.values(this.data.entries)) {
-      const existing = chats.get(entry.chatId);
-      chats.set(entry.chatId, {
-        chatId: entry.chatId,
-        chatMode: entry.chatMode ?? existing?.chatMode,
-      });
-    }
-    return [...chats.values()];
-  }
-
   async flush(): Promise<void> {
     await this.saving;
   }

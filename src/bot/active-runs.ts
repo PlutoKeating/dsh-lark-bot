@@ -3,6 +3,8 @@ import type { SteerInput, SteerReceipt } from '../adapters/types.js';
 export interface ActiveRunHandle {
   runId: string;
   workspaceCwd: string;
+  /** Name of the project, where its directory name alone would be ambiguous. */
+  project?: string;
   /** The message that started this run. */
   request?: string;
   /** What a person last added while this run was going on. */

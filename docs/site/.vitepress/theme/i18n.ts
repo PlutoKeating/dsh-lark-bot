@@ -116,7 +116,7 @@ const en: typeof zh = {
     lead: 'Everything it says arrives as a normal message. Tool calls fold into a card you can open for details or scroll past.',
     cells: [
       { title: 'Step in any time', text: 'Changed your mind halfway? Send a message. The agent reads it before its next step, without waiting for the task to end.', href: '/guide/features' },
-      { title: 'Tap, don’t type', text: 'Send “menu” to open the console: stop, start fresh, switch projects or models, and change permissions from one card.', href: '/guide/features' },
+      { title: 'Tap, don’t type', text: 'Send “menu” to open the console: stop, start fresh, open projects, switch models, and change permissions from one card.', href: '/guide/features' },
       { title: 'Several things at once', text: 'Every group and topic keeps its own context and project folder, so tasks can run side by side.', href: '/guide/features' },
     ],
   },

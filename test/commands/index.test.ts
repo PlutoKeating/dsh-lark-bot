@@ -522,36 +522,32 @@ describe('command router', () => {
     expect(json).toContain('上下文已用 19%');
   });
 
-  it('switches /cd by interrupting the old workspace run without clearing its session', async () => {
-    const ctx = makeContext();
-    ctx.sessions.set('chat-a', 'session-a', '/tmp/default');
-    ctx.sessions.recordExchange('chat-a', '/tmp/default', ['context a'], 'answer a');
-    const stop = vi.fn();
-    ctx.activeRuns.set('chat-a', { runId: 'run-a', workspaceCwd: '/tmp/default', stop });
-    const handled = await tryHandleCommand('/cd /tmp', ctx);
-
-    expect(handled).toBe(true);
-    expect(ctx.workspaces.cwdFor('chat-a')).toBe('/tmp');
-    expect(ctx.sessions.resumeFor('chat-a', '/tmp/default')).toBe('session-a');
-    expect(ctx.sessions.historyFor('chat-a', '/tmp/default')).toHaveLength(2);
-    expect(stop).toHaveBeenCalledOnce();
-    expect(ctx.channel.sendMarkdown).toHaveBeenCalled();
-  });
-
-  it('rejects a nonexistent /cd target before changing workspace state', async () => {
-    const ctx = makeContext();
-    await tryHandleCommand('/cd /definitely-not-a-dsh-workspace', ctx);
-    expect(ctx.workspaces.cwdFor('chat-a')).toBeUndefined();
-    expect(ctx.channel.sendMarkdown).toHaveBeenCalledWith(
-      'chat-a', expect.stringContaining('目录不存在'), { replyTo: 'msg-1' },
-    );
+  it('/open leads to the group of a project, which an allowlist of groups lets only administrators create', async () => {
+    const open = vi.fn(async (cwd: string, owner: string) => ({
+      project: { chatId: 'oc_new', name: 'tmp', cwd, owner, lastOpened: 1 }, created: true,
+    }));
+    const attempt = async (senderId: string, allowedChats: string[]) => {
+      const accessManager = makeAccessManager({ admins: ['ou_admin'], allowedChats });
+      const addChat = vi.spyOn(accessManager, 'addChat').mockResolvedValue();
+      const sendCard = vi.fn(async (_chatId: string, _card: object) => 'card');
+      const sendMarkdown = vi.fn(async () => {});
+      open.mockClear();
+      await tryHandleCommand('/open /tmp', makeContext({
+        senderId, accessManager, projects: { open, linkTo: (chatId: string) => `https://link.test/${chatId}` },
+        channel: { sendCard, sendMarkdown } as unknown as CommandChannel,
+      }));
+      return { opened: open.mock.calls.length === 1, added: addChat.mock.calls.length, card: JSON.stringify(sendCard.mock.calls[0]?.[1]) };
+    };
+    expect(await attempt('ou_member', [])).toMatchObject({ opened: true, added: 0, card: expect.stringContaining('https://link.test/oc_new') });
+    expect(await attempt('ou_member', ['oc_known'])).toMatchObject({ opened: false, added: 0 });
+    expect(await attempt('ou_admin', ['oc_known'])).toMatchObject({ opened: true, added: 1 });
   });
 
   it('/new clears only the currently selected workspace session', async () => {
     const ctx = makeContext();
     ctx.sessions.set('chat-a', 'session-a', '/tmp/default');
     ctx.sessions.set('chat-a', 'session-b', '/tmp/project-b');
-    ctx.workspaces.setCwd('chat-a', '/tmp/project-b');
+    ctx.workspaces.bindProject({ chatId: 'chat-a', name: 'b', cwd: '/tmp/project-b', owner: 'ou', lastOpened: 1 });
 
     await tryHandleCommand('/new', ctx);
 
@@ -585,23 +581,6 @@ describe('command router', () => {
     await tryHandleCommand('/new', ctx);
 
     expect(sendMarkdown).toHaveBeenCalledTimes(1);
-  });
-
-  it('/ws use stops the old workspace run and restores the named workspace session', async () => {
-    const ctx = makeContext();
-    ctx.workspaces.saveNamed('project-a', '/tmp/project-a');
-    ctx.workspaces.setCwd('chat-a', '/tmp/project-b');
-    ctx.sessions.set('chat-a', 'session-a', '/tmp/project-a');
-    const stopB = vi.fn().mockResolvedValue(undefined);
-    ctx.activeRuns.set('chat-a', {
-      runId: 'run-b', workspaceCwd: '/tmp/project-b', stop: stopB,
-    });
-
-    await tryHandleCommand('/ws use project-a', ctx);
-
-    expect(ctx.workspaces.cwdFor('chat-a')).toBe('/tmp/project-a');
-    expect(ctx.sessions.resumeFor('chat-a', '/tmp/project-a')).toBe('session-a');
-    expect(stopB).toHaveBeenCalledOnce();
   });
 
   it('/status counts pending interactions only for the current workspace owners', async () => {
@@ -663,7 +642,7 @@ describe('command router', () => {
 
     const command = tryHandleCommand('/ask Why?', ctx);
     await vi.waitFor(() => expect(questions.pendingForMessage('question-card')).toBeDefined());
-    workspaces.setCwd('chat-a', '/tmp/project-b');
+    workspaces.bindProject({ chatId: 'chat-a', name: 'b', cwd: '/tmp/project-b', owner: 'ou', lastOpened: 1 });
     const pending = questions.pendingForMessage('question-card')!;
     questions.resolve('chat-a', pending.id, 'Because');
     await command;
@@ -1000,7 +979,7 @@ describe('command router', () => {
     expect(body).toContain('/provider');
     expect(body).toContain('/key');
     expect(body).toContain('/help');
-    expect(body).toContain('/newg');
+    expect(body).toContain('/open');
   });
 
   it('/mode opens a plain-language card and persists a selected mode for the scope', async () => {
@@ -1035,60 +1014,6 @@ describe('command router', () => {
     expect(ctx.channel.sendMarkdown).toHaveBeenCalledWith(
       'chat-a', expect.stringContaining('兼容别名'), { replyTo: 'msg-1' },
     );
-  });
-
-  it('/newg creates a group, invites the sender and replies with a link', async () => {
-    const createChat = vi.fn().mockResolvedValue({ chatId: 'oc_new_group' });
-    const ctx = makeContext({
-      senderId: 'ou_sender',
-      channel: {
-        sendMarkdown: vi.fn().mockResolvedValue(undefined),
-        createChat,
-      } as unknown as CommandChannel,
-    });
-
-    const handled = await tryHandleCommand('/newg 项目A', ctx);
-
-    expect(handled).toBe(true);
-    expect(createChat).toHaveBeenCalledWith({
-      name: '项目A',
-      chatType: 'private',
-      chatMode: 'group',
-      inviteUserIds: ['ou_sender'],
-      userIdType: 'open_id',
-    });
-    const body = (ctx.channel.sendMarkdown as ReturnType<typeof vi.fn>).mock
-      .calls[0]?.[1] as string;
-    expect(body).toContain('项目A');
-    expect(body).toContain('oc_new_group');
-    expect(body).toContain('applink.feishu.cn/client/chat/open?openChatId=oc_new_group');
-  });
-
-  it('/newg without a name prints usage', async () => {
-    const ctx = makeContext();
-    await tryHandleCommand('/newg', ctx);
-
-    const body = (ctx.channel.sendMarkdown as ReturnType<typeof vi.fn>).mock
-      .calls[0]?.[1] as string;
-    expect(body).toContain('用法');
-    expect(ctx.channel.createChat).toBeUndefined();
-  });
-
-  it('/newg surfaces create failures', async () => {
-    const ctx = makeContext({
-      senderId: 'ou_sender',
-      channel: {
-        sendMarkdown: vi.fn().mockResolvedValue(undefined),
-        createChat: vi.fn().mockRejectedValue(new Error('scope missing')),
-      } as unknown as CommandChannel,
-    });
-
-    await tryHandleCommand('/newg 项目A', ctx);
-
-    const body = (ctx.channel.sendMarkdown as ReturnType<typeof vi.fn>).mock
-      .calls[0]?.[1] as string;
-    expect(body).toContain('建群失败');
-    expect(body).toContain('scope missing');
   });
 
   it('/version reports a newer npm version with the upgrade hint', async () => {
