@@ -93,7 +93,7 @@ export async function handleConsoleAction(
     void tryHandleCommand(line, ctx).then(refresh).catch(async (error: unknown) => {
       log.fail('console', error, { scope: ctx.scope, line: action.line });
       await ctx.channel.sendMarkdown(ctx.chatId, `⚠️ ${error instanceof Error ? error.message : String(error)}`);
-    });
+    }).catch((error: unknown) => log.fail('console', error, { scope: ctx.scope }));
     return {};
   }
   await refresh();

@@ -1050,7 +1050,7 @@ describe('command router', () => {
       .calls[0]?.[1] as string;
     expect(body).toContain('项目A');
     expect(body).toContain('oc_new_group');
-    expect(body).toContain('applink.feishu.cn/client/chat/open?chatId=oc_new_group');
+    expect(body).toContain('applink.feishu.cn/client/chat/open?openChatId=oc_new_group');
   });
 
   it('/newg without a name prints usage', async () => {

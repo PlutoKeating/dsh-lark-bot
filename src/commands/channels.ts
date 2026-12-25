@@ -12,9 +12,9 @@ async function reply(ctx: CommandContext, zh: string, en: string): Promise<void>
   await ctx.channel.sendMarkdown(ctx.chatId, bilingualMarkdown(zh, en), { replyTo: ctx.messageId });
 }
 
-function requireAdmin(ctx: CommandContext): boolean {
+async function requireAdmin(ctx: CommandContext): Promise<boolean> {
   if (ctx.accessManager.isAdmin(ctx.senderId)) return true;
-  void reply(ctx, '仅管理员可管理通知渠道。', 'Only admins can manage notification channels.');
+  await reply(ctx, '仅管理员可管理通知渠道。', 'Only admins can manage notification channels.');
   return false;
 }
 
@@ -24,7 +24,7 @@ function requireAdmin(ctx: CommandContext): boolean {
  * response renders a masked value so the secret is never echoed back.
  */
 export async function handleChannels(args: string, ctx: CommandContext): Promise<void> {
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   const store = ctx.notificationChannels;
   if (!store) {
     await reply(ctx, '当前运行环境未启用通知渠道管理。', 'Notification channel management is unavailable in this runtime.');

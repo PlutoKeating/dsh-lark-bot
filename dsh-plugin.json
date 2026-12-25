@@ -3,7 +3,7 @@
   "manifestVersion": "0.15",
   "id": "io.github.plutokeating.dsh-lark-bot",
   "name": "dsh-lark-bot",
-  "version": "0.23.7",
+  "version": "0.23.8",
   "facets": {
     "host": {
       "entry": "dist/plugin.js",
@@ -30,7 +30,7 @@
     "repository": "https://github.com/PlutoKeating/dsh-lark-bot"
   },
   "artifact": {
-    "digest": "sha256:a6be0ed34997de06c9f6f42306cc98e6a307d8815ae8cbfec5c3a6cd480f8ae6",
+    "digest": "sha256:2a8ba22aeb1bf3976c17161b381810e637a44c44b25e665489aed84f0e2909a9",
     "algorithm": "sha256",
     "path": "dist/plugin.js"
   },
