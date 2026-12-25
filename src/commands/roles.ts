@@ -43,9 +43,9 @@ async function reply(ctx: CommandContext, zhCn: string, enUs: string): Promise<v
   });
 }
 
-function requireAdmin(ctx: CommandContext): boolean {
+async function requireAdmin(ctx: CommandContext): Promise<boolean> {
   if (!ctx.accessManager.isAdmin(ctx.senderId)) {
-    void reply(ctx, '仅管理员可执行该操作。', 'Only admins can perform this operation.');
+    await reply(ctx, '仅管理员可执行该操作。', 'Only admins can perform this operation.');
     return false;
   }
   return true;
@@ -107,7 +107,7 @@ async function handleRoleClear(_args: string, ctx: CommandContext): Promise<void
 
 /** `/role save <id> <name> [--persona ..] [--model ..] [--tools ..] [--rules ..]` — admin. */
 async function handleRoleSave(args: string, ctx: CommandContext): Promise<void> {
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   const { positionals, flags } = parseRoleArgs(args);
   const [id, name] = positionals;
   if (!id || !name) {
@@ -140,7 +140,7 @@ async function handleRoleSave(args: string, ctx: CommandContext): Promise<void> 
 
 /** `/role remove <id>` — admin. */
 async function handleRoleRemove(args: string, ctx: CommandContext): Promise<void> {
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   const id = args.trim();
   const removed = ctx.roleStore.remove(id);
   await reply(ctx, removed ? `已删除角色：\`${id}\`（相关 scope 绑定一并清除）。` : `未找到角色：\`${id}\``, removed ? `Removed role \`${id}\` and its scope bindings.` : `Role not found: \`${id}\``);

@@ -184,7 +184,7 @@ describe('dsh-lark-bot bundle plugin', () => {
     await vi.waitFor(() => {
       expect(service.status().state).toBe('running');
     });
-    expect(createChannel).toHaveBeenCalled();
+    expect(createChannel).toHaveBeenCalledWith(expect.objectContaining({ logger: expect.anything() }));
     expect(adapter.dispose).not.toHaveBeenCalled();
 
     await dispose();

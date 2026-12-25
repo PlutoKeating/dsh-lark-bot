@@ -47,9 +47,9 @@ async function reply(ctx: CommandContext, zhCn: string, enUs: string): Promise<v
   });
 }
 
-function requireAdmin(ctx: CommandContext): boolean {
+async function requireAdmin(ctx: CommandContext): Promise<boolean> {
   if (!ctx.accessManager.isAdmin(ctx.senderId)) {
-    void reply(ctx, '仅管理员可执行该操作。', 'Only admins can perform this operation.');
+    await reply(ctx, '仅管理员可执行该操作。', 'Only admins can perform this operation.');
     return false;
   }
   return true;
@@ -147,7 +147,7 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
       await reply(ctx, '用法：`/model default <modelId>`', 'Usage: `/model default <modelId>`');
       return;
     }
-    if (!requireAdmin(ctx)) return;
+    if (!(await requireAdmin(ctx))) return;
     const route = await ctx.dshConfig.resolveModelRoute(id);
     if (!route) {
       await reply(ctx, `未找到模型 \`${id}\`，可用 /model 查看列表。`, `Model \`${id}\` was not found. Use /model to list models.`);
@@ -165,7 +165,7 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
   }
 
   if (sub === 'add' || sub === 'remove') {
-    if (!requireAdmin(ctx)) return;
+    if (!(await requireAdmin(ctx))) return;
     const providerId = rest[0];
     const id = rest[1];
     if (!providerId || !id) {
@@ -198,7 +198,7 @@ export async function handleProvider(args: string, ctx: CommandContext): Promise
   const [sub, id] = positionals;
 
   if ((sub === 'add' || sub === 'update') && id) {
-    if (!requireAdmin(ctx)) return;
+    if (!(await requireAdmin(ctx))) return;
     const deepseekFlags = ['base-url', 'api-key-env'];
     const piAiFlags = [
       'display-name',
@@ -288,7 +288,7 @@ export async function handleProvider(args: string, ctx: CommandContext): Promise
   }
 
   if (sub === 'remove' && id) {
-    if (!requireAdmin(ctx)) return;
+    if (!(await requireAdmin(ctx))) return;
     if (id === DEEPSEEK_PROVIDER) {
       await ctx.dshConfig.removeDeepseekProvider();
       await reply(
@@ -348,7 +348,7 @@ export async function handleKey(args: string, ctx: CommandContext): Promise<void
     return;
   }
 
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
 
   if (sub === 'set') {
     const ref = rest[0];

@@ -510,7 +510,7 @@ async function handleIsolation(args: string, ctx: CommandContext): Promise<void>
     await reply(ctx, '用法：`/isolation group|topic|member`', 'Usage: `/isolation group|topic|member`');
     return;
   }
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   if (!ctx.isolationStore) {
     await reply(ctx, '当前运行环境未启用群聊隔离策略存储。', 'Group isolation policy storage is not enabled in this runtime.');
     return;
@@ -552,7 +552,7 @@ async function handleVersion(_args: string, ctx: CommandContext): Promise<void> 
 }
 
 async function handleUpgrade(_args: string, ctx: CommandContext): Promise<void> {
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   if (!ctx.senderId || !ctx.channelUpdates) {
     await reply(ctx, '当前运行方式不支持飞书内更新。', 'In-chat updates are unavailable in this runtime.');
     return;
@@ -584,7 +584,7 @@ async function handleUpgrade(_args: string, ctx: CommandContext): Promise<void> 
 }
 
 async function handleRestart(args: string, ctx: CommandContext): Promise<void> {
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   if (!ctx.senderId || !ctx.restarts) return;
   if (!await ctx.restarts.installed()) {
     const { profile } = ctx.restarts;
@@ -612,7 +612,7 @@ async function handleRestart(args: string, ctx: CommandContext): Promise<void> {
 }
 
 async function handleDoctor(_args: string, ctx: CommandContext): Promise<void> {
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   if (!ctx.createDiagnosticBundle) {
     await reply(ctx, '诊断文件暂时不可用。', 'Diagnostics are unavailable.');
     return;
@@ -922,7 +922,7 @@ async function handlePermission(args: string, ctx: CommandContext): Promise<void
     );
     return;
   }
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   if (rawTarget.toLowerCase() === 'global') {
     const policy = input as PermissionPolicy;
     await permissions.setGlobal(policy);
@@ -1066,7 +1066,7 @@ async function handleInvite(args: string, ctx: CommandContext): Promise<void> {
   // （首个扫码绑定的 operator 自动成为管理员）。未鉴权时 `/invite admin <自己的
   // open_id>` 即可自我提权并解锁 /key set、/provider、/notify，因此写操作必须
   // 与其他特权命令（/role、/notify、/model、/provider、/key）使用同一守卫。
-  if (kind !== 'list' && !requireAdmin(ctx)) return;
+  if (kind !== 'list' && !(await requireAdmin(ctx))) return;
 
   if (kind === 'list') {
     const snapshot = ctx.accessManager.snapshot();
@@ -1134,9 +1134,9 @@ async function handleInvite(args: string, ctx: CommandContext): Promise<void> {
   await reply(ctx, '未知 `/invite` 类型，请使用 user / admin / group / list / remove。', 'Unknown `/invite` type. Use user / admin / group / list / remove.');
 }
 
-function requireAdmin(ctx: CommandContext): boolean {
+async function requireAdmin(ctx: CommandContext): Promise<boolean> {
   if (!ctx.accessManager.isAdmin(ctx.senderId)) {
-    void reply(ctx, '仅管理员可执行该操作。', 'Only admins can perform this operation.');
+    await reply(ctx, '仅管理员可执行该操作。', 'Only admins can perform this operation.');
     return false;
   }
   return true;
@@ -1213,7 +1213,7 @@ async function handleLanguage(args: string, ctx: CommandContext): Promise<void> 
     await reply(ctx, `语言策略：UI=按查看者；普通文本=${policy.plain}；Agent=${policy.agent}`, `Language policy: UI=per viewer; plain=${policy.plain}; agent=${policy.agent}`);
     return;
   }
-  if (!requireAdmin(ctx)) return;
+  if (!(await requireAdmin(ctx))) return;
   if (action === 'set' && field === 'plain' && (value === 'bilingual' || value === 'zh' || value === 'en')) {
     await ctx.languagePolicies.set({ plain: value });
   } else if (action === 'set' && field === 'agent' && (value === 'auto' || value === 'zh' || value === 'en')) {
@@ -1244,7 +1244,7 @@ async function handleSecret(args: string, ctx: CommandContext): Promise<void> {
     await reply(ctx, '用法：`/secret status|set|remove <dsh-credential|app-secret> <引用>`', 'Usage: `/secret status|set|remove <dsh-credential|app-secret> <reference>`');
     return;
   }
-  if (action !== 'status' && !requireAdmin(ctx)) return;
+  if (action !== 'status' && !(await requireAdmin(ctx))) return;
   if (action === 'status') {
     const configured = await ctx.secretService.configured(target, reference);
     await reply(ctx, `${target} \`${reference}\`：${configured ? '已配置' : '未配置'}`, `${target} \`${reference}\`: ${configured ? 'configured' : 'not configured'}`);

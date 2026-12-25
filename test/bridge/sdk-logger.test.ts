@@ -24,7 +24,7 @@ async function failingRequest(domain: string) {
   const { logger, text } = capture();
   const channel = createLarkChannel({ appId: 'cli_test', appSecret: SECRET, domain, logger });
   await channel.rawClient
-    .request({ method: 'GET', url: '/open-apis/im/v1/chats', params: { page_token: 'pagevalue' } })
+    .request({ method: 'GET', url: '/open-apis/im/v1/chats?page_token=pagevalue' })
     .catch(() => undefined);
   return text();
 }
@@ -54,6 +54,7 @@ describe('createSdkLogger', () => {
     expect(text).toContain('99991672');
     expect(text).toContain('Access denied');
     expect(text).not.toContain(TOKEN);
+    expect(text).not.toMatch(/authorization|bearer/i);
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain('pagevalue');
   });
