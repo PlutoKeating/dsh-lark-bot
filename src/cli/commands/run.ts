@@ -252,6 +252,8 @@ export async function startBridgeEngine(
     paths.languagePoliciesFile(profileName),
     defaultLanguagePolicy(activeProfile.tenant),
   );
+  // Read once: an update replaces the files on disk while this process still runs the old ones.
+  const runningVersion = currentVersion();
   const updateHandoff = new GuardianUpdateHandoff({
     file: paths.profilePath(profileName, 'guardian', 'update.json'),
     packageName: ownPackageInfo().name,
@@ -908,10 +910,6 @@ export async function startBridgeEngine(
     });
   };
   void deliverUpdateResult().catch((error) => log.fail('upgrade', error, { step: 'deliver-result' }));
-  const updateResultTimer = setInterval(() => {
-    void deliverUpdateResult().catch((error) => log.fail('upgrade', error, { step: 'deliver-result' }));
-  }, 2_000);
-  updateResultTimer.unref?.();
   await recoverDurableJobs(jobRecovery, jobs, pending, streaming);
   await notifyServer.start();
   process.env.DSH_LARK_NOTIFY_URL = notifyServer.url ?? '';
@@ -930,8 +928,12 @@ export async function startBridgeEngine(
   // Version equality only proves that replacement files were loaded. Mark the
   // handoff successful after the channel, callback server, and heartbeat are
   // all ready so a bridge that fails during startup cannot report success.
-  await updateHandoff.reconcile(currentVersion());
+  await updateHandoff.reconcile(runningVersion);
   void deliverUpdateResult().catch((error) => log.fail('upgrade', error, { step: 'deliver-result' }));
+  const updateResultTimer = setInterval(() => {
+    void updateHandoff.reconcile(runningVersion).then(deliverUpdateResult).catch((error) => log.fail('upgrade', error, { step: 'deliver-result' }));
+  }, 2_000);
+  updateResultTimer.unref?.();
   void restarts.deliver(async (route) => {
     await liveChannel().sendMarkdown(
       route.chatId,

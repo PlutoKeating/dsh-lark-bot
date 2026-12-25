@@ -1018,7 +1018,7 @@ worker 固定在 `guardian/update-worker/cwd`（0700）执行，并使用
 最多三次、合计 30 分钟：先用用户自己的 npm 配置（`~/.npmrc` 的 registry 与代理）；断流、registry 报 5xx 或没有目标版本时改用
 官方 registry；最后不带安装时记录的代理再试一次。各次共用同一份下载缓存，失败后保留，下次 `/upgrade` 接着下载；
 其他版本的缓存在开始时清理。失败只持久化
-`filesystem-access | registry-unavailable | version-unavailable | bootstrap-unavailable | upgrade-failed` 类别和有界安全摘要，
+`filesystem-access | registry-unavailable | version-unavailable | bootstrap-unavailable | interrupted | upgrade-failed` 类别和有界安全摘要，
 原始 stdout/stderr 不进入状态文件或飞书消息。
 包本体安装完成后，升级器用 `readInstalledPackage()` 从目标 dsh profile 重新读取并校验包名、版本和
 稳定根路径。目标包缺失或版本不符时升级立即失败，不进入 guardian/profile 重启。
@@ -1027,6 +1027,8 @@ Guardian 重装 systemd unit 时会从 PATH 过滤 `_npx`、update-worker npm ca
 重载后的 bridge 在飞书通道、callback server 与 heartbeat 全部就绪后，才以自身实际版本协调被
 service cgroup 重启中断的 worker，并向原路由只回执一次；启动中途失败会保持 running/failed，
 不会仅凭版本相等误报成功。
+worker 启动后把自己的 pid 写入状态文件。更新进行中时，`/upgrade` 与旧更新卡都显示目标版本和已进行的时间，不再给出新的确认卡；
+worker 没有留下结果就退出时，bridge 随即以 `interrupted` 回报，并允许重新更新。
 `/new` / `/reset` 每次执行一次 best-effort npm 查询，仅在严格新版本存在时发送一条短文本提醒；
 registry 失败和已是最新均保持静默，不影响新会话。
 

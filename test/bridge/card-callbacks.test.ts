@@ -19,8 +19,23 @@ describe('answerCardActions', () => {
       return { toast: { type: 'info', content: 'ok' } };
     });
     expect(response).toEqual({ toast: { type: 'info', content: 'ok' }, card: { type: 'raw', data: { page: 'settings' } } });
-    await vi.runAllTimersAsync();
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('sends the answered card once more, in case a slow network lost the answer', async () => {
+    const { patch, channel, answer } = setup();
+    await answer('m1', async () => { await channel.updateCard('m1', { v: 1 }); });
+    await vi.runAllTimersAsync();
+    expect(patch.mock.calls).toEqual([['m1', { v: 1 }]]);
+  });
+
+  it('does not bring an answered card back over a newer one', async () => {
+    const { patch, channel, answer } = setup();
+    await answer('m1', async () => { await channel.updateCard('m1', { v: 1 }); });
+    void channel.updateCard('m1', { v: 2 });
+    await vi.runAllTimersAsync();
+    expect(patch.mock.calls).toEqual([['m1', { v: 2 }]]);
   });
 
   it('patches other cards at once and the tapped card only after the answer is out', async () => {

@@ -32,6 +32,8 @@ export interface GuardianUpdateState {
   dshProfile: string;
   route: GuardianUpdateRoute;
   startedAt: string;
+  /** Written by the worker itself, so that a worker that died is told apart from a slow one. */
+  workerPid?: number;
   finishedAt?: string;
   errorCode?: GuardianUpdateErrorCode;
   error?: string;
@@ -43,6 +45,7 @@ export type GuardianUpdateErrorCode =
   | 'registry-unavailable'
   | 'version-unavailable'
   | 'bootstrap-unavailable'
+  | 'interrupted'
   | 'upgrade-failed';
 
 export function guardianUpdateFailureHint(
@@ -68,6 +71,11 @@ export function guardianUpdateFailureHint(
       return {
         zh: '无法启动 npm/npx；请发送 `/doctor` 检查 Node.js 与 npm。',
         en: 'npm/npx could not start. Send `/doctor` to check Node.js and npm.',
+      };
+    case 'interrupted':
+      return {
+        zh: '更新中途被打断，可能是机器人或电脑重启了；已下载的部分会保留，请重新发送 `/upgrade`。',
+        en: 'The update was cut off, perhaps by a restart of the bot or the computer. What is already downloaded is kept; send `/upgrade` again.',
       };
     default:
       return {
@@ -96,7 +104,7 @@ export interface GuardianUpdateWorkerOptions {
 
 export type StartGuardianUpdateResult =
   | { accepted: true; id: string }
-  | { accepted: false; reason: 'busy'; id: string };
+  | { accepted: false; reason: 'busy'; id: string; targetVersion: string; startedAt: string };
 
 async function loadState(file: string): Promise<GuardianUpdateState | undefined> {
   try {
@@ -111,6 +119,16 @@ async function loadState(file: string): Promise<GuardianUpdateState | undefined>
 async function saveState(file: string, state: GuardianUpdateState): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
   await writeFileAtomic(file, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+}
+
+function workerIsGone(state: GuardianUpdateState): boolean {
+  if (state.workerPid === undefined) return false;
+  try {
+    process.kill(state.workerPid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
 }
 
 function validPackageName(value: string): boolean {
@@ -201,6 +219,7 @@ export async function runGuardianUpdateWorker(
   if (!validPackageName(state.packageName) || !validVersion(state.targetVersion)) {
     throw new Error('guardian update request contains an invalid package or version');
   }
+  await saveState(request.stateFile, { ...state, workerPid: process.pid });
   const delayMs = options.delayMs ?? 1_500;
   if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
   const spec = `${state.packageName}@${state.targetVersion}`;
@@ -292,6 +311,17 @@ export class GuardianUpdateHandoff {
     this.id = options.id ?? randomUUID;
   }
 
+  /** The update in progress, if its worker is still alive and within its time. */
+  async running(): Promise<GuardianUpdateState | undefined> {
+    const state = await loadState(this.options.file);
+    return state?.status === 'running' && !this.isOverdue(state) && !workerIsGone(state) ? state : undefined;
+  }
+
+  private isOverdue(state: GuardianUpdateState): boolean {
+    const age = this.now().getTime() - Date.parse(state.startedAt);
+    return !(age <= (this.options.runningTimeoutMs ?? 35 * 60_000));
+  }
+
   async start(
     targetVersion: string,
     route: GuardianUpdateRoute,
@@ -313,16 +343,15 @@ export class GuardianUpdateHandoff {
     targetVersion: string,
     route: GuardianUpdateRoute,
   ): Promise<StartGuardianUpdateResult> {
-    const current = await loadState(this.options.file);
-    const runningAge = current?.status === 'running'
-      ? this.now().getTime() - Date.parse(current.startedAt)
-      : 0;
-    if (
-      current?.status === 'running' &&
-      Number.isFinite(runningAge) &&
-      runningAge <= (this.options.runningTimeoutMs ?? 35 * 60_000)
-    ) {
-      return { accepted: false, reason: 'busy', id: current.id };
+    const current = await this.running();
+    if (current) {
+      return {
+        accepted: false,
+        reason: 'busy',
+        id: current.id,
+        targetVersion: current.targetVersion,
+        startedAt: current.startedAt,
+      };
     }
     const id = this.id();
     const state: GuardianUpdateState = {
@@ -374,13 +403,18 @@ export class GuardianUpdateHandoff {
       });
       return 'succeeded';
     }
-    const age = this.now().getTime() - Date.parse(state.startedAt);
-    if (Number.isFinite(age) && age > (this.options.runningTimeoutMs ?? 35 * 60_000)) {
+    const gone = workerIsGone(state);
+    if (gone || this.isOverdue(state)) {
+      // The worker records its result as the last thing it does before exiting.
+      if ((await loadState(this.options.file))?.status !== 'running') return 'unchanged';
       await saveState(this.options.file, {
         ...state,
         status: 'failed',
         finishedAt: this.now().toISOString(),
-        error: 'update worker did not complete before the recovery deadline',
+        errorCode: 'interrupted',
+        error: gone
+          ? 'update worker exited without a result'
+          : 'update worker did not complete before the recovery deadline',
         delivered: false,
       });
       return 'failed';

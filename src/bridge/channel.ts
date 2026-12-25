@@ -43,7 +43,8 @@ import { COMMAND_CATALOG } from '../commands/catalog.js';
 import { syncQuickCommands } from '../onboard/quick-commands.js';
 import { configEnglish } from '../card/config-cards.js';
 import { EXECUTION_MODE_NAMES } from '../card/execution-mode-card.js';
-import { settleCard } from '../card/settled-card.js';
+import { settleCard, type LocalizedText } from '../card/settled-card.js';
+import { updateProgressText } from '../card/update-card.js';
 import type { SendOptions } from './send-options.js';
 import { adaptLarkChannel } from './lark-channel.js';
 import {
@@ -682,27 +683,24 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
             requesterId: actorId,
           },
         });
-        if (outcome.kind === 'stale') {
-          return toast('error', '此更新卡已失效，请重新发送 /upgrade', 'This card is stale; send /upgrade again');
+        const settle = (text: LocalizedText): void => { void settleCard(channel, event.messageId, text); };
+        switch (outcome.kind) {
+          case 'stale':
+            settle({ zh: '此更新卡已失效，请重新发送 /upgrade', en: 'This update card is stale; send /upgrade again' });
+            return toast('error', '此更新卡已失效', 'This card is stale');
+          case 'failed':
+            settle({ zh: '⚠️ 更新启动失败，请重新发送 /upgrade', en: '⚠️ The update failed to start; send /upgrade again' });
+            return toast('error', '更新启动失败', 'Failed to start');
+          case 'busy':
+            settle(updateProgressText(outcome.targetVersion, outcome.startedAt));
+            return toast('info', '已有更新正在进行', 'An update is already running');
+          case 'cancelled':
+            settle({ zh: '已取消更新', en: 'Update cancelled' });
+            return toast('info', '已取消', 'Cancelled');
+          case 'started':
+            settle(updateProgressText(outcome.targetVersion, new Date().toISOString()));
+            return toast('success', '已开始更新', 'Update started');
         }
-        if (outcome.kind === 'busy') {
-          return toast('info', '已有更新正在进行', 'An update is already running');
-        }
-        if (outcome.kind === 'failed') {
-          return toast('error', '更新启动失败，请重新发送 /upgrade', 'Failed to start; send /upgrade again');
-        }
-        if (event.messageId) {
-          void settleCard(
-            channel,
-            event.messageId,
-            outcome.kind === 'cancelled'
-              ? { zh: '已取消更新', en: 'Update cancelled' }
-              : { zh: `⬆️ 正在更新到 ${outcome.targetVersion}，完成后会告诉你`, en: `⬆️ Updating to ${outcome.targetVersion}; you will hear back when it is done` },
-          );
-        }
-        return outcome.kind === 'cancelled'
-          ? toast('info', '已取消', 'Cancelled')
-          : toast('success', '已开始更新', 'Update started');
       }
       if (value?.cmd === 'restart') {
         const actorId = event.operator?.openId;
