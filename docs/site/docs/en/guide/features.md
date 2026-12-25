@@ -76,6 +76,12 @@ Say what you want done in the group; no @ needed. To switch projects, switch gro
 
 Bots created by older versions lack one permission. The first message in the group then has a “Stop needing @” button: open it and confirm once.
 
+## See every project in the direct chat
+
+Send “menu” in the direct chat with the bot, and one card shows every project with news. Those waiting for you come first, and a tap takes you to the group. The card updates itself when something changes.
+
+When a project needs your approval or answer, its group moves to the top of your chat list until you have dealt with it.
+
 ## Let the agent change settings
 
 Just say it: “use a stronger model”, “think harder about this one”, “make this the default model”. The agent can change whatever commands and cards can, and may suggest a change when the task needs one. Model, permissions, effort, role and timeout apply to the task that is running; starting a new session waits until the turn ends.

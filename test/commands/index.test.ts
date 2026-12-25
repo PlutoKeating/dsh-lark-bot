@@ -524,7 +524,7 @@ describe('command router', () => {
 
   it('/open leads to the group of a project, which an allowlist of groups lets only administrators create', async () => {
     const open = vi.fn(async (cwd: string, owner: string) => ({
-      project: { chatId: 'oc_new', name: 'tmp', cwd, owner, lastOpened: 1 }, created: true,
+      project: { chatId: 'oc_new', name: 'tmp', cwd, members: [owner], lastOpened: 1 }, created: true,
     }));
     const attempt = async (senderId: string, allowedChats: string[]) => {
       const accessManager = makeAccessManager({ admins: ['ou_admin'], allowedChats });
@@ -547,7 +547,7 @@ describe('command router', () => {
     const ctx = makeContext();
     ctx.sessions.set('chat-a', 'session-a', '/tmp/default');
     ctx.sessions.set('chat-a', 'session-b', '/tmp/project-b');
-    ctx.workspaces.bindProject({ chatId: 'chat-a', name: 'b', cwd: '/tmp/project-b', owner: 'ou', lastOpened: 1 });
+    ctx.workspaces.bindProject({ chatId: 'chat-a', name: 'b', cwd: '/tmp/project-b', members: ['ou'], lastOpened: 1 });
 
     await tryHandleCommand('/new', ctx);
 
@@ -642,7 +642,7 @@ describe('command router', () => {
 
     const command = tryHandleCommand('/ask Why?', ctx);
     await vi.waitFor(() => expect(questions.pendingForMessage('question-card')).toBeDefined());
-    workspaces.bindProject({ chatId: 'chat-a', name: 'b', cwd: '/tmp/project-b', owner: 'ou', lastOpened: 1 });
+    workspaces.bindProject({ chatId: 'chat-a', name: 'b', cwd: '/tmp/project-b', members: ['ou'], lastOpened: 1 });
     const pending = questions.pendingForMessage('question-card')!;
     questions.resolve('chat-a', pending.id, 'Because');
     await command;

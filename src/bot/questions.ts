@@ -25,6 +25,8 @@ export interface PendingQuestionByMessage {
 export class QuestionRegistry {
   private readonly pending = new Map<string, PendingQuestion>();
   private readonly messageIndex = new Map<string, string>();
+  /** Told whenever a question starts or stops waiting. */
+  onChange: () => void = () => {};
   private readonly settledListeners = new Map<string, Set<(sessionId: string | undefined) => void>>();
 
   /** Number of question cards currently awaiting an answer in a scope. */
@@ -54,7 +56,12 @@ export class QuestionRegistry {
     };
   }
 
+  waitingScopes(): string[] {
+    return [...this.pending].map(([key, { input }]) => key.slice(0, -(input.id.length + 1)));
+  }
+
   private notifySettled(scope: string, sessionId: string | undefined): void {
+    this.onChange();
     for (const listener of this.settledListeners.get(scope) ?? []) listener(sessionId);
   }
 
@@ -73,6 +80,7 @@ export class QuestionRegistry {
         ...(sessionId === undefined ? {} : { sessionId }),
       });
     });
+    this.onChange();
     return { id, promise };
   }
 

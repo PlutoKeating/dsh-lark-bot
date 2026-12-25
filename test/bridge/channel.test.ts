@@ -1086,7 +1086,7 @@ describe('startChannel', () => {
     const fake = makeChannel();
     const pending = { push: vi.fn(), size: vi.fn().mockReturnValue(0), isFlushing: vi.fn().mockReturnValue(false) };
     const workspaces = new WorkspaceStore(':memory:');
-    workspaces.bindProject({ chatId: 'oc-project', name: 'shop', cwd: '/work/shop', owner: 'ou-1', lastOpened: 1 });
+    workspaces.bindProject({ chatId: 'oc-project', name: 'shop', cwd: '/work/shop', members: ['ou-1'], lastOpened: 1 });
     const start = async (groupNoAt: boolean) => {
       await startChannel({
         appId: 'cli_test',

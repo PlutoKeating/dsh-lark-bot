@@ -13,6 +13,8 @@ export interface ActiveRunHandle {
   doing?: string;
   /** The last message the agent wrote in this run. */
   lastSaid?(): string | undefined;
+  /** How it ended; unset while it runs and when somebody stopped it. */
+  outcome?: 'completed' | 'failed';
   /** Native session once the runtime reported it. */
   sessionId?(): string | undefined;
   /** Everyone whose messages this run is working on; '' for an unknown sender. */
@@ -30,6 +32,8 @@ export interface ActiveRunHandle {
 export class ActiveRuns {
   private readonly runs = new Map<string, Map<string, ActiveRunHandle>>();
   private readonly waiting = new Set<() => void>();
+  /** Told whenever a run starts, or ends and is handed over. */
+  onChange: (scope: string, ended?: ActiveRunHandle) => void = () => {};
   /** Runs somebody stopped instead of letting them finish. */
   private readonly interrupted = new WeakSet<ActiveRunHandle>();
 
@@ -52,6 +56,7 @@ export class ActiveRuns {
     const scoped = this.runs.get(scope) ?? new Map<string, ActiveRunHandle>();
     scoped.set(handle.runId, handle);
     this.runs.set(scope, scoped);
+    this.onChange(scope);
   }
 
   entries(): Array<[scope: string, run: ActiveRunHandle]> {
@@ -78,9 +83,11 @@ export class ActiveRuns {
   delete(scope: string, runId: string): boolean {
     const scoped = this.runs.get(scope);
     if (!scoped) return false;
+    const run = scoped.get(runId);
     const removed = scoped.delete(runId);
     if (scoped.size === 0) this.runs.delete(scope);
     this.wake();
+    this.onChange(scope, run);
     return removed;
   }
 
@@ -116,6 +123,7 @@ export class ActiveRuns {
     for (const handle of handles) this.interrupted.add(handle);
     await Promise.allSettled(handles.map((handle) => handle.stop()));
     this.wake();
+    this.onChange(scope);
     return handles.length;
   }
 
@@ -131,6 +139,7 @@ export class ActiveRuns {
     if (scoped.size === 0) this.runs.delete(scope);
     await Promise.allSettled(handles.map((handle) => handle.stop()));
     this.wake();
+    this.onChange(scope);
     return handles.length;
   }
 
@@ -144,6 +153,7 @@ export class ActiveRuns {
     if (scoped?.size === 0) this.runs.delete(scope);
     await handle.stop();
     this.wake();
+    this.onChange(scope);
     return true;
   }
 }

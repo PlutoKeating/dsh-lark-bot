@@ -15,6 +15,8 @@ interface PendingPlan {
 /** Pending human plan gates, keyed by the immutable run scope. */
 export class PlanApprovalRegistry {
   private readonly pending = new Map<string, Map<string, PendingPlan>>();
+  /** Told whenever a plan starts or stops waiting. */
+  onChange: () => void = () => {};
   private readonly settledListeners = new Map<string, Set<(sessionId: string) => void>>();
 
   pendingCount(scope: string, sessionId?: string): number {
@@ -49,6 +51,7 @@ export class PlanApprovalRegistry {
       scopePending.set(id, { sessionId, resolve, settled: false });
       this.pending.set(scope, scopePending);
     });
+    this.onChange();
     return { id, promise };
   }
 
@@ -107,7 +110,12 @@ export class PlanApprovalRegistry {
     return count;
   }
 
+  waitingScopes(): string[] {
+    return [...this.pending.keys()];
+  }
+
   private notifySettled(scope: string, sessionId: string): void {
+    this.onChange();
     for (const listener of this.settledListeners.get(scope) ?? []) listener(sessionId);
   }
 }

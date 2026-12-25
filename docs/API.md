@@ -461,11 +461,14 @@ export async function onboardPersonalAgent(deps?: RegistrationDeps): Promise<Onb
 
 - `src/workspace/project-groups.ts` 的 `ProjectGroups.open(cwd, person)` 返回 `{ project, created }`：同一目录并发打开只建一个群，
   已绑定的群仍存在时直接返回，已解散或无人时重建。`welcome(project, messageId?)` 发出或更新群里的第一张卡，补权限完成后原地更新。
-- `src/workspace/store.ts` 的 `WorkspaceStore` 保存 `projects`（chatId → 名称、目录、打开人）；`cwdFor(scope)` 对项目群的主聊天、话题和
+- `src/workspace/store.ts` 的 `WorkspaceStore` 保存 `projects`（chatId → 名称、目录、已知成员）；`cwdFor(scope)` 对项目群的主聊天、话题和
   成员 scope 都返回项目目录。旧版本的 `chats` 与 `named` 只读沿用，出现在 `knownProjects()` 里。
 - `src/workspace/session-directory.ts` 的 `sessionDirectory(worktreesRoot, scope, project)` 返回执行目录：项目目录，或旧版本已为该
   scope 建好的 worktree。
 - `src/onboard/permissions.ts` 的 `AppPermissions`：`canReadGroups()` 查询权限，`upgrade()` 返回补权限页面与结果。
+- `src/bot/project-activity.ts` 的 `ProjectActivities.of(person)` 汇总项目状态：等待审批 / 计划 / 提问、进行中、出错、做完。
+  `src/bridge/project-overview.ts` 的 `ProjectOverview` 据此更新每个私聊唯一的总台卡，并置顶或放下等待中的群；卡片 ID 与已置顶的群存于
+  `<profile>/overview.json`。
 - `src/commands/open.ts` 的 `findProjects(query, known)` 按名称、路径、已知项目的同级目录查找。
 
 消息进入 pending queue 时固化 workspace cwd；即使等待期间

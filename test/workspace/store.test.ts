@@ -19,7 +19,7 @@ describe('WorkspaceStore', () => {
     }));
     const store = new WorkspaceStore(path);
     await store.load();
-    store.bindProject({ chatId: 'oc-project', name: 'shop', cwd: '/work/shop', owner: 'ou', lastOpened: 9 });
+    store.bindProject({ chatId: 'oc-project', name: 'shop', cwd: '/work/shop', members: ['ou'], lastOpened: 9 });
     await store.flush();
 
     const reloaded = new WorkspaceStore(path);
@@ -37,8 +37,8 @@ describe('WorkspaceStore', () => {
 
   it('tells projects with the same directory name apart', () => {
     const store = new WorkspaceStore(':memory:');
-    store.bindProject({ chatId: 'a', name: 'api', cwd: '/work/api', owner: 'ou', lastOpened: 1 });
-    store.bindProject({ chatId: 'b', name: 'api', cwd: '/home/api', owner: 'ou', lastOpened: 2 });
+    store.bindProject({ chatId: 'a', name: 'api', cwd: '/work/api', members: ['ou'], lastOpened: 1 });
+    store.bindProject({ chatId: 'b', name: 'api', cwd: '/home/api', members: ['ou'], lastOpened: 2 });
     expect(store.knownProjects().map(({ name }) => name)).toEqual(['home/api', 'work/api']);
   });
 });

@@ -190,7 +190,7 @@ describe('runDoctor', () => {
     try {
       expect(await report()).not.toContain('group_messages');
       const workspaces = new WorkspaceStore(join(root, 'profiles', 'default', 'workspaces.json'));
-      workspaces.bindProject({ chatId: 'oc_group', name: 'shop', cwd: root, owner: 'ou', lastOpened: 1 });
+      workspaces.bindProject({ chatId: 'oc_group', name: 'shop', cwd: root, members: ['ou'], lastOpened: 1 });
       await workspaces.flush();
       expect(await report()).toContain('group_messages: missing');
       canReadGroupsFn.mockRejectedValue(new Error('offline'));

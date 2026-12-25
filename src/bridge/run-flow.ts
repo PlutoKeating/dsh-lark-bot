@@ -508,6 +508,8 @@ async function followRun(
       await presenter.discard();
       return { outcome: 'error', resumeFailed: true };
     }
+    const ended = watchdog.expired ? 'failed' : outcomeOf(outcome);
+    if (ended !== 'interrupted') handle.outcome = ended;
     if (outcome === 'error') log.fail('run-flow', new Error(failure ?? 'run failed'), { scope: input.scope, runId });
     await checkpoint('finalizing');
     await presenter.finish(outcome, outcome === 'idle_timeout'

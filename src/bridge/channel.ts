@@ -1,6 +1,9 @@
 import { answerCardActions } from './card-callbacks.js';
 import { AppPermissions } from '../onboard/permissions.js';
 import { ProjectGroups } from '../workspace/project-groups.js';
+import { ProjectActivities } from '../bot/project-activity.js';
+import { ProjectOverview } from './project-overview.js';
+import { taskReminder } from '../card/task-context.js';
 import { type LarkChannel, type NormalizedMessage } from '@larksuite/channel';
 import type { AgentAdapter } from '../adapters/types.js';
 import type { ActiveRuns } from '../bot/active-runs.js';
@@ -40,7 +43,7 @@ import type { SessionArchive } from '../session/archive.js';
 import type { WorkspaceStore } from '../workspace/store.js';
 import type { ChatBubbles } from './chat-bubbles.js';
 import type { MessageReactions } from './message-reactions.js';
-import { handleConsoleAction, isConsoleRequest } from '../commands/console.js';
+import { consoleCard, handleConsoleAction, isConsoleRequest } from '../commands/console.js';
 import { COMMAND_CATALOG } from '../commands/catalog.js';
 import { syncQuickCommands } from '../onboard/quick-commands.js';
 import { configEnglish } from '../card/config-cards.js';
@@ -93,6 +96,8 @@ export interface StartChannelDeps {
   scopeDirectory?: ScopeDirectory;
   /** Remembers which entries of Feishu's `/` list are the bot's own. */
   quickCommandsFile?: string;
+  /** Where the overview card of each private chat is remembered. */
+  overviewFile?: string;
   archiver: SessionArchive;
   defaultRetention: number;
   archiveMax: number;
@@ -259,6 +264,36 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     permissions,
     tenant: deps.tenant,
   });
+  const { approvals, questions, plans, overviewFile } = deps;
+  let overview: ProjectOverview | undefined;
+  const activities = approvals && questions && plans
+    ? new ProjectActivities(
+        { workspaces: deps.workspaces, activeRuns: deps.activeRuns, approvals, questions, plans },
+        () => overview?.changed(),
+      )
+    : undefined;
+  if (activities && overviewFile) {
+    overview = new ProjectOverview({
+      path: overviewFile,
+      state: (person) => activities.of(person).map(({ project, state, waitingFor, running, task }) =>
+        [project.name, state, waitingFor, running, task && taskReminder(task, 'zh_cn')]),
+      render: (chatId, person) => consoleCard(commandContext({
+        scope: chatId, chatId, messageId: '', threadId: undefined, chatMode: 'p2p', isolationMode: isolationStore.get(chatId), senderId: person,
+      })),
+      update: (messageId, card) => channel.updateCard(messageId, card),
+      recall: (messageId) => channel.recallMessage(messageId),
+      waitingChats: () => activities.waitingChats(),
+      raise: async (chatId, raised) => {
+        await channel.rawClient.request({
+          method: 'PATCH',
+          url: `/open-apis/im/v2/feed_cards/${encodeURIComponent(chatId)}`,
+          params: { user_id_type: 'open_id' },
+          data: { time_sensitive: raised, user_ids: deps.workspaces.projectOf(chatId)?.members ?? [] },
+        });
+      },
+    });
+    await overview.load();
+  }
 
   const commandContext = (
     target: Pick<
@@ -269,6 +304,8 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     const { scope } = target;
     return {
       projects,
+      ...(activities ? { activities } : {}),
+      ...(overview ? { overview } : {}),
       ...target,
       isolationStore,
       sessions: deps.sessions,
@@ -461,6 +498,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       deps.questions?.resolve(repliedQuestion.scope, repliedQuestion.id, answer);
       return;
     }
+    if (!botSender) deps.workspaces.joinProject(msg.chatId, msg.senderId);
     deps.scopeDirectory?.register(
       scope,
       msg.chatId,
@@ -943,6 +981,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   });
   if (channel.rawClient && deps.quickCommandsFile) void syncQuickCommands(channel.rawClient, deps.quickCommandsFile);
   channelHealth.start();
+  overview?.changed();
   return {
     channel,
     channelHealth: () => channelHealth.snapshot(),
@@ -963,6 +1002,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     disconnect: async () => {
       channelHealth.stop();
       permissions.stop();
+      await overview?.stop();
       await channel.disconnect();
     },
   };

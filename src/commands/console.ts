@@ -36,6 +36,9 @@ export async function consoleSettings(ctx: CommandContext): Promise<Omit<Console
     projects: ctx.workspaces.knownProjects(),
     roles: ctx.roleStore.list().map(({ id, name }) => ({ id, name })),
     ...(role ? { role: role.name } : {}),
+    ...(ctx.chatMode === 'p2p' && ctx.senderId && ctx.activities && ctx.projects
+      ? { overview: ctx.activities.of(ctx.senderId).map((entry) => ({ ...entry, url: ctx.projects!.linkTo(entry.project.chatId) })) }
+      : {}),
   };
 }
 
@@ -45,7 +48,10 @@ export async function consoleCard(ctx: CommandContext, page: ConsolePage = 'home
 
 export async function handleMenu(args: string, ctx: CommandContext): Promise<void> {
   const page = CONSOLE_PAGES.find((candidate) => candidate === args.trim()) ?? 'home';
-  await ctx.channel.sendCard(ctx.chatId, await consoleCard(ctx, page), { replyTo: ctx.messageId });
+  const messageId = await ctx.channel.sendCard(ctx.chatId, await consoleCard(ctx, page), { replyTo: ctx.messageId });
+  if (page === 'home' && ctx.chatMode === 'p2p' && ctx.senderId && messageId) {
+    await ctx.overview?.opened(ctx.chatId, ctx.senderId, messageId);
+  }
 }
 
 /** Feishu reports a card action as failed after three seconds. */
@@ -72,7 +78,9 @@ export async function handleConsoleAction(
   }
   const page = CONSOLE_PAGES.find((candidate) => candidate === action.page);
   const refresh = async (): Promise<void> => {
-    if (page !== undefined) await ctx.channel.updateCard(ctx.messageId, await consoleCard(ctx, page));
+    if (page === undefined) return;
+    await ctx.channel.updateCard(ctx.messageId, await consoleCard(ctx, page));
+    ctx.overview?.showing(ctx.messageId, page === 'home');
   };
   if (typeof action.line === 'string') {
     const line = [action.line, argument?.replaceAll(/\s+/gu, ' ').trim()].filter(Boolean).join(' ');

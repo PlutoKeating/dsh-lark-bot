@@ -27,7 +27,7 @@ const provider = (id: string, models: number) => ({
 const options = (count: number) => Array.from({ length: count }, (_, index) => ({ label: `o${index}`, value: `o${index}` }));
 
 const task = { cwd: '/work/shop', doing: 'd', request: 'r', lastSaid: 's' };
-const project = { chatId: 'oc_project', name: 'shop', cwd: '/work/shop', owner: 'ou_owner', lastOpened: 1 };
+const project = { chatId: 'oc_project', name: 'shop', cwd: '/work/shop', members: ['ou_owner'], lastOpened: 1 };
 const cards: Record<string, object> = {
   'project opened': renderProjectOpenedCard(project, 'https://example.test', 'ou_other'),
   'project welcome': renderProjectWelcomeCard(project, { state: 'off', url: 'https://example.test' }),

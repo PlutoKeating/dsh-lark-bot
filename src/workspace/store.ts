@@ -8,8 +8,8 @@ export interface Project {
   chatId: string;
   name: string;
   cwd: string;
-  /** Who opened it and was therefore invited into the group. */
-  owner: string;
+  /** People known to be in the group, first of all who opened it. */
+  members: string[];
   lastOpened: number;
 }
 
@@ -76,6 +76,17 @@ export class WorkspaceStore {
   bindProject(project: Project): void {
     this.data.projects[project.chatId] = project;
     this.schedulePersist();
+  }
+
+  /** Someone who speaks in the group is in it. */
+  joinProject(chatId: string, person: string): void {
+    const project = this.data.projects[chatId];
+    if (!project || project.members.includes(person)) return;
+    this.bindProject({ ...project, members: [...project.members, person] });
+  }
+
+  projectsOf(person: string): Project[] {
+    return Object.values(this.data.projects).filter(({ members }) => members.includes(person));
   }
 
   /** Its group is gone. Sessions and files stay. */

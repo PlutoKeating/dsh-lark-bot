@@ -738,6 +738,7 @@ export async function startBridgeEngine(
     roleStore,
     isolationStore,
     scopeDirectory,
+    overviewFile: paths.profilePath(profileName, 'overview.json'),
     quickCommandsFile: paths.profilePath(profileName, 'quick-commands.json'),
     archiver,
     defaultRetention: env.retentionMsgs,

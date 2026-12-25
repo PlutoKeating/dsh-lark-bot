@@ -11,11 +11,11 @@ export function renderProjectOpenedCard(project: Project, url: string, reader: s
       summary: zh ? `打开 ${project.name}` : `Open ${project.name}`,
       header: header(project.name, 'blue'),
       body: body(
-        ...(reader === project.owner
+        ...(project.members.includes(reader)
           ? []
           : [md(zh
-              ? `进不去的话，请 <at id="${project.owner}"></at> 拉你进群。`
-              : `If you cannot enter, ask <at id="${project.owner}"></at> to add you to the group.`)]),
+              ? `进不去的话，请 <at id="${project.members[0]}"></at> 拉你进群。`
+              : `If you cannot enter, ask <at id="${project.members[0]}"></at> to add you to the group.`)]),
         link(zh ? '进入项目群' : 'Go to the project group', url),
       ),
     };

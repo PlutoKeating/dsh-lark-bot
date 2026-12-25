@@ -72,6 +72,8 @@ import type { LanguagePolicyStore } from '../bot/language-policy-store.js';
 import type { SecretTargetType } from '../secret/registry.js';
 import { handleMenu } from './console.js';
 import { handleOpen } from './open.js';
+import type { ProjectActivities } from '../bot/project-activity.js';
+import type { ProjectOverview } from '../bridge/project-overview.js';
 import type { ProjectGroups } from '../workspace/project-groups.js';
 import { assertCommandCatalogMatches, renderCommandHelp } from './catalog.js';
 import type { NativeCommandResult } from '../adapters/types.js';
@@ -117,6 +119,8 @@ export interface CommandContext {
   sessions: SessionStore;
   workspaces: WorkspaceStore;
   projects?: Pick<ProjectGroups, 'open' | 'linkTo'>;
+  activities?: Pick<ProjectActivities, 'of'>;
+  overview?: Pick<ProjectOverview, 'opened' | 'showing'>;
   activeRuns: ActiveRuns;
   runPolicies: RunPolicyStore;
   concurrencyStore: ConcurrencyStore;

@@ -5,7 +5,7 @@ import { ConcurrencyStore } from '../../src/bot/concurrency-store.js';
 import { PermissionPolicyStore } from '../../src/bot/permission-policy-store.js';
 import { RunPolicyStore } from '../../src/bot/run-policy.js';
 import { CONSOLE_PAGES } from '../../src/card/console-card.js';
-import { consoleCard, handleConsoleAction, isConsoleRequest } from '../../src/commands/console.js';
+import { consoleCard, handleConsoleAction, handleMenu, isConsoleRequest } from '../../src/commands/console.js';
 import type { CommandContext } from '../../src/commands/index.js';
 import { COMMAND_CATALOG } from '../../src/commands/catalog.js';
 import { ConfigStore } from '../../src/config/profile-store.js';
@@ -131,5 +131,28 @@ describe('console "More" dropdown', () => {
     expect(JSON.stringify(updateCard.mock.calls[0]![1])).toContain('/replies busy');
     await handleConsoleAction({ menu: true, page: 'home' }, '/help', context);
     await vi.waitFor(() => expect(sendMarkdown).toHaveBeenCalled());
+  });
+});
+
+describe('the first page in a private chat', () => {
+  it('leads to every project with news and stays the only overview card', async () => {
+    const { context } = makeContext(true);
+    const sendCard = vi.fn(async (_chatId: string, _card: object) => 'om_new');
+    const opened = vi.fn(async () => {});
+    const project = { chatId: 'oc_shop', name: 'shop', cwd: '/work/shop', members: ['ou_user'], lastOpened: 1 };
+    Object.assign(context, {
+      chatMode: 'p2p',
+      channel: { ...context.channel, sendCard },
+      projects: { open: vi.fn(), linkTo: (chatId: string) => `https://link.test/${chatId}` },
+      activities: { of: () => [{ project, state: 'waiting', waitingFor: 'plan', running: 1, task: { cwd: '/work/shop', doing: '改登录页' } }] },
+      overview: { opened, showing: vi.fn() },
+    });
+    await handleMenu('', context);
+    const card = JSON.stringify(sendCard.mock.calls[0]![1]);
+    for (const text of ['1 个项目等你处理', 'shop · 等你确认计划', '正在做：改登录页', 'https://link.test/oc_shop']) expect(card).toContain(text);
+    expect(opened).toHaveBeenCalledWith('chat-a', 'ou_user', 'om_new');
+    opened.mockClear();
+    await handleMenu('permission', context);
+    expect(opened).not.toHaveBeenCalled();
   });
 });

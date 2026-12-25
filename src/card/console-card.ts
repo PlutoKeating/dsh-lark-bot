@@ -4,10 +4,12 @@ import type { PermissionPolicy } from '../bot/permission-policy-store.js';
 import type { BusyMode } from '../bot/reply-policy-store.js';
 import type { CardDensity } from './density.js';
 import { EXECUTION_MODE_NAMES } from './execution-mode-card.js';
+import type { ProjectActivity, WaitingFor } from '../bot/project-activity.js';
+import { taskReminder } from './task-context.js';
 import type { KnownProject } from '../workspace/store.js';
 import { localizedCard, type CardLocale } from './i18n.js';
 import {
-  body, button, field, form, header, input as textInput, md, select, shortPath, type ButtonOptions,
+  body, button, field, form, header, input as textInput, link, md, note, select, shortPath, type ButtonOptions,
 } from './kit.js';
 
 export const CONSOLE_PAGES = [
@@ -34,6 +36,8 @@ export interface ConsoleCardInput {
   projects: readonly KnownProject[];
   roles: Array<{ id: string; name: string }>;
   role?: string;
+  /** In a private chat the first page is the overview of all projects. */
+  overview?: ReadonlyArray<ProjectActivity & { url: string }>;
 }
 
 /**
@@ -51,6 +55,37 @@ export const PERMISSION_NAMES: Record<PermissionPolicy, { zh: string; en: string
   deny: { zh: '一律拒绝', en: 'Always deny' },
   bypass: { zh: '⚠️ 全部放行', en: '⚠️ Bypass all permissions' },
 };
+
+const WAITING_NAMES: Record<WaitingFor, { zh: string; en: string }> = {
+  approval: { zh: '等你允许', en: 'needs your approval' },
+  plan: { zh: '等你确认计划', en: 'plan needs approval' },
+  question: { zh: '等你回答', en: 'needs an answer' },
+};
+
+const MAX_OVERVIEW_ROWS = 12;
+
+function overviewRow(entry: ProjectActivity & { url: string }, locale: CardLocale): object[] {
+  const zh = locale === 'zh_cn';
+  const { name } = entry.project;
+  const several = entry.running > 1 ? (zh ? ` · ${entry.running} 个任务` : ` · ${entry.running} tasks`) : '';
+  const waiting = WAITING_NAMES[entry.waitingFor ?? 'approval'][zh ? 'zh' : 'en'];
+  const title = {
+    waiting: `👉 ${name} · ${waiting}`,
+    running: `⏳ ${name} · ${zh ? '进行中' : 'working'}${several}`,
+    failed: `⚠️ ${name} · ${zh ? '没做完，出错了' : 'stopped with an error'}`,
+    completed: `✅ ${name} · ${zh ? '做完了' : 'done'}`,
+  }[entry.state];
+  const reminder = entry.task && taskReminder(entry.task, locale);
+  return [link(title, entry.url, entry.state === 'waiting' ? 'primary' : 'default'), ...(reminder ? [note(reminder)] : [])];
+}
+
+function overviewTitle(overview: readonly ProjectActivity[], locale: CardLocale): string {
+  const zh = locale === 'zh_cn';
+  const count = (state: ProjectActivity['state']): number => overview.filter((entry) => entry.state === state).length;
+  if (count('waiting') > 0) return zh ? `${count('waiting')} 个项目等你处理` : `${count('waiting')} waiting for you`;
+  if (count('running') > 0) return zh ? `${count('running')} 个项目进行中` : `${count('running')} in progress`;
+  return zh ? '没有要处理的事' : 'Nothing needs you';
+}
 
 export function renderConsoleCard(input: ConsoleCardInput): object {
   // The Feishu SDK drops a repeated identical action on one message as a
@@ -100,9 +135,33 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
         );
       });
 
+    const more = (first: ReadonlyArray<readonly [string, string]> = []): object => select({
+      placeholder: t('更多', 'More'),
+      value: { cmd: 'console', version, menu: true, page: 'home', scope: input.scope },
+      options: [
+        ...first,
+        ['permission', t('权限', 'Permissions')],
+        ['settings', t('设置', 'Settings')],
+        ['session', t('会话与归档', 'Sessions and archives')],
+        ['role', t('角色', 'Role')],
+        ['/status', t('状态', 'Status')],
+        ['/jobs', t('任务记录', 'Jobs')],
+        ['maintenance', t('更新与诊断', 'Updates and diagnostics')],
+      ],
+    });
     const project = input.projects.find(({ cwd }) => cwd === input.cwd)?.name;
     const pages: Record<ConsolePage, { title: string; elements: () => object[] }> = {
-      home: {
+      home: input.overview ? {
+        title: overviewTitle(input.overview, locale),
+        elements: () => [
+          ...input.overview!.slice(0, MAX_OVERVIEW_ROWS).flatMap((entry) => overviewRow(entry, locale)),
+          ...(input.running > 0
+            ? [button(t('停止这个私聊里的任务', 'Stop the task in this chat'), run({ line: '/stop', quiet: true }), { type: 'danger' })]
+            : []),
+          button(t('打开项目', 'Open a project'), go('projects')),
+          more([['/new', t('新会话', 'New session')], ['/config', t('切换模型', 'Switch model')]]),
+        ],
+      } : {
         title: project ?? shortPath(input.cwd),
         elements: () => [
           ...(input.running > 0
@@ -111,19 +170,7 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
           button(t('新会话', 'New session'), run({ line: '/new' }), { type: 'primary' }),
           button(t('打开项目', 'Open a project'), go('projects')),
           button(t('切换模型', 'Switch model'), run({ line: '/config' })),
-          select({
-            placeholder: t('更多', 'More'),
-            value: { cmd: 'console', version, menu: true, page: 'home', scope: input.scope },
-            options: [
-              ['permission', t('权限', 'Permissions')],
-              ['settings', t('设置', 'Settings')],
-              ['session', t('会话与归档', 'Sessions and archives')],
-              ['role', t('角色', 'Role')],
-              ['/status', t('状态', 'Status')],
-              ['/jobs', t('任务记录', 'Jobs')],
-              ['maintenance', t('更新与诊断', 'Updates and diagnostics')],
-            ],
-          }),
+          more(),
         ],
       },
       permission: {
@@ -251,14 +298,15 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
     };
     const page = pages[input.page];
     const bypass = input.permission.current === 'bypass';
-    const subtitle = [
+    const waiting = input.page === 'home' && input.overview?.some(({ state }) => state === 'waiting');
+    const subtitle = input.overview ? (bypass ? t('全部放行', 'Permissions bypassed') : undefined) : [
       input.running > 0 ? t(`${input.running} 个任务进行中`, `${input.running} running`) : t('空闲', 'Idle'),
       shortPath(input.model),
       ...(bypass ? [t('全部放行', 'Permissions bypassed')] : []),
     ].join(' · ');
     return {
       summary: t('控制台', 'Console'),
-      header: header(page.title, bypass ? 'orange' : 'blue', input.page === 'home' ? subtitle : undefined),
+      header: header(page.title, bypass || waiting ? 'orange' : 'blue', input.page === 'home' ? subtitle : undefined),
       body: body(...page.elements()),
     };
   };

@@ -74,7 +74,7 @@ export class ProjectGroups {
       inviteUserIds: [person],
       userIdType: 'open_id',
     });
-    const project = { chatId, name, cwd, owner: person, lastOpened: Date.now() };
+    const project = { chatId, name, cwd, members: [person], lastOpened: Date.now() };
     workspaces.bindProject(project);
     // The group works without its greeting.
     await this.welcome(project).catch((error: unknown) => log.fail('project', error, { step: 'welcome' }));
