@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,8 @@ import { ModelStore } from '../../src/bot/model-store.js';
 import { WizardStore } from '../../src/bot/wizard-store.js';
 import type { AccessManager } from '../../src/config/access-manager.js';
 import { DshProviderManager } from '../../src/config/dsh-config.js';
-import { TEST_MODEL_CATALOG } from '../fixtures/model-catalog.js';
+import type { LarkModelsRequest, LarkModelsResult } from '../../src/adapters/dsh/sdk-extension.js';
+import { DEEPSEEK_LISTING, TEXT_ONLY_CATALOG } from '../fixtures/model-catalog.js';
 import { wizardContext, type CommandChannel, type CommandContext } from '../../src/commands/index.js';
 import {
   beginWizard,
@@ -47,16 +48,19 @@ function adminAccess(): AccessManager {
 
 async function withContext(
   run: (ctx: ConfigWizardContext, root: string, channel: CardCapture & CommandChannel) => Promise<void>,
-  overrides: { senderId?: string } = {},
+  overrides: { listModels?: (request: LarkModelsRequest) => Promise<LarkModelsResult> } = {},
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-lark-wizard-'));
   const channel = fakeChannel();
   const ctx: ConfigWizardContext = {
     scope: 'chat-a',
     chatId: 'chat-a',
-    senderId: overrides.senderId ?? 'ou_admin',
+    senderId: 'ou_admin',
     channel,
-    dshConfig: new DshProviderManager({ home: root, env: {}, catalog: TEST_MODEL_CATALOG }),
+    dshConfig: new DshProviderManager({
+      home: root, env: {}, catalog: TEXT_ONLY_CATALOG,
+      listModels: overrides.listModels ?? (async () => structuredClone(DEEPSEEK_LISTING)),
+    }),
     accessManager: adminAccess(),
     models: new ModelStore(),
     wizards: new WizardStore(),
@@ -116,7 +120,7 @@ function wizardValue(card: Record<string, unknown>): Record<string, unknown> {
 function choose(card: Record<string, unknown>, index: number): Record<string, unknown> {
   const values = buttonsOf(card)
     .map((button) => button.value)
-    .filter((value) => typeof value?.choose === 'number');
+    .filter((value) => value?.choose !== undefined);
   return values[index] ?? {};
 }
 
@@ -128,68 +132,115 @@ function cancelValue(card: Record<string, unknown>): Record<string, unknown> {
   return buttonsOf(card).find((button) => button.value?.cancel !== undefined)?.value ?? {};
 }
 
+/** Answer a step with one of its options, by button or dropdown. */
+function pick(card: Record<string, unknown>, option: string): Record<string, unknown> {
+  const button = buttonsOf(card).find(({ value }) => value?.choose === option)?.value;
+  return button ?? { ...cancelValue(card), cancel: undefined, select: true, option };
+}
+
+const text = (card: unknown) => JSON.stringify(card);
+
 describe('config wizard', () => {
-  it('walks the provider-add flow to confirmation and applies it on confirm', async () => {
-    await withContext(async (ctx, root, channel) => {
+  /** dsh with one gateway behind `https://gw.example`, which takes the key `good`. */
+  function gatewayListing(ctx: () => ConfigWizardContext) {
+    return async ({ endpoints, probe }: LarkModelsRequest): Promise<LarkModelsResult> => {
+      const offered = [{ id: 'one' }, { id: 'two' }];
+      const good = Object.values(await ctx().dshConfig.readCredentials()).includes('good');
+      if (probe) {
+        if (!good) throw new Error('check the API key');
+        return { providers: [{ id: '', name: '', models: offered }], available: [] };
+      }
+      return {
+        providers: Object.keys(endpoints).map((id) => ({
+          id, name: id, models: good ? offered : [{ id: 'one' }], ...(good ? {} : { error: 'check the API key' }),
+        })),
+        available: [{ id: 'openai', name: 'OpenAI' }],
+      };
+    };
+  }
+
+  async function withGateway(
+    run: (ctx: ConfigWizardContext, channel: CardCapture & CommandChannel, enterKey: (key: string) => Promise<void>) => Promise<void>,
+  ): Promise<void> {
+    let current: ConfigWizardContext;
+    await withContext(async (ctx, _root, channel) => {
+      current = ctx;
+      let reference = '';
+      let settle: (saved: boolean) => void = () => {};
+      ctx.requestSecret = vi.fn(async (ref: string) => {
+        reference = ref;
+        return { saved: new Promise<boolean>((resolve) => { settle = resolve; }) };
+      });
+      await run(ctx, channel, async (key) => {
+        const [messages, cards] = [channel.markdowns.length, channel.cards.length];
+        await ctx.dshConfig.setCredential(reference, key);
+        settle(true);
+        // The result, then the menu or the next question.
+        await vi.waitFor(() => {
+          expect(channel.markdowns.length).toBeGreaterThan(messages);
+          expect(channel.cards.length).toBeGreaterThan(cards);
+        });
+      });
+    }, { listModels: gatewayListing(() => current) });
+  }
+
+  it('sets up a provider dsh ships with nothing but its key', async () => {
+    await withGateway(async (ctx, channel, enterKey) => {
       await beginWizard(ctx, 'provider-add');
-      expect(wizardValue(lastCard(channel)).flow).toBe('provider-add');
-      expect(wizardValue(lastCard(channel)).step).toBe(0);
-
-      // 1. protocol
-      await handleWizardCardAction(choose(lastCard(channel), 0), undefined, ctx);
-      expect(wizardValue(lastCard(channel)).step).toBe(1);
-
-      // 2. provider id
-      await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'kingapi' }, ctx);
-      expect(wizardValue(lastCard(channel)).step).toBe(2);
-      expect(JSON.stringify(lastCard(channel))).toContain('"required":true');
-
-      // 3. base url (bare origin is normalized to /v1)
-      await handleWizardCardAction(
-        wizardValue(lastCard(channel)),
-        { answer: 'https://www.kingapi.xyz' },
-        ctx,
-      );
-      expect(wizardValue(lastCard(channel)).step).toBe(3);
-      expect(JSON.stringify(lastCard(channel))).not.toContain('"required":true');
-
-      // 4. display name (optional, empty)
-      await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: '  ' }, ctx);
-      expect(wizardValue(lastCard(channel)).step).toBe(4);
-
-      // 5. models
-      await handleWizardCardAction(
-        wizardValue(lastCard(channel)),
-        { answer: 'doubao-seed-2-0-lite-260428, doubao-1.5-pro' },
-        ctx,
-      );
-      expect(wizardValue(lastCard(channel)).step).toBe(5);
-
-      // 6. api key env ref
-      await handleWizardCardAction(
-        wizardValue(lastCard(channel)),
-        { answer: 'KINGAI_API_KEY' },
-        ctx,
-      );
-      // All steps done -> confirm card.
-      expect(confirmValue(lastCard(channel)).confirm).toBe(true);
-
-      // Confirm applies the provider and credential.
-      await handleWizardCardAction(confirmValue(lastCard(channel)), undefined, ctx);
+      expect(text(lastCard(channel))).toContain('OpenAI');
+      await handleWizardCardAction(pick(lastCard(channel), 'openai'), undefined, ctx);
+      expect(ctx.requestSecret).toHaveBeenCalledWith('OPENAI_API_KEY');
       expect(ctx.wizards.get('chat-a')).toBeUndefined();
-      expect(channel.markdowns.join('\n')).toContain('已添加 provider：`kingapi`');
-      expect(channel.markdowns.join('\n')).toContain('安全表单');
-      expect(channel.cards.length).toBeGreaterThan(6); // final hub card re-rendered
+      await enterKey('good');
+      expect(channel.markdowns.at(-1)).toContain('openai 可以用了，共 2 个模型');
+      expect(channel.markdowns.at(-1)).toContain('openai is ready with 2 model(s)');
+      expect(text(lastCard(channel))).toContain('openai/two');
+      expect((await ctx.dshConfig.readSettings())['llm-pi-ai']).toEqual({ providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' } } });
+    });
+  });
 
-      const settings = await ctx.dshConfig.readSettings();
-      const provider = (
-        (settings['llm-pi-ai'] as { providers: Record<string, Record<string, unknown>> })
-          .providers
-      )['kingapi'];
-      expect(provider?.['baseURL']).toBe('https://www.kingapi.xyz/v1');
-      expect(provider?.['models']).toHaveLength(2);
+  it('sets up any other address with the address and its key', async () => {
+    await withGateway(async (ctx, channel, enterKey) => {
+      await beginWizard(ctx, 'provider-add');
+      await handleWizardCardAction(pick(lastCard(channel), 'other'), undefined, ctx);
+      await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'https://gw.example' }, ctx);
+      expect(ctx.requestSecret).toHaveBeenCalledWith('GW_EXAMPLE_API_KEY');
+      await enterKey('good');
+      expect(channel.markdowns.at(-1)).toContain('gw.example 可以用了，共 2 个模型');
+      expect(text(lastCard(channel))).toContain('gw-example/two');
+    });
+  });
 
-      await expect(readFile(join(root, '.dsh', '.credentials.yaml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  it('says why an address did not work, and takes model IDs for one that lists none', async () => {
+    await withGateway(async (ctx, channel, enterKey) => {
+      await beginWizard(ctx, 'provider-add');
+      await handleWizardCardAction(pick(lastCard(channel), 'other'), undefined, ctx);
+      await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'https://gw.example/v1' }, ctx);
+      await enterKey('bad');
+      expect(channel.markdowns.at(-1)).toContain('没有拉取到模型列表：check the API key');
+      expect((await ctx.dshConfig.readSettings())['llm-pi-ai']).toBeUndefined();
+
+      await handleWizardCardAction(pick(lastCard(channel), 'openai-responses'), undefined, ctx);
+      await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'one, three' }, ctx);
+      expect(channel.markdowns.at(-1)).toContain('gw.example 可以用了');
+      expect((await ctx.dshConfig.readSettings())['llm-pi-ai']).toEqual({ providers: { 'gw-example': {
+        displayName: 'gw.example', api: 'openai-responses', baseURL: 'https://gw.example/v1',
+        apiKeyEnv: 'GW_EXAMPLE_API_KEY', models: [{ id: 'one' }, { id: 'three' }],
+      } } });
+    });
+  });
+
+  it('replaces the key of a provider and says at once when the new one is refused', async () => {
+    await withGateway(async (ctx, channel, enterKey) => {
+      await ctx.dshConfig.upsertPiAiProvider({
+        id: 'mine', apiKeyEnv: 'MY_KEY', api: 'openai-completions', baseURL: 'https://gw.example/v1', models: [{ id: 'one' }],
+      });
+      await beginWizard(ctx, 'key-set');
+      await handleWizardCardAction(pick(lastCard(channel), 'mine'), undefined, ctx);
+      expect(ctx.requestSecret).toHaveBeenCalledWith('MY_KEY');
+      await enterKey('bad');
+      expect(channel.markdowns.at(-1)).toContain('没有拉取到最新模型：check the API key');
+      expect(channel.markdowns.join('\n')).not.toContain('bad');
     });
   });
 
@@ -204,7 +255,7 @@ describe('config wizard', () => {
 
   it('cancel clears the wizard state', async () => {
     await withContext(async (ctx, _root, channel) => {
-      await beginWizard(ctx, 'model-use');
+      await beginWizard(ctx, 'model-find');
       const card = lastCard(channel);
       await handleWizardCardAction(cancelValue(card), undefined, ctx);
       expect(ctx.wizards.get('chat-a')).toBeUndefined();
@@ -219,7 +270,7 @@ describe('config wizard', () => {
       ctx.cardMessageId = 'hub';
       const shown = () => updateCard.mock.calls.at(-1)![1] as Record<string, unknown>;
       await handleConfigHubAction('manage', ctx, { option: 'provider-add' });
-      await handleWizardCardAction(choose(shown(), 0), undefined, ctx);
+      await handleWizardCardAction(pick(shown(), 'other'), undefined, ctx);
       await handleWizardCardAction(wizardValue(shown()), { answer: 'Not Valid' }, ctx);
       expect(wizardValue(shown()).step).toBe(1);
       expect(JSON.stringify(shown())).toContain('⚠️');
@@ -241,7 +292,7 @@ describe('config wizard', () => {
       const options = lastCard(channel);
       expect(JSON.stringify(options)).not.toContain('"tag":"action"');
 
-      await handleWizardCardAction(choose(options, 0), undefined, ctx);
+      await handleWizardCardAction(pick(options, 'other'), undefined, ctx);
       const text = lastCard(channel);
       expect(JSON.stringify(text)).toContain('"tag":"form"');
       expect(JSON.stringify(text)).toContain('"form_action_type":"submit"');
@@ -249,12 +300,12 @@ describe('config wizard', () => {
     });
   });
 
-  it('model-use applies the scope override without admin', async () => {
+  it('model-find applies the scope override without admin', async () => {
     await withContext(async (ctx, _root, channel) => {
-      await beginWizard(ctx, 'model-use');
+      await beginWizard(ctx, 'model-find');
       await handleWizardCardAction(choose(lastCard(channel), 0), undefined, ctx);
-      expect(ctx.models.get('chat-a')).toBe('deepseek-flash');
-      expect(channel.markdowns.join('\n')).toContain('已热切换当前会话模型');
+      expect(ctx.models.get('chat-a')).toBe('deepseek-official/deepseek-v4-flash');
+      expect(channel.markdowns.join('\n')).toContain('已切换到');
     });
   });
 
@@ -264,14 +315,16 @@ describe('config wizard', () => {
       ctx.channel = { ...ctx.channel, updateCard };
       ctx.cardMessageId = 'hub';
       const shown = () => updateCard.mock.calls.at(-1)![1] as Record<string, unknown>;
-      await beginWizard(ctx, 'model-default');
+      await ctx.dshConfig.setCredential('ONE', '1');
+      await ctx.dshConfig.setCredential('TWO', '2');
+      await beginWizard(ctx, 'key-remove');
       const first = shown();
       await handleWizardCardAction(choose(first, 0), undefined, ctx);
       const confirmation = shown();
       await handleWizardCardAction(choose(first, 1), undefined, ctx);
       expect(shown()).not.toBe(confirmation);
       expect(confirmValue(shown())).toMatchObject({ step: 1, confirm: true });
-      expect(JSON.stringify(shown())).toContain('deepseek-flash`');
+      expect(JSON.stringify(shown())).toContain('`ONE`');
       expect(ctx.wizards.get('chat-a')).toBeDefined();
       expect(channel.markdowns).toEqual([]);
     });
@@ -279,12 +332,12 @@ describe('config wizard', () => {
 
   it('sends the result as a message when the tapped card cannot be updated', async () => {
     await withContext(async (ctx, _root, channel) => {
-      await beginWizard(ctx, 'model-use');
+      await beginWizard(ctx, 'model-find');
       const card = lastCard(channel);
       ctx.channel = { ...ctx.channel, updateCard: vi.fn().mockRejectedValue(new Error('recalled')) };
       ctx.cardMessageId = 'hub';
       await handleWizardCardAction(choose(card, 0), undefined, ctx);
-      expect(channel.markdowns.join('\n')).toContain('已热切换当前会话模型');
+      expect(channel.markdowns.join('\n')).toContain('已切换到');
     });
   });
 
@@ -298,9 +351,8 @@ describe('config wizard', () => {
       } as unknown as CommandContext);
       await beginWizard(ctx, 'model-default');
       await handleWizardCardAction(choose(lastCard(channel), 0), undefined, ctx);
-      await handleWizardCardAction(confirmValue(lastCard(channel)), undefined, ctx);
-      expect(preferenceSaved).toEqual(['deepseek-flash']);
-      expect(channel.markdowns.join('\n')).toContain('同时更新 profile 默认模型');
+      expect(preferenceSaved).toEqual(['deepseek-official/deepseek-v4-flash']);
+      expect(channel.markdowns.join('\n')).toContain('默认模型已设为');
     });
   });
 
@@ -311,42 +363,49 @@ describe('config wizard', () => {
       const content = JSON.stringify(card);
       expect(content).toContain('provider-add');
       expect(content).toContain('key-set');
-      expect(content).toContain('model-use');
       expect(content).toContain('initial_option":"deepseek-official/deepseek-v4-flash"');
       expect(content).toContain('model-use-direct');
       expect(content).toContain('model-reset');
     });
   });
 
-  it('merges an absent dsh default into quick choices and uses compact distinguishing labels', async () => {
-    await withContext(async (ctx, root, channel) => {
-      const profile = join(root, '.dsh', 'profiles', 'web');
-      await mkdir(profile, { recursive: true });
-      await writeFile(join(profile, 'cordis.patch.yml'), [
-        '- id: llm-deepseek',
-        '  config:',
-        '    models:',
-        '      - id: deepseek-v4-flash',
-        '      - id: deepseek-v4-pro',
-        '- id: agent-default-model',
-        '  config:',
-        '    provider: deepseek-official',
-        '    model: deepseek-v4-flash-vision-exp',
-        '',
-      ].join('\n'));
+  it('warns only when the model in use cannot be used', async () => {
+    let models: Array<{ id: string }> = [];
+    await withContext(async (ctx, _root, channel) => {
+      const shown = async () => {
+        await ctx.dshConfig.listProviders({ refresh: true });
+        await handleConfigHubAction('refresh', ctx);
+        return text(lastCard(channel));
+      };
+      await ctx.dshConfig.upsertDeepseekProvider({ apiKeyEnv: 'KEY' });
+      expect(await shown()).toContain('当前模型用不了');
+      ctx.models.set(ctx.scope, 'deepseek-account/deepseek-flash');
+      expect(await shown()).not.toContain('⚠️');
+      models = [{ id: 'deepseek-v4-flash' }];
+      ctx.models.clear(ctx.scope);
+      expect(await shown()).not.toContain('⚠️');
+    }, { listModels: async () => ({
+      providers: [{ id: 'deepseek-account', name: 'a', models: [{ id: 'deepseek-flash' }] }, { id: 'deepseek-official', name: 'b', models }],
+      available: [],
+    }) });
+  });
 
+  it('stays within what Feishu accepts for a gateway with hundreds of models, all of which can be found', async () => {
+    const models = Array.from({ length: 400 }, (_, index) => ({ id: `some-vendor/a-rather-long-model-name-${String(index)}` }));
+    await withContext(async (ctx, _root, channel) => {
       await handleConfigHubAction('refresh', ctx);
-      const content = JSON.stringify(lastCard(channel));
-      expect(content).toContain('deepseek-v4-flash-vision-exp');
-      expect(content).toContain('content":"deepseek-v4-flash-vision-exp · 默认"');
-
-      await handleConfigHubAction('model-use-direct', ctx, {
-        option: 'deepseek-official/deepseek-v4-flash-vision-exp',
-      });
-      expect(ctx.models.get(ctx.scope)).toBe(
-        'deepseek-official/deepseek-v4-flash-vision-exp',
-      );
-    });
+      expect(text(lastCard(channel)).length).toBeLessThan(28_000);
+      expect(text(lastCard(channel))).toContain('查找模型（共 400 个）');
+      await handleConfigHubAction('model-find', ctx);
+      await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'nothing-like-it' }, ctx);
+      expect(text(lastCard(channel))).toContain('没有匹配的模型');
+      await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'NAME' }, ctx);
+      expect(text(lastCard(channel)).length).toBeLessThan(28_000);
+      await handleConfigHubAction('model-find', ctx);
+      await handleWizardCardAction(wizardValue(lastCard(channel)), { answer: 'NAME-399' }, ctx);
+      await handleWizardCardAction(choose(lastCard(channel), 0), undefined, ctx);
+      expect(ctx.models.get(ctx.scope)).toBe('openrouter/some-vendor/a-rather-long-model-name-399');
+    }, { listModels: async () => ({ providers: [{ id: 'openrouter', name: 'OpenRouter', models }], available: [] }) });
   });
 
   it('applies and resets a model directly from the hub card', async () => {
@@ -377,48 +436,19 @@ describe('config wizard', () => {
     });
   });
 
-  it('keeps reset available without models and routes direct choices by provider', async () => {
+  it('tells apart models of the same name and keeps the provider of the default', async () => {
     await withContext(async (ctx, _root, channel) => {
-      await ctx.dshConfig.removeDeepseekModel('deepseek-flash');
-      await ctx.dshConfig.removeDeepseekModel('deepseek-v4-pro');
-      await handleConfigHubAction('refresh', ctx);
-      expect(JSON.stringify(lastCard(channel))).toContain('model-reset');
-
-      await ctx.dshConfig.upsertPiAiProvider({
-        id: 'gateway',
-        api: 'openai-completions',
-        baseURL: 'https://gateway.example/v1',
-        models: [{ id: 'shared-model', name: undefined, contextWindow: undefined, maxTokens: undefined }],
-      });
-      await handleConfigHubAction('model-use-direct', ctx, {
-        option: 'gateway/shared-model',
-      });
-      expect(ctx.models.get(ctx.scope)).toBe('gateway/shared-model');
-    });
-  });
-
-  it('preserves the provider from dsh default selection for duplicate model ids', async () => {
-    await withContext(async (ctx, _root, channel) => {
-      for (const id of ['gateway-a', 'gateway-b']) {
-        await ctx.dshConfig.upsertPiAiProvider({
-          id,
-          displayName: id,
-          api: 'openai-completions',
-          baseURL: `https://${id}.example/v1`,
-          models: [{ id: 'shared', name: undefined, contextWindow: undefined, maxTokens: undefined }],
-        });
-      }
       await ctx.dshConfig.setDefaultModel('gateway-b/shared');
-      ctx.resolveDefaultModel = async () => {
-        const selection = await ctx.dshConfig.defaultModelSelection();
-        return selection ? `${selection.provider}/${selection.model}` : undefined;
-      };
-
+      ctx.resolveDefaultModel = async () => 'gateway-b/shared';
       await handleConfigHubAction('refresh', ctx);
-      const card = JSON.stringify(lastCard(channel));
+      const card = text(lastCard(channel));
       expect(card).toContain('shared · gateway-a');
+      expect(card).toContain('shared · gateway-b · 默认');
       expect(card).toContain('"initial_option":"gateway-b/shared"');
-    });
+      expect(card).toContain('model-reset');
+    }, { listModels: async () => ({
+      providers: ['gateway-a', 'gateway-b'].map((id) => ({ id, name: id, models: [{ id: 'shared' }] })), available: [],
+    }) });
   });
 
   it('keeps the deepseek official base URL root (no /v1 normalization) on update', async () => {
@@ -455,35 +485,6 @@ describe('config wizard', () => {
       await handleConfigHubAction('refresh', ctx);
       expect(channel.markdowns.join('\n')).toContain('Provider / 模型 / 凭据管理');
       expect(channel.markdowns.join('\n')).toContain('deepseek-official');
-    });
-  });
-
-  it('key-set requests the secure collection seam without collecting a value', async () => {
-    await withContext(async (ctx, _root, channel) => {
-      await ctx.dshConfig.upsertPiAiProvider({
-        id: 'kingapi',
-        api: 'openai-completions',
-        baseURL: 'https://www.kingapi.xyz/v1',
-        models: [
-          {
-            id: 'doubao-seed-2-0-lite-260428',
-            name: undefined,
-            contextWindow: undefined,
-            maxTokens: undefined,
-          },
-        ],
-      });
-      await beginWizard(ctx, 'key-set');
-      const requestSecret = vi.fn().mockResolvedValue(undefined);
-      ctx.requestSecret = requestSecret;
-      await handleWizardCardAction(
-        wizardValue(lastCard(channel)),
-        { answer: 'kingapi' },
-        ctx,
-      );
-      await handleWizardCardAction(confirmValue(lastCard(channel)), undefined, ctx);
-      expect(requestSecret).toHaveBeenCalledWith('kingapi');
-      expect(channel.markdowns.join('\n')).not.toContain('sk-auto-link');
     });
   });
 });

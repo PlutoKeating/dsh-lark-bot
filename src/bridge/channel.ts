@@ -355,7 +355,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
                 deps.secretRequests!.cancel(input.scope, request.id);
                 throw error;
               }
-              void request.promise;
+              return { saved: request.promise.then(({ ok }) => ok) };
             },
             configured: (target: Parameters<NonNullable<CommandContext['secretService']>['configured']>[0], reference: string) => deps.secretRequests!.configured(target, reference),
             remove: (target: Parameters<NonNullable<CommandContext['secretService']>['remove']>[0], reference: string) => deps.secretRequests!.remove(target, reference),

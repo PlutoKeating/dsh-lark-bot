@@ -14,15 +14,18 @@ import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
   LARK_MODEL,
+  LARK_MODELS,
   LARK_PAUSE_GOAL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
   type LarkInterruptResult,
   type LarkModelResult,
+  type LarkModelsRequest,
   type LarkPauseGoalResult,
   type LarkSteerResult,
 } from './sdk-extension.js';
+import { listModels } from './sdk-models.js';
 
 export const name = 'sdk-jsonrpc-server';
 export const inject = ['agents'];
@@ -84,6 +87,7 @@ export class LarkSdkJsonRpcServer extends HarnessSdkJsonRpcServer {
     if (method === LARK_INTERRUPT) return this.interrupt(params);
     if (method === LARK_PERMISSION) return this.setPermission(params);
     if (method === LARK_MODEL) return this.selectModel(params);
+    if (method === LARK_MODELS) return listModels(this.larkContext, params as unknown as LarkModelsRequest);
     if (method === LARK_PAUSE_GOAL) return this.pauseGoal(params);
     return super.handleRequest(method, params);
   }
@@ -230,7 +234,7 @@ export function apply(ctx: Context, config: JsonRpcConfig): void {
   };
 
   transport.onRequest(async (method, params) => {
-    if (method === 'initialize') await ctx.get('loader')?.await();
+    if (method === 'initialize' || method === LARK_MODELS) await ctx.get('loader')?.await();
     const result = await server.handleRequest(method, params);
     if (method === 'shutdown') setImmediate(() => void disposeAndExit());
     return result;

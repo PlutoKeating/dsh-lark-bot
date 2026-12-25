@@ -59,7 +59,7 @@ async function setup(policy: PermissionPolicy) {
         defaultWorkspace: '/tmp/project',
         accessManager: { isAdmin: (id: string | undefined) => id === 'admin' },
         dshConfig: {
-          resolveModelRoute: async (model: string) => model.includes('/')
+          useModel: async (model: string) => model.includes('/')
             ? { provider: model.split('/')[0]!, model: model.split('/')[1]! }
             : undefined,
           listProviders: async () => [{ id: 'p', models: [{ id: 'standard' }, { id: 'large' }] }],

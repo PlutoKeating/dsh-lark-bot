@@ -11,7 +11,7 @@ import { RoleStore } from '../../src/bot/role-store.js';
 import { ScopeDirectory } from '../../src/bridge/scope-directory.js';
 import type { AccessManager } from '../../src/config/access-manager.js';
 import { DshProviderManager } from '../../src/config/dsh-config.js';
-import { TEST_MODEL_CATALOG } from '../fixtures/model-catalog.js';
+import { DEEPSEEK_LISTING, TEXT_ONLY_CATALOG } from '../fixtures/model-catalog.js';
 import type { CommandChannel, CommandContext } from '../../src/commands/index.js';
 import { handleKey, handleModel, handleProvider } from '../../src/commands/models.js';
 
@@ -55,7 +55,9 @@ async function withContext(
     densityStore: undefined,
     models: new ModelStore(),
     wizardStore: new WizardStore(),
-    dshConfig: new DshProviderManager({ home: root, env: {}, catalog: TEST_MODEL_CATALOG }),
+    dshConfig: new DshProviderManager({
+      home: root, env: {}, catalog: TEXT_ONLY_CATALOG, listModels: async () => structuredClone(DEEPSEEK_LISTING),
+    }),
     defaultRunTimeoutMs: 300_000,
     defaultModel: 'deepseek-v4-flash',
     senderId: overrides.senderId,
@@ -82,7 +84,7 @@ describe('model slash commands', () => {
   it('/model use hot-switches the scope override and /model reset clears it', async () => {
     await withContext(async (ctx) => {
       await handleModel('use deepseek-v4-pro', ctx);
-      expect(ctx.models.get('chat-a')).toBe('deepseek-v4-pro');
+      expect(ctx.models.get('chat-a')).toBe('deepseek-official/deepseek-v4-pro');
       expect(lastReply(ctx)).toContain('已热切换');
 
       await handleModel('reset', ctx);
@@ -93,11 +95,9 @@ describe('model slash commands', () => {
 
   it('/model use accepts an explicit provider/model route', async () => {
     await withContext(async (ctx) => {
-      await ctx.dshConfig.upsertPiAiProvider({
-        id: 'gateway',
-        api: 'openai-completions',
-        baseURL: 'https://gateway.example/v1',
-        models: [{ id: 'shared', name: undefined, contextWindow: undefined, maxTokens: undefined }],
+      ctx.dshConfig = new DshProviderManager({
+        home: '/nonexistent', env: {}, catalog: TEXT_ONLY_CATALOG,
+        listModels: async () => ({ providers: [{ id: 'gateway', name: 'Gateway', models: [{ id: 'shared' }] }], available: [] }),
       });
       await handleModel('use gateway/shared', ctx);
       expect(ctx.models.get('chat-a')).toBe('gateway/shared');
@@ -117,7 +117,7 @@ describe('model slash commands', () => {
       ctx.senderId = 'ou_admin';
       await handleModel('default deepseek-v4-pro', ctx);
       expect(lastReply(ctx)).toContain('agent-default-model');
-      expect(preferenceSaved).toEqual(['deepseek-v4-pro']);
+      expect(preferenceSaved).toEqual(['deepseek-official/deepseek-v4-pro']);
 
       const settings = await readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8');
       expect(parse(settings)).toEqual([{
@@ -135,7 +135,7 @@ describe('model slash commands', () => {
       ctx.senderId = 'ou_admin';
       await handleKey('set MY_KEY sk-123', ctx);
       expect(lastReply(ctx)).toContain('不会被读取或保存');
-      const request = vi.fn().mockResolvedValue(undefined);
+      const request = vi.fn().mockResolvedValue({ saved: Promise.resolve(false) });
       ctx.secretService = { request, configured: vi.fn(), remove: vi.fn() };
       await handleKey('set MY_KEY', ctx);
       expect(request).toHaveBeenCalledWith(expect.objectContaining({ target: 'dsh-credential', reference: 'MY_KEY', ownerId: 'ou_admin' }));
@@ -183,7 +183,7 @@ describe('model slash commands', () => {
         'add kingapi --api openai-completions --base-url https://www.kingapi.xyz --model doubao-seed-2-0-lite-260428',
         ctx,
       );
-      const request = vi.fn().mockResolvedValue(undefined);
+      const request = vi.fn().mockResolvedValue({ saved: Promise.resolve(false) });
       ctx.secretService = { request, configured: vi.fn(), remove: vi.fn() };
       await handleKey('set kingapi', ctx);
       expect(request).toHaveBeenCalledWith(expect.objectContaining({ reference: 'kingapi' }));

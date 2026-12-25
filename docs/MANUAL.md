@@ -210,14 +210,14 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
 `$DSH_HOME` 缺省为 `~/.dsh`。
 
 - **交互式管理卡片（推荐）**：`/config`（或 `/providers`、裸 `/provider`、`/model`、`/key`，均为同一张卡片的别名）打开管理卡片；
-  当前模型带 ✅ 标记，可直接点选其他模型或恢复默认（下一轮生效且保留上下文）。增删改查按
-  BotFather 式多轮向导完成：能选择的用按钮点选（API 协议、provider、模型、凭据引用），
-  需要填值的用卡片输入（ID、Base URL、模型列表、密钥值），写入前有确认，随时可取消。整个向导在同一张卡片里
-  推进，30 分钟无操作自动过期。文字命令与卡片向导等价、可混用。
+  可直接选其他模型或恢复默认（下一轮生效且保留上下文）。模型很多时先列出一部分，用“查找模型”按名称找到其余的。
+  其他操作在同一张卡片里一步步完成，随时可取消，30 分钟无操作自动过期。文字命令与卡片等价、可混用。
 - `/model use <provider/model>`：按会话精确路由并热切换模型（也兼容唯一模型 ID），下一轮消息即用新模型；`/model reset` 恢复默认。
 - `/model default <id>`：写入 dsh 的 `agent-default-model`（`{ provider, model }`，provider 由
   桥接自动解析），作为新会话的默认模型。
-- `/providers`：展示 dsh 已配置的 provider、模型与凭据状态（DeepSeek 官方、已登录的 DeepSeek 账号、自定义 pi-ai）。
+- `/providers`：打开模型菜单。只列出配置过或能用的服务商；只有当前模型用不了时才提醒。
+- **添加服务商**：在菜单里选“管理模型和密钥 → 添加服务商”，选服务商，再在安全表单里填密钥。其他服务商多填一个接口地址。
+  填完立即拉取模型列表，密钥或地址不对会当场说明。少数地址不提供模型列表，这时再选协议并填写模型 ID。
 - `/provider add|update <id>`：新增 / 更新自定义 provider（`llm-pi-ai`）或 `deepseek-official`；
   自定义 provider 需要 `--api`（`openai-completions` / `openai-responses` / `anthropic-messages`）、
   `--base-url`（根域名如 `https://www.kingapi.xyz` 自动补全为 `/v1`）与至少一个 `--model`。
@@ -225,8 +225,8 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
 - `/model add|remove <provider> <modelId> [--input-modalities text,image]`：增删 provider 的模型目录，交互向导也提供相同字段。
   模型能否看图通常会自动识别；识别不了的（例如私有网关里的自定义名称），带上 `--input-modalities text,image` 再发一次即可声明，
   已有模型的其他设置不变。你写在 dsh 配置里的值始终优先。
-- provider 展示名、模型与能力来自 models.dev，并缓存 15 分钟；目录不可用时仅显示 dsh 内置目录、已写入的配置和默认选择。
-  自定义 provider 只列出配置过的模型。可用 `DSH_LARK_MODEL_CATALOG_URL` 切换兼容镜像。
+- 模型列表由 dsh 直接向各服务商拉取，打开菜单时超过 10 分钟就重新拉取，厂商上新后可以直接选用。拉取失败时显示上次的列表和时间。
+  出现新模型时，正在使用的模型不会自动更换。
 - `/key set|remove|list`：引用名与状态读自 `$DSH_HOME/.credentials.yaml`；set 只打开安全密码表单，值由
   本地 bridge 直接写入；普通聊天和 `--api-key` 不消费值。provider 配置只保存 `apiKeyEnv` 引用，
   字面密钥不进入配置或聊天记录。
@@ -556,7 +556,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | `DSH_LARK_DSH_ARGS` | 自动发现 | dsh 启动参数 |
 | `DSH_LARK_PROVIDER` | 未设置 | 模型 provider；可由对象形式的 dsh 默认模型提供 |
 | `DSH_LARK_MODEL` | 未设置 | 默认模型；可由 dsh `agent-default-model` 提供 |
-| `DSH_LARK_MODEL_CATALOG_URL` | `https://models.dev/api.json` | provider / 模型能力实时目录或兼容镜像 |
+| `DSH_LARK_MODEL_CATALOG_URL` | `https://models.dev/api.json` | 判断模型能否看图的公开目录，可换成兼容镜像 |
 | `DSH_LARK_MAX_TOKENS` | 未设置 | SDK agent 输出 token 上限 |
 | `DSH_LARK_PLAN_GATE` | `strict` | 设 `off` 只关闭计划门禁，逐操作审批仍生效；受管服务需在该环境下 restart |
 | `DSH_LARK_PERMISSION_DEFAULT` | `ask` | 没有单独设置的会话使用的权限策略：`ask` / `allow` / `deny` / `bypass` |

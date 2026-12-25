@@ -1,3 +1,5 @@
+import type { LarkModelsRequest, LarkModelsResult } from './dsh/sdk-extension.js';
+
 export type AgentEvent =
   | { type: 'system'; sessionId: string | undefined; cwd: string | undefined; model: string | undefined }
   /** The session continues with another model. */
@@ -174,6 +176,8 @@ export interface AgentAdapter {
   isAvailable(): Promise<boolean>;
   checkAvailability(): Promise<AgentAvailability>;
   run(options: AgentRunOptions): AgentRun;
+  /** What the runtime can use right now; `fresh` when credentials changed a moment ago. */
+  listModels?(request: LarkModelsRequest, fresh: boolean): Promise<LarkModelsResult>;
   /** Apply `bypassPermissions` again to every open session, running or idle. */
   refreshPermissions?(): Promise<void>;
   /** Move an open session to another model from its next step on. False when it stays as it is. */

@@ -159,7 +159,7 @@ export interface CommandContext {
   diagnosticTimeoutMs?: { generate: number; upload: number };
   languagePolicies?: Pick<LanguagePolicyStore, 'get' | 'set' | 'reset'>;
   secretService?: {
-    request(input: { scope: string; chatId: string; threadId?: string; ownerId: string; target: SecretTargetType; reference: string; purpose: string }): Promise<void>;
+    request(input: { scope: string; chatId: string; threadId?: string; ownerId: string; target: SecretTargetType; reference: string; purpose: string }): Promise<{ saved: Promise<boolean> }>;
     configured(target: SecretTargetType, reference: string): Promise<boolean>;
     remove(target: SecretTargetType, reference: string): Promise<boolean>;
   };
@@ -438,7 +438,7 @@ export async function statusCardInputFor(ctx: StatusContext): Promise<StatusCard
   ]);
   const metrics = ctx.sessions.metricsFor(ctx.scope, cwd, { sessionId, model: model.identity });
   const used = metrics?.contextUsedTokens;
-  const limit = metrics?.contextWindow ?? model.contextWindow;
+  const limit = metrics?.contextWindow;
   const role = ctx.roleStore.roleForScope(ctx.scope);
   return {
     scope: ctx.scope,
@@ -477,25 +477,13 @@ interface ModelDescription {
   identity: string;
   provider?: string;
   name: string;
-  contextWindow?: number;
 }
 
 async function describeModel(dshConfig: DshProviderManager, selection: string): Promise<ModelDescription> {
-  const unknown = { identity: selection, name: selection };
-  try {
-    const route = await dshConfig.resolveModelRoute(selection);
-    if (!route) return unknown;
-    const provider = (await dshConfig.listProviders()).find(({ id }) => id === route.provider);
-    const contextWindow = provider?.models.find(({ id }) => id === route.model)?.contextWindow;
-    return {
-      identity: `${route.provider}/${route.model}`,
-      provider: provider?.displayName ?? route.provider,
-      name: route.model,
-      ...(contextWindow === undefined ? {} : { contextWindow }),
-    };
-  } catch {
-    return unknown;
-  }
+  const route = await dshConfig.routeOf(selection).catch(() => undefined);
+  return route
+    ? { identity: `${route.provider}/${route.model}`, provider: dshConfig.providerName(route.provider), name: route.model }
+    : { identity: selection, name: selection };
 }
 
 async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {

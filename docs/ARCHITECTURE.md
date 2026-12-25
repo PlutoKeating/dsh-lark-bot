@@ -318,12 +318,10 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
     提醒热更新，只影响后续任务；其余字段（含默认权限）保存后串行重连，旧实例完整停止后才启动新的。只读时禁用保存。
     飞书侧的 scope 设置优先于这里的默认值。
 
-14. **模型能力只有一个来源（issue #80、#209）**：`DshProviderManager.listProviders()` 给出模型与能力，卡片、命令和运行时都读它。
-    dsh 配置里声明的值优先；缺少的由 models.dev 补上；仍然没有就是未知，不按名称猜测。运行前把补上的图片能力写入
-    dsh 配置，dsh 才会把图片交给模型。自定义 provider 只列出 dsh 会接受的模型。修改在文件锁内
-    先读后写，按模型 id 合并并保留其他字段；被修改的配置行整行重写，行内注释不保留。
-    目录短 TTL 缓存、stale-on-error，失败后 1 分钟内不重试，避免目录抖动阻断聊天；离线时 `agent-default-model` 仍可解析。
-    按钮按 provider 去除公共前缀、每行最多两个，以保证移动端可辨认。
+14. **服务商和模型列表只有一个来源（issue #80、#209）**：dsh 自己。`src/adapters/dsh/sdk-models.ts` 在 dsh 进程内回答哪些服务商能用、
+    各自现在提供哪些模型，`DshProviderManager` 缓存 10 分钟，卡片、命令和运行时都读它；机器人不保存自己的模型表。选中 dsh 还没有登记的模型时
+    才把它写入配置。拉取失败沿用上次的列表并注明时间。models.dev 只回答一个 dsh 和网关都不回答的问题：模型能否看图；
+    不按名称猜测，配置里的声明优先。修改在文件锁内先读后写，按模型 id 合并并保留其他字段；被修改的配置行整行重写，行内注释不保留。
 
 15. **dsh-TUI 兼容**：保持单仓库单包。唯一根 `dsh-plugin.json` 声明 v0.15 host facet 与 optional fallback；公开可选
     seam 缺失即 no-op，资源绑定插件 lifecycle。facet 为 `trusted-in-process`，不提供沙箱隔离；项目保持 AGPL-3.0，
