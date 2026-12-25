@@ -964,9 +964,6 @@ idle watchdog；plan 按 session 计数/结算，callback 断开或 run 结束�
 agent 可把它作为工具结果继续。可取得的 `tool_use` input 按 session+callId 关联进卡片；官方 request
 未重复参数时仍显示 call id。HTTP 断连返回 cancelled，不遗留 pending；允许不写入规则或 grant store。
 
-同一地址带 `task`（`title`、`request`、可选 `project`）时交给 `src/notify/start-task-handler.ts`：找到或打开项目群后由
-`src/bridge/start-task.ts` 新开话题、写入任务账本并排队。对应工具 `lark_start_task` 也在 `configure-tool.ts` 注册。
-
 同一服务器的 `POST /configure`（`server.configureUrl` / `DSH_LARK_CONFIGURE_URL`）接受 `sessionId`、可选 `commands`（斜杠命令行
 数组）与 `description`，返回 `{ok, result?, error?}`。不带 `commands` 时返回当前设置、可选项与命令用法。
 `buildConfigureHandler` 用 `agentCommand()` 查每条命令的规则，任何一条不可用则整批不执行；需要批准时以
@@ -974,6 +971,9 @@ agent 可把它作为工具结果继续。可取得的 `tool_use` input 按 sess
 `settleAll(..., {keepGuarded: true})` 时保留。`src/notify/configure-tool.ts` 注册 `lark_settings` 与
 `lark_configure`（`commands` / `description`）。热换模型走 `AgentAdapter.selectModel(sessionId, route)`，成功时 run 事件流
 出现 `{type: 'model', provider, model}`。
+
+同一地址带 `task`（`title`、`request`、可选 `project`）时交给 `src/notify/start-task-handler.ts`：找到或打开项目群后由
+`src/bridge/start-task.ts` 新开话题、写入任务账本并排队。对应工具 `lark_start_task` 也在 `configure-tool.ts` 注册。
 
 SDK runtime profile（`src/adapters/dsh/managed-profile.ts`）把当前 bridge 包链接进 profile，并在 `cordis.patch.yml` 插入
 `lark-notify`、`lark-file`、`lark-secret`、`lark-configure`、`lark-ask`、`lark-plan-approval` 与 approval answerer 等工具行。
