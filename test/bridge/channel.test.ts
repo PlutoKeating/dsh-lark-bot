@@ -192,6 +192,15 @@ describe('startChannel', () => {
       offerId: 'offer-1', scope: 'chat-1', actorId: 'ou_admin', decision: 'confirm',
       route: { chatId: 'chat-1', messageId: 'upgrade-card', requesterId: 'ou_admin' },
     });
+
+    decide.mockResolvedValueOnce({
+      kind: 'busy', targetVersion: '0.19.0', startedAt: new Date(Date.now() - 4.5 * 60_000).toISOString(),
+    });
+    const busy = await handle({
+      chatId: 'chat-1', messageId: 'older-card', operator: { openId: 'ou_admin' },
+      action: { value: { cmd: 'channel-upgrade', decision: 'confirm', offerId: 'offer-0', scope: 'chat-1', actorId: 'ou_admin' } },
+    });
+    expect(JSON.stringify(busy)).toContain('正在更新到 0.19.0，已进行 4 分钟');
   });
 
   it('persists a current-scope mode card action and rejects stale or foreign actors', async () => {

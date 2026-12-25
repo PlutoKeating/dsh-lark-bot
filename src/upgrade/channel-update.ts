@@ -7,19 +7,20 @@ const OFFER_TTL_MS = 10 * 60_000;
 export type ChannelUpdateCheck =
   | { kind: 'current'; current: string; latest: string }
   | { kind: 'unavailable'; current: string }
+  | { kind: 'running'; targetVersion: string; startedAt: string }
   | { kind: 'available'; current: string; latest: string; offerId: string };
 
 export type ChannelUpdateDecision =
   | { kind: 'cancelled' }
   | { kind: 'stale' }
-  | { kind: 'busy'; updateId: string }
+  | { kind: 'busy'; targetVersion: string; startedAt: string }
   | { kind: 'failed' }
   | { kind: 'started'; updateId: string; targetVersion: string };
 
 export interface ChannelUpdateControllerOptions {
   current?: string;
   probe?: () => Promise<string | undefined>;
-  handoff: Pick<GuardianUpdateHandoff, 'start'>;
+  handoff: Pick<GuardianUpdateHandoff, 'start' | 'running'>;
   id?: () => string;
   now?: () => number;
   offerTtlMs?: number;
@@ -50,6 +51,8 @@ export class ChannelUpdateController {
   }
 
   async check(input: { scope: string; actorId: string }): Promise<ChannelUpdateCheck> {
+    const running = await this.options.handoff.running();
+    if (running) return { kind: 'running', targetVersion: running.targetVersion, startedAt: running.startedAt };
     const latest = await this.probe();
     if (latest === undefined) return { kind: 'unavailable', current: this.current };
     if (!isNewer(latest, this.current)) {
@@ -72,6 +75,8 @@ export class ChannelUpdateController {
     decision: 'confirm' | 'cancel';
     route: GuardianUpdateRoute;
   }): Promise<ChannelUpdateDecision> {
+    const running = await this.options.handoff.running();
+    if (running) return { kind: 'busy', targetVersion: running.targetVersion, startedAt: running.startedAt };
     const offer = this.offers.get(input.offerId);
     if (
       !offer ||
@@ -87,7 +92,7 @@ export class ChannelUpdateController {
       const started = await this.options.handoff.start(offer.targetVersion, input.route);
       return started.accepted
         ? { kind: 'started', updateId: started.id, targetVersion: offer.targetVersion }
-        : { kind: 'busy', updateId: started.id };
+        : { kind: 'busy', targetVersion: started.targetVersion, startedAt: started.startedAt };
     } catch {
       return { kind: 'failed' };
     }

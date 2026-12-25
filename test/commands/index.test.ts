@@ -1147,6 +1147,24 @@ describe('command router', () => {
     expect(card).toContain('进行中的任务会中断');
   });
 
+  it('/upgrade shows the update already in progress instead of offering it again', async () => {
+    const sendCard = vi.fn();
+    const sendMarkdown = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeContext({
+      senderId: 'ou_admin',
+      accessManager: makeAccessManager({ admins: ['ou_admin'] }),
+      channelUpdates: { check: vi.fn().mockResolvedValue({
+        kind: 'running', targetVersion: '0.14.0', startedAt: new Date(Date.now() - 4.5 * 60_000).toISOString(),
+      }) },
+      channel: { sendMarkdown, sendCard } as unknown as CommandChannel,
+    });
+
+    await tryHandleCommand('/upgrade', ctx);
+
+    expect(sendCard).not.toHaveBeenCalled();
+    expect(sendMarkdown.mock.calls[0]?.[1]).toContain('正在更新到 0.14.0，已进行 4 分钟');
+  });
+
   it('/jobs only lists and retries jobs in the current scope and workspace', async () => {
     const jobs = new JobLedger(':memory:');
     await jobs.load();

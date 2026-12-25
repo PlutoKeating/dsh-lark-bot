@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +15,7 @@ describe('GuardianUpdateHandoff', () => {
     ['registry-unavailable', '网络中断', 'interrupted'],
     ['version-unavailable', '还没有这个版本', 'does not have this version'],
     ['bootstrap-unavailable', 'npm/npx', 'npm/npx'],
+    ['interrupted', '中途被打断', 'cut off'],
     ['upgrade-failed', '/doctor', '/doctor'],
   ] as const)('renders an actionable safe hint for %s', (code, zh, en) => {
     expect(guardianUpdateFailureHint(code).zh).toContain(zh);
@@ -41,7 +43,9 @@ describe('GuardianUpdateHandoff', () => {
     });
 
     expect(first).toEqual({ accepted: true, id: 'update-1' });
-    expect(second).toEqual({ accepted: false, reason: 'busy', id: 'update-1' });
+    expect(second).toEqual({
+      accepted: false, reason: 'busy', id: 'update-1', targetVersion: '0.19.0', startedAt: '2026-08-24T00:00:00.000Z',
+    });
     expect(launch).toHaveBeenCalledWith(expect.objectContaining({
       id: 'update-1', targetVersion: '0.19.0', dshProfile: 'dsh-lark', stateFile: file,
     }));
@@ -126,6 +130,35 @@ describe('GuardianUpdateHandoff', () => {
     const deliver = vi.fn().mockResolvedValue(undefined);
     await expect(handoff.deliverResult(deliver)).resolves.toBe(true);
     expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ status: 'succeeded' }));
+  });
+
+  it('notices a worker that died and lets the next update start', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-channel-upgrade-dead-'));
+    const file = join(root, 'guardian', 'update.json');
+    const handoff = new GuardianUpdateHandoff({
+      file, dshProfile: 'dsh-lark', packageName: 'dsh-lark-bot',
+      launch: vi.fn().mockResolvedValue(undefined),
+    });
+    await handoff.start('0.19.0', { chatId: 'oc_chat', requesterId: 'ou_admin' });
+    const during = vi.fn().mockImplementation(async () => {
+      await expect(handoff.running()).resolves.toMatchObject({ targetVersion: '0.19.0', workerPid: process.pid });
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const { id } = JSON.parse(await readFile(file, 'utf8')) as { id: string };
+    await runGuardianUpdateWorker({ stateFile: file, id }, { run: during, delayMs: 0 });
+    expect(during).toHaveBeenCalledOnce();
+
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    await handoff.start('0.19.0', { chatId: 'oc_chat', requesterId: 'ou_admin' });
+    const state = JSON.parse(await readFile(file, 'utf8')) as object;
+    await writeFile(file, JSON.stringify({ ...state, workerPid: pid }));
+
+    await expect(handoff.running()).resolves.toBeUndefined();
+    await expect(handoff.reconcile('0.18.0')).resolves.toBe('failed');
+    const deliver = vi.fn().mockResolvedValue(undefined);
+    await handoff.deliverResult(deliver);
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed', errorCode: 'interrupted' }));
+    await expect(handoff.start('0.19.0', { chatId: 'oc_chat', requesterId: 'ou_admin' })).resolves.toMatchObject({ accepted: true });
   });
 
   it('records a bounded safe failure category without persisting raw worker output', async () => {
