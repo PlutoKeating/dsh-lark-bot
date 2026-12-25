@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { writeFileAtomic } from '../platform/atomic-write.js';
 import { posixServiceCommand, runCommand } from './command.js';
 import type {
+  CommandResult,
   CommandRunner,
   ServiceController,
   ServicePlatform,
@@ -70,6 +71,25 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
+/**
+ * Start an agent from the plist on disk. launchd keeps the definition it once
+ * loaded, so a running or dead agent has to leave before a rewritten one counts.
+ */
+export async function reloadLaunchAgent(
+  run: (command: string, args: readonly string[]) => Promise<CommandResult>,
+  uid: number | string,
+  label: string,
+  plistPath: string,
+): Promise<CommandResult> {
+  await run('launchctl', ['bootout', `gui/${uid}/${label}`]);
+  // bootout answers before the process is gone; launchd kills it after 20 seconds at most.
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if ((await run('launchctl', ['print', `gui/${uid}/${label}`])).code !== 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return run('launchctl', ['bootstrap', `gui/${uid}`, plistPath]);
+}
+
 export class LaunchdServiceController implements ServiceController {
   readonly platform: ServicePlatform = 'darwin-launchd';
 
@@ -98,16 +118,8 @@ export class LaunchdServiceController implements ServiceController {
   async installAndStart(spec: ServiceSpec): Promise<void> {
     await mkdir(this.agentDir, { recursive: true });
     await writeFileAtomic(this.plistPath(spec), buildLaunchdPlist(spec));
-    const bootstrap = await this.run('launchctl', ['bootstrap', this.domain(), this.plistPath(spec)]);
-    if (bootstrap.code !== 0) {
-      // Already loaded: kill and restart to pick up the refreshed plist.
-      const kickstart = await this.run('launchctl', ['kickstart', '-k', this.serviceRef(spec)]);
-      if (kickstart.code !== 0) {
-        throw new Error(
-          kickstart.stderr.trim() || bootstrap.stderr.trim() || 'launchd bootstrap failed',
-        );
-      }
-    }
+    const loaded = await reloadLaunchAgent(this.run, this.uid, spec.label, this.plistPath(spec));
+    if (loaded.code !== 0) throw new Error(loaded.stderr.trim() || 'launchd bootstrap failed');
   }
 
   async start(spec: ServiceSpec): Promise<void> {
@@ -124,12 +136,7 @@ export class LaunchdServiceController implements ServiceController {
   }
 
   async restart(spec: ServiceSpec): Promise<void> {
-    // launchd reads the rewritten entry at the next login.
-    await writeFileAtomic(this.plistPath(spec), buildLaunchdPlist(spec));
-    const kickstart = await this.run('launchctl', ['kickstart', '-k', this.serviceRef(spec)]);
-    if (kickstart.code !== 0) {
-      await this.installAndStart(spec);
-    }
+    await this.installAndStart(spec);
   }
 
   async uninstall(spec: ServiceSpec): Promise<void> {

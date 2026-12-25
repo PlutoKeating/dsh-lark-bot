@@ -268,6 +268,27 @@ describe('ServiceManager', () => {
     }
   });
 
+  it('takes over a lock left long ago, even when its pid is in use again', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-lark-manager-'));
+    const paths = resolveAppPaths(root);
+    const manager = new ServiceManager({
+      paths,
+      controller: new FakeController(),
+      dshBin: '/opt/dsh.js',
+      providerManager: { referencedCredentials: () => [] },
+    });
+    const lock = paths.serviceLockDir('dsh-lark');
+    try {
+      await mkdir(lock, { recursive: true });
+      await writeFile(join(lock, 'owner.json'), JSON.stringify({
+        pid: process.pid, startedAt: new Date(Date.now() - 6 * 60_000).toISOString(),
+      }));
+      expect((await manager.install()).state).toBe('running');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('cannot race an intent-aware guardian restart past an in-flight stop', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-manager-'));
     const controller = new FakeController();

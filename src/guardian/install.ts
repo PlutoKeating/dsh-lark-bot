@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { nodeLaunchCommand } from '../platform/path.js';
 import { quoteSystemdArg } from '../service/linux-systemd.js';
-import { xmlEscape } from '../service/macos-launchd.js';
+import { reloadLaunchAgent, xmlEscape } from '../service/macos-launchd.js';
 import { ownPackageInfo } from '../adapters/dsh/own-package.js';
 import { resolveDshHome } from '../config/dsh-runtime.js';
 import type { RuntimeEnv } from '../config/env.js';
@@ -235,7 +235,7 @@ export async function installGuardian(
     messages.push(`launchd LaunchAgent 已写入 ${plistPath}`);
     const run = options.run ?? defaultRun;
     const uid = typeof options.userOverride === 'string' ? options.userOverride : String(process.getuid?.() ?? 501);
-    const bootstrap = await run('launchctl', ['bootstrap', `gui/${uid}`, plistPath]);
+    const bootstrap = await reloadLaunchAgent(run, uid, `io.dsh-lark.${GUARDIAN_LABEL}`, plistPath);
     if (bootstrap.code === 0) {
       messages.push('守护服务已加载（launchctl bootstrap）。');
     } else {

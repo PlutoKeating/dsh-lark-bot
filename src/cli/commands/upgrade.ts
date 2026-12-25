@@ -36,7 +36,7 @@ import {
   restartGuardianService,
   restartProfileProcess,
 } from '../../upgrade/service.js';
-import { restartInstalledProfileService } from '../../service/integration.js';
+import { restartInstalledProfileService, type ManagedServiceRestartResult } from '../../service/integration.js';
 import {
   loadUpgradeState,
   saveUpgradeState,
@@ -260,7 +260,7 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
   const guardianMissing = guardian && !detection.guardian.installed;
 
   // Nothing to do?
-  if (!packageChanged && !guardianMissing && !options.force && !options.packageSpec) {
+  if (!packageChanged && !guardianMissing && !options.force && !options.packageSpec && !options.restart) {
     reportVersions(out, detection, target.version);
     write(
       out,
@@ -407,8 +407,13 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<void> {
     }
   } else if (options.restart) {
     // A service that no longer starts has no process to find; it is brought
-    // back here unless the user stopped it.
-    const service = await (options.restartServiceFn ?? restartInstalledProfileService)(profile);
+    // back here unless the user stopped it. The upgrade itself is done by now.
+    const service = await (options.restartServiceFn ?? restartInstalledProfileService)(profile)
+      .catch((error: unknown): ManagedServiceRestartResult => ({
+        installed: true,
+        restarted: false,
+        detail: error instanceof Error ? error.message : String(error),
+      }));
     if (service.installed && !service.suppressed) {
       write(out, service.restarted
         ? `已重新启动后台服务（${profile}）。\n`
