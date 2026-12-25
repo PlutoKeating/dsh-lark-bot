@@ -30,7 +30,7 @@
     "repository": "https://github.com/PlutoKeating/dsh-lark-bot"
   },
   "artifact": {
-    "digest": "sha256:7ec6033079de87ed0e5c34ceda591bb1918dc84cb41c82a365d077417b41e8b0",
+    "digest": "sha256:2a8ba22aeb1bf3976c17161b381810e637a44c44b25e665489aed84f0e2909a9",
     "algorithm": "sha256",
     "path": "dist/plugin.js"
   },
