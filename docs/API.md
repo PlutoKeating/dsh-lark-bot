@@ -1158,13 +1158,15 @@ dsh 重新在线时（用户手动启动或退出安全模式后），守护立�
 - `systemdUnit` / `launchdPlist` / `windowsStartupCmd`：纯函数生成单元文件内容（可测试）。
 
 守护与引擎服务的启动项都按 `PATH` 查找 `node`，安装时所用 Node 的目录排在首位；该版本被版本管理器或
-Homebrew 删除后，启动项改用 `PATH` 上的下一个 `node`。`src/platform/path.ts`：
+Homebrew 删除后，启动项改用 `PATH` 上的下一个 `node`；
+Linux / macOS 的 `PATH` 是安装时的快照，其中若没有固定入口（shim、Homebrew 的 `bin` 等，nvm 即如此），
+升级 Node 后需重新执行 `guardian install` 与 `service install`。`src/platform/path.ts`：
 
 - `sanitizeServicePath(nodeBin, inheritedPath?)`：把 Node 可执行文件目录置于首位，过滤
   `_npx`、Guardian update-worker npm cache 与所有 `node_modules/.bin`，并对剩余稳定 PATH 去重。
-- `nodeLaunchCommand(nodeBin, inheritedPath?)`：systemd / launchd / XDG 自启动共用的
+- `nodeLaunchCommand(nodeBin, inheritedPath?)`：systemd / launchd / XDG 自启动与 portable supervisor 共用的
   `/usr/bin/env PATH=… node`。
-- `windowsNodePathPrefix(nodeDir)`：Windows 启动项与计划任务共用，在用户登录时的 `%PATH%` 前加该目录。
+- Windows 启动项与计划任务在用户登录时的 `PATH` 前加安装时的 Node 目录，再启动 `node`。
 
 CLI：`dsh-lark-bot setup`（默认安装守护，`--no-guardian` 跳过）、
 `dsh-lark-bot guardian run|install|uninstall|status`。

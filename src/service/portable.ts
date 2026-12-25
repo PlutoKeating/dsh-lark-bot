@@ -24,8 +24,8 @@ export function defaultAutostartDir(): string {
 }
 
 export function quoteDesktopArg(arg: string): string {
-  const escaped = arg.replace(/%/g, '%%').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  return /[\s"\\]/.test(arg) ? `"${escaped}"` : escaped;
+  const escaped = arg.replace(/%/g, '%%').replace(/["`$\\]/g, '\\$&');
+  return /[^\w%+,./:=@-]/.test(arg) ? `"${escaped}"` : escaped;
 }
 
 export function buildDesktopEntry(spec: ServiceSpec): string {

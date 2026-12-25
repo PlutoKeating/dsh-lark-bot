@@ -181,7 +181,7 @@ package 遮蔽或异常宿主 umask 破坏 npm 子目录。失败输出只映射
 | :--- | :--- | :--- |
 | 旧版本 `npx` 引导（< v0.12.0） | v0.13.1 起探测健壮；**在包源码目录内**执行会触发 npm shim 错误 | 文档提示从任意普通目录执行 |
 | guardian 单元指向/携带 npx 缓存 | ExecStart 与 PATH 均已修复 + doctor 告警 | 重新 `guardian install` |
-| 升级 Node 后守护或引擎服务不再启动（#118） | 启动项按 `PATH` 查找 `node`，不再绑定安装时的版本目录 | 旧启动项需重写一次：升级会重写守护；引擎服务重新执行 `service install` |
+| 升级 Node 后守护或引擎服务不再启动（#118） | 启动项按 `PATH` 查找 `node`，不再绑定安装时的版本目录 | 旧启动项需重写一次：升级会重写守护；引擎服务重新执行 `service install`。Linux / macOS 用 nvm 等没有固定入口的工具时，删除旧 Node 后两者都要重装 |
 | registry 偶发 406 / 慢响应 | #14 重试 + Accept 降级 | 已修复 |
 | 运行中实例升级 | CLI 默认提示重启；飞书确认后 Guardian 自动更新并重载，活动任务会中断 | 已支持最小重启窗口；非进程内 HMR |
 | 离线 / 镜像 | `--force` 按当前版本重装；`DSH_LARK_UPGRADE_REGISTRY` | 已支持，需回归 |

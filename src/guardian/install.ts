@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, win32 } from 'node:path';
-import { nodeLaunchCommand, windowsNodePathPrefix } from '../platform/path.js';
+import { nodeLaunchCommand } from '../platform/path.js';
 import { quoteSystemdArg } from '../service/linux-systemd.js';
 import { xmlEscape } from '../service/macos-launchd.js';
 import { ownPackageInfo } from '../adapters/dsh/own-package.js';
@@ -170,7 +170,8 @@ export function windowsStartupCmd(
   return [
     '@echo off',
     'REM dsh-lark-bot safety-net guardian - keep the Feishu rescue entrance alive.',
-    windowsNodePathPrefix(portable(win32.dirname(nodeBin))),
+    // The same PATH lookup as `nodeLaunchCommand`, over the user's PATH at logon.
+    `set "PATH=${portable(win32.dirname(nodeBin))};%PATH%"`,
     `start "" /b node "${portable(cliEntry)}" guardian run`,
     '',
   ].join('\r\n');

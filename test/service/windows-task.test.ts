@@ -28,9 +28,8 @@ describe('buildScheduledTaskScript', () => {
     expect(script).toContain('-RestartInterval (New-TimeSpan -Minutes 1)');
     expect(script).toContain('-ExecutionTimeLimit ([TimeSpan]::Zero)');
     // `/s` strips exactly the outer pair of quotes and keeps the ones around paths with spaces.
-    expect(script).toContain(`-Argument ('/d /s /c "' + $inner + '"')`);
-    expect(script).toContain(`$nodePath = 'set "PATH=C:\\Program Files\\nodejs;%PATH%"'`);
-    expect(script).toContain(`$inner = $nodePath + '&& node ' + $arguments`);
+    expect(script).toContain(`-Argument ('/d /v:on /s /c "' + $command + '"')`);
+    expect(script).toContain(`$command = 'set "PATH=C:\\Program Files\\nodejs;!PATH!"&& node "C:\\`);
     expect(script).toContain(`dist\\cli.js" "service-run" "--profile" "default"`);
     // The working directory must outlive the Node version that installed the task.
     expect(script).toContain(`$workDir = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\dsh-lark-bot\\dist'`);

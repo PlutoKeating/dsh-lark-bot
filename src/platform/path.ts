@@ -47,8 +47,3 @@ export function sanitizeServicePath(
 export function nodeLaunchCommand(nodeBin: string, inheritedPath?: string): string[] {
   return ['/usr/bin/env', `PATH=${sanitizeServicePath(nodeBin, inheritedPath)}`, 'node'];
 }
-
-/** The same lookup for cmd.exe, whose `%PATH%` is the user's own at logon. */
-export function windowsNodePathPrefix(nodeDir: string): string {
-  return `set "PATH=${nodeDir};%PATH%"`;
-}

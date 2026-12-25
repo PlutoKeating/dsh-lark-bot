@@ -23,7 +23,7 @@ export function defaultSystemdUnitDir(): string {
 
 export function quoteSystemdArg(arg: string): string {
   const escaped = arg.replace(/%/g, '%%');
-  if (!/[\s"\\]/.test(arg)) return escaped;
+  if (!/[\s"'\\]/.test(arg)) return escaped;
   return `"${escaped.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildDesktopEntry,
+  quoteDesktopArg,
   PortableServiceController,
   readSupervisorStatus,
   supervisorStatusFile,
@@ -34,6 +35,14 @@ describe('buildDesktopEntry', () => {
     expect(entry).toContain(
       'Exec=/usr/bin/env PATH=/usr/bin node /home/user/lib/node_modules/dsh-lark-bot/dist/cli.js service-supervise --profile default --env-file /home/user/.dsh-lark/service/service.env',
     );
+  });
+});
+
+describe('quoteDesktopArg', () => {
+  it('quotes every character the desktop entry spec reserves', () => {
+    expect(quoteDesktopArg("PATH=/home/o'brien/bin")).toBe('"PATH=/home/o\'brien/bin"');
+    expect(quoteDesktopArg('/a(b)&$c')).toBe('"/a(b)&\\$c"');
+    expect(quoteDesktopArg('/usr/bin/env')).toBe('/usr/bin/env');
   });
 });
 

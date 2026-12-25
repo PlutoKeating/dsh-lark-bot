@@ -100,6 +100,22 @@ describe('guardian process watch', () => {
       .resolves.toEqual(expect.objectContaining({ pid: 6263 }));
   });
 
+  it('accepts the shim as the service manager PID of the real node', async () => {
+    const run = vi.fn(async (command: string) => command === 'systemctl'
+      ? { code: 0, stdout: '7001\n', stderr: '' }
+      : {
+          code: 0,
+          stdout: [
+            ' 7001 1 node /a/dsh-lark-bot/dist/cli.js guardian run',
+            ' 7002 7001 /opt/node/bin/node /a/dsh-lark-bot/dist/cli.js guardian run',
+          ].join('\n'),
+          stderr: '',
+        });
+
+    await expect(findGuardianProcess({ platform: 'linux', currentPid: 9000, run, isAlive: () => true }))
+      .resolves.toEqual(expect.objectContaining({ pid: 7002 }));
+  });
+
   it('fails closed when multiple resident guardian commands are alive', async () => {
     const run = vi.fn(async (command: string) => command === 'systemctl'
       ? { code: 0, stdout: '7001\n', stderr: '' }

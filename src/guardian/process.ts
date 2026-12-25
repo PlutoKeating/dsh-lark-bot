@@ -283,7 +283,7 @@ export async function findGuardianProcess(
     run,
     options.uid ?? process.getuid?.() ?? 0,
   );
-  if (servicePid !== undefined && servicePid !== candidate.pid) return undefined;
+  if (servicePid !== undefined && servicePid !== candidate.pid && servicePid !== candidate.ppid) return undefined;
   return isAlive(candidate.pid) ? candidate : undefined;
 }
 

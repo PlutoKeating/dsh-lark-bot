@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildSystemdUnit,
+  quoteSystemdArg,
   SystemdServiceController,
 } from '../../src/service/linux-systemd.js';
 import type { CommandRunner, ServiceSpec } from '../../src/service/types.js';
@@ -66,6 +67,13 @@ describe('buildSystemdUnit', () => {
     expect(unit).toContain(
       'ExecStart=/usr/bin/env "PATH=/opt/node 22/bin:/usr/bin" node "/home/user/my packages/cli.js" service-run --profile "work bot"',
     );
+  });
+});
+
+describe('quoteSystemdArg', () => {
+  it('keeps quotes and specifiers literal', () => {
+    expect(quoteSystemdArg("PATH=/home/o'brien/bin")).toBe('"PATH=/home/o\'brien/bin"');
+    expect(quoteSystemdArg('/a%b')).toBe('/a%%b');
   });
 });
 
