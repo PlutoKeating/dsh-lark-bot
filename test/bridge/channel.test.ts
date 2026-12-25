@@ -37,19 +37,7 @@ class DshProviderManager extends RuntimeDshProviderManager {
   constructor(options: DshProviderManagerOptions = {}) {
     super({
       ...options,
-      catalog: {
-        listProviders: async () => [{
-          id: 'deepseek',
-          name: 'Test provider',
-          api: undefined,
-          models: [{
-            id: 'deepseek-v4-flash',
-            name: 'Test model',
-            contextWindow: undefined,
-            maxTokens: undefined,
-          }],
-        }],
-      },
+      catalog: { readsImages: async () => false },
     });
   }
 }
@@ -1300,40 +1288,16 @@ describe('startChannel', () => {
       createChannel: fake.createChannel,
     });
 
-    // Admin clicks "添加 Provider" on the hub card.
-    await (fake.handlers.cardAction as (event: unknown) => Promise<void>)({
-      chatId: 'chat-1',
-      operator: { openId: 'ou_admin' },
-      action: { value: { cmd: 'cfg', action: 'provider-add' }, tag: 'button' },
+    const tap = (value: object, extra: object = {}) => (fake.handlers.cardAction as (event: unknown) => Promise<void>)({
+      chatId: 'chat-1', operator: { openId: 'ou_admin' }, action: { value, tag: 'button', ...extra },
     });
-    const wizardCard = fake.sent.find((entry) => {
-      return (entry.input as { card?: unknown })?.card !== undefined;
-    });
-    expect(wizardCard).toBeDefined();
-    expect(JSON.stringify(wizardCard?.input)).toContain('openai-completions');
-
-    // Pick the first protocol option (openai-completions).
-    await (fake.handlers.cardAction as (event: unknown) => Promise<void>)({
-      chatId: 'chat-1',
-      operator: { openId: 'ou_admin' },
-      action: {
-        value: { cmd: 'wizard', flow: 'provider-add', step: 0, choose: 0 },
-        tag: 'button',
-      },
-    });
-
-    // Submit the provider id step through the wizard card.
-    await (fake.handlers.cardAction as (event: unknown) => Promise<void>)({
-      chatId: 'chat-1',
-      operator: { openId: 'ou_admin' },
-      action: {
-        value: { cmd: 'wizard', flow: 'provider-add', step: 1, submit: true },
-        tag: 'button',
-        formValue: { answer: 'kingapi' },
-      },
-    });
-    const nextCard = fake.sent[fake.sent.length - 1];
-    expect(JSON.stringify(nextCard?.input)).toContain('Base URL');
+    const shown = () => JSON.stringify(fake.sent.at(-1)?.input);
+    await tap({ cmd: 'cfg', action: 'manage' }, { option: 'provider-add' });
+    expect(shown()).toContain('用哪家的模型？');
+    await tap({ cmd: 'wizard', flow: 'provider-add', step: 0, choose: 'other' });
+    expect(shown()).toContain('接口地址');
+    await tap({ cmd: 'wizard', flow: 'provider-add', step: 1, submit: true }, { formValue: { answer: 'not an address' } });
+    expect(shown()).toContain('不是合法 URL');
   });
 
   it('reports a failing command instead of forwarding it to the agent', async () => {

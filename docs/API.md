@@ -56,7 +56,7 @@ export function loadRuntimeEnv(source?: NodeJS.ProcessEnv): RuntimeEnv;
 [`MANUAL.md`](MANUAL.md) §9 与 `.env.example`；本节仅列关键项：
 
 - `DSH_LARK_PERMISSION_DEFAULT`：没有单独设置的会话使用的权限策略，`ask`（默认）/ `allow` / `deny` / `bypass`。
-- `DSH_LARK_MODEL_CATALOG_URL`：models.dev 兼容目录地址；默认使用公开 `api.json`。
+- `DSH_LARK_MODEL_CATALOG_URL`：models.dev 兼容目录地址，只用来判断模型能否看图；默认使用公开 `api.json`。
 - `DSH_LARK_DSH_COMMAND` / `DSH_LARK_DSH_ARGS`：可选；未设置时自动发现本机 `@deepseek-ai/dsh` 安装路径。
 - `DSH_LARK_MAX_TOKENS`：可选，SDK-created agent 的每请求输出 token 上限。
 - `DSH_LARK_ACCESS_DEFAULT_DENY`：无白名单时是否拒绝私聊（默认 `false`，兼容 onboarding）。
@@ -300,16 +300,19 @@ flush(): Promise<void>;
   `$DSH_HOME/cordis.patch.yml`；写入只落 home 级，使用文件锁与原子替换。
 - `$DSH_HOME/.credentials.yaml`：`version: 1`，`refs` 存密钥值，`records` 存账号登录（0600）。模型配置只保存 `apiKeyEnv`
   引用。
-- 登录 DeepSeek 账号后，`listProviders()` 多返回一个不可修改的 `deepseek-account`。
+- `listProviders()` 只返回配置过或能用的服务商；没有启用的线路（例如只登录了账号时的 DeepSeek API）不出现。
 
 ```ts
 export class DshProviderManager {
-  listProviders(): Promise<DshProviderSummary[]>;
+  listProviders(options?: { refresh?: boolean }): Promise<DshProviderSummary[]>;
+  availableProviders(): Promise<Array<{ id: string; name: string }>>;
+  connectProvider(draft: DshProviderDraft, credentialRef: string): Promise<DshProviderSummary & { problem?: string }>;
+  useModel(selection: string, admin: boolean): Promise<{ provider: string; model: string } | undefined>;
   defaultModelSelection(): Promise<{ provider: string; model: string } | undefined>;
   resolveModelRoute(modelId: string): Promise<{ provider: string; model: string } | undefined>;
   resolveRuntimeModelRoute(modelId: string): Promise<{ provider: string; model: string } | undefined>;
   linkCredentialRefIfMissing(providerId: string): Promise<boolean>;
-  setDefaultModel(model: string): Promise<void>;
+  setDefaultModel(model: string): Promise<{ provider: string; model: string }>;
   upsertDeepseekProvider(input: { baseURL?; apiKeyEnv?; apiKey? }): Promise<void>;
   removeDeepseekProvider(): Promise<void>;
   addDeepseekModel(input: DshModelEntry): Promise<void>;
@@ -327,18 +330,24 @@ export class DshProviderManager {
 
 pi-ai 协议白名单对齐官方 `supportedProtocols()`：`openai-completions` / `openai-responses` /
 `anthropic-messages`；自定义 provider 按官方 schema 需要 `api` + `baseURL` + 非空 `models`。
-模型信息（名称、上下文长度、能否看图）只有一条规则，由 `DshProviderManager.listProviders()` 统一给出，界面与运行时读同一份结果：
-1. dsh 配置里声明的值优先，从不覆盖；
-2. 没有声明的，取公开目录里同一服务商同一模型的值。服务商按 id 或接口域名对应，同一域名下有多个套餐时依次看 id 和路径；
-   该服务商没有收录时，其他收录同名模型的服务商过半数表示支持图片，才认为支持；
-3. 都没有就是未知，不按模型名称猜测。用 `/model add <provider> <modelId> --input-modalities text,image` 声明，已存在的模型也可以。
+**服务商和模型列表只问 dsh**。`DshProviderManager` 通过适配器的 `listModels()` 向 dsh 进程发送 `lark/models` 请求（`src/adapters/dsh/sdk-models.ts`）：
+有配置相同的进程在运行就直接问它，否则启动一个短命进程；刚改过密钥时一律用新进程。dsh 用已保存的密钥读取每个服务商当前的模型列表，
+每个服务商 10 秒超时，互不影响。
 
-自定义 provider 只列出配置里的模型，因为 dsh 拒绝其他模型；没有写 `models` 时由 dsh 提供自带目录，机器人列出公开目录里的对应条目，
-取不到时接受任何明确写出的 `<provider>/<model>`。编辑模型列表时按 id 合并，已有模型的其他字段原样保留。所有修改都在文件锁内
-先读后写，同时到达的修改不会互相覆盖。
-`ModelsDevCatalog` 从 `https://models.dev/api.json` 读取 provider 展示名、模型、模态和上下文，采用 5 秒超时、16 MiB 响应上限、
-15 分钟进程内缓存和 stale-on-error，失败后 1 分钟内不再请求。首次拉取失败时返回 dsh 内置目录与已写入的显式目录，并把
-`agent-default-model` 指向的模型作为所属 provider 的条目，保证默认 route 仍可解析。可用 `DSH_LARK_MODEL_CATALOG_URL` 指向兼容镜像。
+- 结果缓存 10 分钟，配置或密钥变化后立即失效。到期后最多等 3 秒，超过就先给出上次的列表；拉取失败后隔 1 分钟再试。拉取失败时沿用上次的列表，并在 `stale` 里给出原因和时间。
+- 服务商提供、但 dsh 还没有登记的模型带 `unserved`。`useModel()` 在管理员选中它时才写入 dsh 配置，
+  随后向 dsh 核实，dsh 不接受就撤回并报错。
+- 填错的 DeepSeek 密钥由官方地址核对；使用其他地址时不核对。
+- `connectProvider()` 用已保存的密钥连接服务商：内置服务商只写 `apiKeyEnv`；自定义地址先拉取列表，成功后才写入配置。
+  地址不提供列表时由调用方给出协议和模型 ID。
+- 每轮运行的路由由 `routeOf()` 决定：写明服务商的选择只看本地配置，不等待网络。只写模型名时依次看：选定的默认模型、配置过的
+  DeepSeek API、已登录的 DeepSeek 账号、其他服务商。
+
+**能否看图**：dsh 配置里声明的值优先，从不覆盖。没有声明时查询公开目录 models.dev：先看同一域名的服务商，没有收录时看其他服务商是否过半数支持；
+仍然未知就按只收文字处理，不按模型名称猜测。可用 `/model add <provider> <modelId> --input-modalities text,image` 声明。
+`ModelsDevCatalog` 采用 5 秒超时、16 MiB 响应上限、15 分钟进程内缓存，失败后沿用上次结果且 1 分钟内不再请求。
+
+编辑模型列表时按 id 合并，已有模型的其他字段原样保留。所有修改都在文件锁内先读后写，同时到达的修改不会互相覆盖。
 pi-ai 的 `baseURL` 由 `normalizeBaseUrl()` 归一化：填根域名（如 `https://www.kingapi.xyz`）时
 自动补全为 `/v1`；误填 `.../chat/completions`、`.../responses`、`.../messages` 等完整接口地址时
 自动去掉末尾操作路径（dsh 的 pi-ai 适配器会自行追加 `/chat/completions` 等路径，保留完整端点
@@ -348,17 +357,17 @@ pi-ai 的 `baseURL` 由 `normalizeBaseUrl()` 归一化：填根域名（如 `htt
 模型优先级：scope 覆盖（`/model use`）> profile `preferences.model` > dsh
 `agent-default-model`（`/model default` 写入）> `DSH_LARK_MODEL`；代码不提供固定模型默认值。
 `/model default` 按 dsh 官方 schema 写入 `{ provider, model }`（provider 由
-`resolveModelRoute()` 从模型自动解析，找不到模型时报错）。每轮运行前
+`useModel()` 从模型自动解析，找不到模型时报错）。每轮运行前
 `src/cli/commands/run.ts` 用 `resolveRuntimeModelRoute()` 解析路由，并在模型能看图而配置没有声明时写入该模型的条目
-（DeepSeek 官方为 `inputModalities`，自定义网关为 `input`），因为 dsh 把未声明的模型视为只支持文本。上下文长度只用于显示，不写入；
-DeepSeek 官方地址且没有自定义模型列表时由 dsh 跟随官方实时列表，也不写入。随后路由传给适配器：SDK 适配器
+（DeepSeek 官方为 `inputModalities`，自定义网关为 `input`），因为 dsh 把未声明的模型视为只支持文本。
+DeepSeek 官方地址且没有自定义模型列表时由 dsh 跟随官方实时列表，不写入。随后路由传给适配器：SDK 适配器
 （`src/adapters/dsh/sdk-adapter.ts`）在路由变化时为下一轮启动新进程，旧进程跑完手头任务再关闭，
 `linkCredentialRefIfMissing()` 在运行前把「凭据名 == provider ID」的老配置自动补齐
 `apiKeyEnv` 关联。dsh runtime 启动后异步注册 llm-pi-ai 路由（约几百毫秒），
 `SdkDshAdapter` 对 initialize 握手做同进程轮询重试（issue #47 二次修复）。
 
 `src/adapters/index.ts` 的 `resolveAdapterRoute()` 在 SDK profile provision 前解析启动 route：
-显式 provider+model 直接通过；仅 model 时用 `resolveModelRoute()` 找 owner；两者均为空时读取对象形式
+显式 provider+model 直接通过；仅 model 时用 `routeOf()` 找 owner；两者均为空时读取对象形式
 `defaultModelSelection()`；单边配置与默认 route 不一致或最终仍缺字段时，`buildAgentAdapter()` 抛出
 本项目可操作的配置错误。run 与 doctor 都走该工厂，因此不会出现 doctor 与消息路径行为漂移。
 

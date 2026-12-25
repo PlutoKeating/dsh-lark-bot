@@ -3,15 +3,18 @@ import type { AccessManager } from '../config/access-manager.js';
 import {
   DEEPSEEK_PROVIDER,
   SUPPORTED_PI_AI_PROTOCOLS,
+  credentialNameFor,
   normalizeDeepseekBaseUrl,
   normalizeBaseUrl,
-  type DshModelEntry,
+  type DshProviderDraft,
   type DshProviderManager,
+  type DshProviderSummary,
 } from '../config/dsh-config.js';
 import type { ModelStore } from '../bot/model-store.js';
 import type { WizardData, WizardState, WizardStore } from '../bot/wizard-store.js';
 import { log } from '../core/logger.js';
 import {
+  MAX_LISTED_MODELS,
   renderConfigHubCard,
   renderWizardConfirmStepCard,
   renderWizardOptionsCard,
@@ -28,7 +31,7 @@ export type ConfigWizardFlowId =
   | 'provider-remove'
   | 'model-add'
   | 'model-remove'
-  | 'model-use'
+  | 'model-find'
   | 'model-default'
   | 'key-set'
   | 'key-remove';
@@ -36,6 +39,8 @@ export type ConfigWizardFlowId =
 export interface ConfigWizardContext {
   scope: string;
   chatId: string;
+  /** The topic, and a message in it to reply to. */
+  thread?: { threadId: string; replyTo: string };
   senderId: string;
   channel: CommandChannel;
   dshConfig: DshProviderManager;
@@ -48,15 +53,21 @@ export interface ConfigWizardContext {
   resolveDefaultModel?: () => Promise<string | undefined>;
   /** Persist the admin default into the bridge profile preferences. */
   setDefaultModelPreference?: (model: string) => Promise<void>;
-  requestSecret?: (reference: string) => Promise<void>;
+  /** Ask for a key on a card of its own; `saved` settles once it is stored, or not going to be. */
+  requestSecret?: (reference: string) => Promise<{ saved: Promise<boolean> }>;
   /** The card that was tapped: it turns into the next one instead of leaving a trail of cards. */
   cardMessageId?: string;
 }
 
 type StepAnswer = string | string[] | undefined;
 
+/** A dialog started in a topic stays there; its state belongs to that topic. */
+function inThread({ thread }: ConfigWizardContext): { threadId?: string; replyTo?: string } {
+  return thread ?? {};
+}
+
 async function sendWizardMarkdown(ctx: ConfigWizardContext, markdown: string): Promise<void> {
-  await ctx.channel.sendMarkdown(ctx.chatId, bilingualMarkdown(markdown, configEnglish(markdown)));
+  await ctx.channel.sendMarkdown(ctx.chatId, bilingualMarkdown(markdown, configEnglish(markdown)), inThread(ctx));
 }
 
 /** Show a card in place of the tapped one, or below when there is none. False when neither worked. */
@@ -71,7 +82,7 @@ async function presentCard(ctx: ConfigWizardContext, card: object): Promise<bool
     }
   }
   try {
-    await ctx.channel.sendCard(ctx.chatId, card);
+    await ctx.channel.sendCard(ctx.chatId, card, inThread(ctx));
     return true;
   } catch (error) {
     log.warn('wizard', 'card-send-failed', { scope: ctx.scope, error });
@@ -113,8 +124,8 @@ export interface WizardFlow {
   execute: (ctx: ConfigWizardContext, data: WizardData) => Promise<string>;
 }
 
-const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9._-]*$/;
-const CREDENTIAL_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Stands for an address of one's own among the providers dsh ships. */
+const OTHER = 'other';
 
 function asString(value: StepAnswer): string | undefined {
   return typeof value === 'string' ? value : undefined;
@@ -141,30 +152,37 @@ function splitCsv(raw: string): string[] {
   return items;
 }
 
-async function providerOptions(ctx: ConfigWizardContext): Promise<WizardOption[]> {
-  const providers = await ctx.dshConfig.listProviders();
-  return providers
-    .filter((provider) => provider.managed)
-    .map((provider) => ({
-      label: `${provider.displayName}（${provider.id}）`,
-      value: provider.id,
-    }));
+async function providerOptions(ctx: ConfigWizardContext, accepts: (provider: DshProviderSummary) => boolean = () => true): Promise<WizardOption[]> {
+  return (await ctx.dshConfig.listProviders())
+    .filter((provider) => provider.managed && accepts(provider))
+    .map(({ displayName, id }) => ({ label: displayName, value: id }));
 }
 
-async function modelOptions(ctx: ConfigWizardContext): Promise<WizardOption[]> {
-  const providers = await ctx.dshConfig.listProviders();
-  return providers.flatMap((provider) =>
-    provider.models.map((model) => ({
-      label: `${model.id}（${provider.id}）`,
-      value: model.id,
-    })),
-  );
+/** A list too long for one card is narrowed down with a few letters first. */
+async function modelSteps(ctx: ConfigWizardContext): Promise<WizardFlowStep[]> {
+  const options = (await ctx.dshConfig.listProviders()).flatMap(({ id: provider, displayName, models }) =>
+    models.map(({ id }) => ({ label: `${id} · ${displayName}`, value: `${provider}/${id}` })));
+  const matching = (letters: string) =>
+    options.filter(({ value }) => value.toLowerCase().includes(letters.toLowerCase())).slice(0, MAX_LISTED_MODELS);
+  return [
+    ...(options.length > MAX_LISTED_MODELS
+      ? [{
+          key: 'find', kind: 'text' as const, question: '模型名称里的几个字母', placeholder: 'flash',
+          parse: (raw: string | string[]) => {
+            const letters = asString(raw)?.trim() ?? '';
+            if (matching(letters).length === 0) throw new Error('没有匹配的模型，换几个字母试试');
+            return letters;
+          },
+        }]
+      : []),
+    { key: 'model', kind: 'options', question: '选择模型', options: (_ctx, data) => matching(asString(data.find) ?? '') },
+  ];
 }
 
 async function credentialRefOptions(ctx: ConfigWizardContext): Promise<WizardOption[]> {
   const refs = await ctx.dshConfig.listCredentialRefs();
   if (refs.length === 0) {
-    throw new Error('凭据文件（.credentials.yaml）中暂无条目');
+    throw new Error('没有保存过密钥');
   }
   return refs.map((ref) => ({ label: ref, value: ref }));
 }
@@ -186,118 +204,56 @@ function flowSummary(
 const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
   'provider-add': {
     id: 'provider-add',
-    title: '添加自定义 Provider',
+    title: '添加服务商',
     requireAdmin: true,
-    confirm: true,
-    steps: async (ctx) => {
-      const providers = await ctx.dshConfig.listProviders();
-      return [
-        {
-          key: 'api',
-          kind: 'options',
-          question: '选择 API 协议（OpenAI 兼容网关一般选第一个）',
-          options: SUPPORTED_PI_AI_PROTOCOLS.map((protocol) => ({
-            label: protocol,
-            value: protocol,
-          })),
-        },
-        {
-          key: 'id',
-          kind: 'text',
-          question: '给这个 Provider 起个 ID',
-          placeholder: 'kingapi',
-          hint: '小写字母开头，仅含 a-z 0-9 . _ -',
-          parse: (raw) => {
-            const id = asString(raw)?.trim();
-            if (!id || !PROVIDER_ID_PATTERN.test(id)) {
-              throw new Error('ID 必须是小写字母开头，且仅含 a-z 0-9 . _ -');
-            }
-            if (providers.some((provider) => provider.id === id)) {
-              throw new Error(`provider \`${id}\` 已存在，可用修改向导更新`);
-            }
-            return id;
-          },
-        },
-        {
-          key: 'base-url',
-          kind: 'text',
-          question: 'Base URL',
-          placeholder: 'https://www.kingapi.xyz',
-          hint: '形如 https://gateway.example/v1；根域名会自动补全 /v1，误填 /chat/completions 等完整接口地址会自动去掉末尾路径',
-          parse: (raw) => normalizeBaseUrl(asString(raw)?.trim() ?? ''),
-        },
-        {
-          key: 'display-name',
-          kind: 'text',
-          question: '显示名称（可选）',
-          placeholder: 'KingAI',
-          optional: true,
-          parse: (raw) => {
-            const name = asString(raw)?.trim();
-            return name ? name : undefined;
-          },
-        },
-        {
-          key: 'models',
-          kind: 'text',
-          question: '模型 ID（多个用逗号分隔）',
-          placeholder: 'doubao-seed-2-0-lite-260428, doubao-1.5-pro',
-          parse: (raw) => splitCsv(asString(raw) ?? ''),
-        },
-        {
-          key: 'api-key-env',
-          kind: 'text',
-          question: 'API Key 引用名（可选）',
-          placeholder: 'KINGAI_API_KEY',
-          hint: 'settings 只保存引用名（通常可直接用 provider ID，如 kingapi）；密钥值下一步单独输入',
-          optional: true,
-          parse: (raw) => {
-            const ref = asString(raw)?.trim();
-            if (!ref) return undefined;
-            if (!CREDENTIAL_REF_PATTERN.test(ref)) {
-              throw new Error('引用名应为环境变量名（字母/数字/下划线，字母开头）');
-            }
-            return ref;
-          },
-        },
-      ];
-    },
-    summary: async (_ctx, data) => {
-      const lines = [
-        `协议：\`${asString(data.api)}\``,
-        `ID：\`${asString(data.id)}\``,
-        `Base URL：\`${asString(data['base-url'])}\``,
-        ...(data['display-name'] ? [`显示名称：\`${asString(data['display-name'])}\``] : []),
-        `模型：${asStringList(data.models).map((id) => `\`${id}\``).join('、')}`,
-        data['api-key-env']
-          ? `凭据引用：\`${asString(data['api-key-env'])}\`（值通过安全表单设置）`
-          : '凭据：暂不关联',
-      ];
-      return lines.join('\n');
-    },
+    steps: async (ctx) => [
+      {
+        key: 'provider',
+        kind: 'options',
+        question: '用哪家的模型？',
+        options: async () => [
+          { label: '其他（填接口地址）', value: OTHER },
+          ...(await ctx.dshConfig.availableProviders()).map(({ id, name }) => ({ label: name, value: id })),
+        ],
+      },
+      {
+        key: 'base-url',
+        kind: 'text',
+        if: (data) => data.provider === OTHER,
+        question: '接口地址',
+        placeholder: 'https://gateway.example/v1',
+        parse: (raw) => normalizeBaseUrl(asString(raw)?.trim() ?? ''),
+      },
+      // Asked only after the address turned out not to list its models.
+      {
+        key: 'api',
+        kind: 'options',
+        if: (data) => data.manual !== undefined,
+        question: '接口协议',
+        options: SUPPORTED_PI_AI_PROTOCOLS.map((protocol) => ({ label: protocol, value: protocol })),
+      },
+      {
+        key: 'models',
+        kind: 'text',
+        if: (data) => data.manual !== undefined,
+        question: '模型 ID（多个用逗号分隔）',
+        placeholder: 'model-a, model-b',
+        parse: (raw) => splitCsv(asString(raw) ?? ''),
+      },
+    ],
     execute: async (ctx, data) => {
-      const id = asString(data.id)!;
-      const displayName = stringField(data, 'display-name');
-      const apiKeyEnv = stringField(data, 'api-key-env');
-      const models = asStringList(data.models).map((modelId) => ({ id: modelId }));
-      await ctx.dshConfig.upsertPiAiProvider({
-        id,
-        ...(displayName === undefined ? {} : { displayName }),
-        ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
-        api: asString(data.api)!,
-        baseURL: asString(data['base-url'])!,
-        models,
-      });
-      if (apiKeyEnv) await ctx.requestSecret?.(apiKeyEnv);
-      const credentialNote = apiKeyEnv
-        ? `凭据引用 \`${apiKeyEnv}\` 已关联，安全表单已请求`
-        : '尚未关联凭据';
-      return [
-        `✅ 已添加 provider：\`${id}\`（协议 \`${asString(data.api)}\`，模型 ${models.length} 个）。`,
-        '',
-        `${credentialNote}。`,
-        '配置已写入 dsh，下一请求即生效，无需重启 bot。',
-      ].join('\n');
+      const baseURL = stringField(data, 'base-url');
+      const api = stringField(data, 'api');
+      const draft: DshProviderDraft = {
+        id: baseURL === undefined ? asString(data.provider)! : ctx.dshConfig.newProviderId(baseURL),
+        ...(baseURL === undefined ? {} : { baseURL }),
+        ...(api === undefined ? {} : { api, models: asStringList(data.models) }),
+      };
+      const reference = credentialNameFor(draft.id!);
+      // The key of a second attempt is stored already.
+      if (data.manual !== undefined) return connect(ctx, draft, reference);
+      await askForKey(ctx, reference, () => connectBelow(ctx, draft, reference));
+      return KEY_BELOW;
     },
   },
 
@@ -310,29 +266,19 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
       {
         key: 'provider',
         kind: 'options',
-        question: '选择要修改的 Provider',
+        question: '要改哪个服务商？',
         options: await providerOptions(ctx),
       },
       {
         key: 'field',
         kind: 'options',
-        question: '修改哪个字段？',
-        options: async (_ctx, data) => {
-          const providerId = asString(data.provider);
-          if (providerId === DEEPSEEK_PROVIDER) {
-            return [
-              { label: 'Base URL', value: 'base-url' },
-              { label: 'API Key 引用名', value: 'api-key-env' },
-            ];
-          }
-          return [
-            { label: '显示名称', value: 'display-name' },
-            { label: 'API 协议', value: 'api' },
-            { label: 'Base URL', value: 'base-url' },
-            { label: '模型列表', value: 'models' },
-            { label: 'API Key 引用名', value: 'api-key-env' },
-          ];
-        },
+        question: '改什么？',
+        options: (_ctx, data) => [
+          { label: '接口地址', value: 'base-url' },
+          ...(asString(data.provider) === DEEPSEEK_PROVIDER
+            ? []
+            : [{ label: '显示名称', value: 'display-name' }, { label: '接口协议', value: 'api' }]),
+        ],
       },
       {
         key: 'value',
@@ -353,7 +299,6 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
             }
             return normalizeBaseUrl(url);
           }
-          if (field === 'models') return splitCsv(asString(raw) ?? '');
           if (field === 'api') {
             const protocol = asString(raw)?.trim();
             if (!protocol || !(SUPPORTED_PI_AI_PROTOCOLS as readonly string[]).includes(protocol)) {
@@ -363,42 +308,26 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
           }
           const text = asString(raw)?.trim();
           if (!text) throw new Error('不能为空');
-          if (field === 'api-key-env' && !CREDENTIAL_REF_PATTERN.test(text)) {
-            throw new Error('引用名应为环境变量名（字母/数字/下划线，字母开头）');
-          }
           return text;
         },
       },
     ],
     summary: (_ctx, data) =>
       Promise.resolve(
-        `Provider：\`${asString(data.provider)}\`\n字段：\`${asString(data.field)}\`\n新值：${Array.isArray(data.value) ? asStringList(data.value).map((id) => `\`${id}\``).join('、') : `\`${asString(data.value)}\``}`,
+        `Provider：\`${asString(data.provider)}\`\n字段：\`${asString(data.field)}\`\n新值：\`${asString(data.value)}\``,
       ),
     execute: async (ctx, data) => {
       const providerId = asString(data.provider)!;
       const field = asString(data.field)!;
-      const baseURL = stringField(data, 'value');
-      const apiKeyEnv = stringField(data, 'value');
-      const displayName = stringField(data, 'value');
-      const api = stringField(data, 'value');
-      if (providerId === DEEPSEEK_PROVIDER) {
-        await ctx.dshConfig.upsertDeepseekProvider({
-          ...(field === 'base-url' && baseURL ? { baseURL } : {}),
-          ...(field === 'api-key-env' && apiKeyEnv ? { apiKeyEnv } : {}),
-        });
-      } else {
-        await ctx.dshConfig.upsertPiAiProvider({
-          id: providerId,
-          ...(field === 'display-name' && displayName ? { displayName } : {}),
-          ...(field === 'api' && api ? { api } : {}),
-          ...(field === 'base-url' && baseURL ? { baseURL } : {}),
-          ...(field === 'api-key-env' && apiKeyEnv ? { apiKeyEnv } : {}),
-          ...(field === 'models'
-            ? { models: asStringList(data.value).map((modelId) => ({ id: modelId })) }
-            : {}),
-        });
-      }
-      return `已更新 provider \`${providerId}\` 的 \`${field}\`（dsh 配置已更新，下一请求生效）。`;
+      const value = asString(data.value)!;
+      if (providerId === DEEPSEEK_PROVIDER) await ctx.dshConfig.upsertDeepseekProvider({ baseURL: value });
+      else await ctx.dshConfig.upsertPiAiProvider({
+        id: providerId,
+        ...(field === 'display-name' ? { displayName: value } : {}),
+        ...(field === 'api' ? { api: value } : {}),
+        ...(field === 'base-url' ? { baseURL: value } : {}),
+      });
+      return `已更新 provider \`${providerId}\`，下一条消息生效`;
     },
   },
 
@@ -411,7 +340,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
       {
         key: 'provider',
         kind: 'options',
-        question: '选择要删除的 Provider（删除后不可恢复）',
+        question: '要删除哪个服务商？',
         options: await providerOptions(ctx),
       },
     ],
@@ -439,7 +368,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
       {
         key: 'provider',
         kind: 'options',
-        question: '把模型加到哪个 Provider？',
+        question: '加到哪个服务商？',
         options: await providerOptions(ctx),
       },
       {
@@ -450,54 +379,23 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
         parse: (raw) => splitCsv(asString(raw) ?? ''),
       },
       {
-        key: 'name',
-        kind: 'text',
-        question: '显示名称（可选，留空用 ID）',
-        placeholder: 'Doubao Seed 2.0 Lite',
-        optional: true,
-        parse: (raw) => {
-          const name = asString(raw)?.trim();
-          return name ? name : undefined;
-        },
-      },
-      {
-        key: 'inputModalities',
-        kind: 'text',
-        question: '输入模态（可选，逗号分隔；视觉模型填写 text,image）',
-        placeholder: 'text,image',
-        optional: true,
-        parse: (raw) => {
-          const modalities = splitCsv(asString(raw) ?? '');
-          if (modalities.some((value) => value !== 'text' && value !== 'image')) {
-            throw new Error('输入模态仅支持 text 和 image');
-          }
-          return modalities.length > 0 ? modalities : undefined;
-        },
+        key: 'images',
+        kind: 'options',
+        question: '能看图吗？',
+        options: [{ label: '自动判断', value: 'auto' }, { label: '能看图', value: 'yes' }],
       },
     ],
     summary: (_ctx, data) =>
-      Promise.resolve(
-        `Provider：\`${asString(data.provider)}\`\n模型：${asStringList(data.models).map((id) => `\`${id}\``).join('、')}${data.name ? `\n名称：\`${asString(data.name)}\`` : ''}${data.inputModalities ? `\n输入模态：\`${asStringList(data.inputModalities).join(',')}\`` : ''}`,
-      ),
+      Promise.resolve(`Provider：\`${asString(data.provider)}\`\n模型：${asStringList(data.models).map((id) => `\`${id}\``).join('、')}`),
     execute: async (ctx, data) => {
       const providerId = asString(data.provider)!;
-      const name = asString(data.name);
-      let added = 0;
-      for (const modelId of asStringList(data.models)) {
-        const inputModalities = asStringList(data.inputModalities) as Array<'text' | 'image'>;
-        const entry: DshModelEntry = {
-          id: modelId,
-          name,
-          inputModalities: inputModalities.length > 0 ? inputModalities : undefined,
-        };
-        if (providerId === DEEPSEEK_PROVIDER) {
-          await ctx.dshConfig.addDeepseekModel(entry);
-        } else {
-          await ctx.dshConfig.addPiAiModel(providerId, entry);
-        }
-        added += 1;
+      const models = asStringList(data.models);
+      for (const id of models) {
+        const entry = { id, ...(data.images === 'yes' ? { inputModalities: ['text' as const, 'image' as const] } : {}) };
+        if (providerId === DEEPSEEK_PROVIDER) await ctx.dshConfig.addDeepseekModel(entry);
+        else await ctx.dshConfig.addPiAiModel(providerId, entry);
       }
-      return `已添加 ${added} 个模型到 \`${providerId}\`（dsh 配置已更新，下一请求生效）。`;
+      return `✅ 已添加 ${String(models.length)} 个模型`;
     },
   },
 
@@ -507,32 +405,20 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
     requireAdmin: true,
     confirm: true,
     steps: async (ctx) => {
-      const providers = await ctx.dshConfig.listProviders();
+      const written = await ctx.dshConfig.writtenModels();
       return [
         {
           key: 'provider',
           kind: 'options',
-          question: '从哪个 Provider 删除？',
-          options: providers
-            .filter((provider) => provider.models.length > 0)
-            .map((provider) => ({
-              label: `${provider.displayName}（${provider.id}）`,
-              value: provider.id,
-            })),
+          question: '从哪个服务商删除？',
+          options: await providerOptions(ctx, ({ id }) => written.has(id)),
         },
         {
           key: 'model',
           kind: 'options',
-          if: (data) => Boolean(data.provider),
           question: '选择要删除的模型',
-          options: async (ctx, data) => {
-            const providers = await ctx.dshConfig.listProviders();
-            const provider = providers.find((entry) => entry.id === asString(data.provider));
-            return (provider?.models ?? []).map((model) => ({
-              label: model.id,
-              value: model.id,
-            }));
-          },
+          options: (_ctx, data) => (written.get(asString(data.provider)!) ?? []).slice(0, MAX_LISTED_MODELS)
+            .map((id) => ({ label: id, value: id })),
         },
       ];
     },
@@ -553,72 +439,43 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
     },
   },
 
-  'model-use': {
-    id: 'model-use',
-    title: '切换当前会话模型',
-    steps: async (ctx) => [
-      {
-        key: 'model',
-        kind: 'options',
-        question: '选择当前会话要使用的模型',
-        options: await modelOptions(ctx),
-      },
-    ],
-    execute: async (ctx, data) => {
-      const id = asString(data.model)!;
-      ctx.models.set(ctx.scope, id);
-      return `已热切换当前会话模型：\`${id}\`（下一轮消息生效，无需重启 bot）。`;
-    },
+  'model-find': {
+    id: 'model-find',
+    title: '查找模型',
+    steps: modelSteps,
+    execute: async (ctx, data) => switchModel(ctx, asString(data.model)!),
   },
 
   'model-default': {
     id: 'model-default',
-    title: '设置 dsh 默认模型',
+    title: '设默认模型',
     requireAdmin: true,
-    confirm: true,
-    steps: async (ctx) => [
-      {
-        key: 'model',
-        kind: 'options',
-        question: '选择 dsh 默认模型（agent-default-model）',
-        options: await modelOptions(ctx),
-      },
-    ],
-    summary: (_ctx, data) => Promise.resolve(`将写入 dsh 默认模型：\`${asString(data.model)}\``),
+    steps: modelSteps,
     execute: async (ctx, data) => {
-      await ctx.dshConfig.setDefaultModel(asString(data.model)!);
-      await ctx.setDefaultModelPreference?.(asString(data.model)!);
-      return `已写入 dsh 默认模型（agent-default-model）：\`${asString(data.model)}\`（同时更新 profile 默认模型），新会话生效。`;
+      const { provider, model } = await ctx.dshConfig.setDefaultModel(asString(data.model)!);
+      await ctx.setDefaultModelPreference?.(`${provider}/${model}`);
+      return `✅ 默认模型已设为 \`${provider}/${model}\``;
     },
   },
 
   'key-set': {
     id: 'key-set',
-    title: '设置凭据',
+    title: '更换密钥',
     requireAdmin: true,
-    confirm: true,
-    steps: async () => [
+    steps: async (ctx) => [
       {
-        key: 'ref',
-        kind: 'text',
-        question: '凭据引用名',
-        placeholder: 'KINGAI_API_KEY',
-        hint: '环境变量名：字母/数字/下划线，字母开头',
-        parse: (raw) => {
-          const ref = asString(raw)?.trim();
-          if (!ref || !CREDENTIAL_REF_PATTERN.test(ref)) {
-            throw new Error('引用名应为环境变量名（字母/数字/下划线，字母开头）');
-          }
-          return ref;
-        },
+        key: 'provider',
+        kind: 'options',
+        question: '换哪个服务商的密钥？',
+        options: await providerOptions(ctx),
       },
     ],
-    summary: (_ctx, data) =>
-      Promise.resolve(`凭据引用：\`${asString(data.ref)}\``),
     execute: async (ctx, data) => {
-      const ref = asString(data.ref)!;
-      await ctx.requestSecret?.(ref);
-      return '👇 在下面的卡片里填写密钥';
+      const id = asString(data.provider)!;
+      const provider = (await ctx.dshConfig.listProviders()).find((candidate) => candidate.id === id);
+      const reference = provider?.credentialRef ?? credentialNameFor(id);
+      await askForKey(ctx, reference, () => connectBelow(ctx, { id }, reference));
+      return KEY_BELOW;
     },
   },
 
@@ -631,7 +488,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
       {
         key: 'ref',
         kind: 'options',
-        question: '选择要删除的凭据引用',
+        question: '选择要删除的密钥',
         options: await credentialRefOptions(ctx).catch(() => []),
       },
     ],
@@ -643,6 +500,56 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
     },
   },
 };
+
+const KEY_BELOW = '👇 在下面的卡片里填写密钥';
+
+async function askForKey(ctx: ConfigWizardContext, reference: string, stored: () => Promise<void>): Promise<void> {
+  if (!ctx.requestSecret) throw new Error('当前渠道无法打开安全表单');
+  const { saved } = await ctx.requestSecret(reference);
+  void saved.then((done) => done ? stored() : undefined).catch((error: unknown) => {
+    log.warn('wizard', 'connect-failed', { scope: ctx.scope, error });
+  });
+}
+
+/** Read the provider's models with the key just stored, which also shows whether the key works. */
+async function connect(ctx: ConfigWizardContext, draft: DshProviderDraft, reference: string): Promise<string> {
+  const { displayName, models, problem } = await ctx.dshConfig.connectProvider(draft, reference);
+  if (models.length === 0) throw new Error(problem ?? '这个密钥用不了');
+  return problem === undefined || draft.models
+    ? `✅ 已添加 ${displayName}，共 ${String(models.length)} 个模型`
+    : `⚠️ 已保存 ${displayName}，但没有拉取到最新模型：${problem}`;
+}
+
+/** Connect once the key arrives, and go on in a card of its own. */
+async function connectBelow(ctx: ConfigWizardContext, draft: DshProviderDraft, reference: string): Promise<void> {
+  // The tapped card already says where the key goes; what follows is a card of its own.
+  const { cardMessageId: _tapped, ...below } = ctx;
+  try {
+    await sendWizardMarkdown(below, await connect(below, draft, reference));
+    await showConfigHub(below);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (draft.baseURL === undefined) {
+      await sendWizardMarkdown(below, `⚠️ 操作失败：${reason}`);
+      return;
+    }
+    await sendWizardMarkdown(below, `⚠️ 没有拉取到模型列表：${reason}\n密钥或地址不对，请重新添加；地址本来就不提供列表，在下面继续`);
+    await beginWizard(below, 'provider-add', { provider: OTHER, 'base-url': draft.baseURL, manual: 'yes' });
+  }
+}
+
+async function switchModel(ctx: ConfigWizardContext, selection: string): Promise<string> {
+  let route;
+  try {
+    route = await ctx.dshConfig.useModel(selection, ctx.accessManager.isAdmin(ctx.senderId));
+  } catch (error) {
+    return `⚠️ 操作失败：${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (!route) return '⚠️ 该模型已不可用，请刷新后重试。';
+  const chosen = `${route.provider}/${route.model}`;
+  ctx.models.set(ctx.scope, chosen);
+  return `已切换到 \`${chosen}\`，下一条消息生效，上下文保留。`;
+}
 
 async function stepOptions(
   step: WizardFlowStep | undefined,
@@ -728,17 +635,17 @@ async function finalize(ctx: ConfigWizardContext, state: WizardState, flow: Wiza
   }
 }
 
-export async function beginWizard(ctx: ConfigWizardContext, flowId: ConfigWizardFlowId): Promise<void> {
+export async function beginWizard(ctx: ConfigWizardContext, flowId: ConfigWizardFlowId, data: WizardData = {}): Promise<void> {
   const flow = FLOWS[flowId];
   if (!flow) return;
   if (flow.requireAdmin && !ctx.accessManager.isAdmin(ctx.senderId)) {
     await sendWizardMarkdown(ctx, '仅管理员可执行该操作。');
     return;
   }
-  ctx.wizards.begin(ctx.scope, flowId);
+  ctx.wizards.begin(ctx.scope, flowId, data);
   const state = ctx.wizards.get(ctx.scope)!;
   const steps = await flow.steps(ctx);
-  state.step = await nextPendingStep(steps, state.data, 0);
+  state.step = await nextPendingStep(steps, state.data, steps.findLastIndex(({ key }) => key in state.data) + 1);
   ctx.wizards.set(ctx.scope, state);
   await renderCurrentStep(ctx, state);
 }
@@ -812,13 +719,13 @@ export async function handleWizardCardAction(
     await finalize(ctx, state, FLOWS[flowId]);
     return;
   }
-  if (value.choose !== undefined) {
+  if (value.choose !== undefined || value.select !== undefined) {
     const flow = FLOWS[flowId];
     const steps = await flow.steps(ctx);
     const options = await stepOptions(steps[step], ctx, state.data);
-    // A dropdown reports the chosen index as its option.
-    const index = Number(value.choose === 'option' ? value.option : value.choose);
-    const option = options?.[index];
+    // A dropdown reports what was chosen as its option.
+    const chosen = value.select === undefined ? value.choose : value.option;
+    const option = options?.find((candidate) => candidate.value === chosen);
     if (!option) {
       await renderCurrentStep(ctx, state, '选项已失效，请重新选择。');
       return;
@@ -839,14 +746,14 @@ export async function showConfigHub(ctx: ConfigWizardContext): Promise<void> {
     ctx.models.get(ctx.scope) ??
     (await ctx.resolveDefaultModel?.()) ??
     ctx.defaultModel;
-  const currentRoute = await ctx.dshConfig.resolveModelRoute(currentModel);
+  const currentRoute = await ctx.dshConfig.routeOf(currentModel);
   const currentSelection = currentRoute
     ? `${currentRoute.provider}/${currentRoute.model}`
     : currentModel;
   if (await presentCard(ctx, renderConfigHubCard({ providers, defaultSelection, currentModel, currentSelection }))) return;
   const lines = providers.map((provider) => {
     const models = provider.models.map((model) => model.id).join(', ') || '(无)';
-    return `- **${provider.id}**（${provider.displayName}）· ${provider.credentialReady ? '凭据就绪' : '凭据缺失'}：${models}`;
+    return `- **${provider.id}**（${provider.displayName}）：${models}`;
   });
   await sendWizardMarkdown(
     ctx,
@@ -872,14 +779,8 @@ export async function handleConfigHubAction(
     case 'refresh':
       await showConfigHub(ctx);
       return;
-    case 'model-use-direct': {
-      const selection = String(value.option);
-      const route = await ctx.dshConfig.resolveModelRoute(selection);
-      if (!route) return changed(ctx, '⚠️ 该模型已不可用，请刷新后重试。');
-      const qualified = `${route.provider}/${route.model}`;
-      ctx.models.set(ctx.scope, qualified);
-      return changed(ctx, `已切换到 \`${qualified}\`，下一条消息生效，上下文保留。`);
-    }
+    case 'model-use-direct':
+      return changed(ctx, await switchModel(ctx, String(value.option)));
     case 'model-reset':
       ctx.models.clear(ctx.scope);
       return changed(ctx, `已恢复默认模型 \`${(await ctx.resolveDefaultModel?.()) ?? ctx.defaultModel}\`，下一条消息生效。`);
@@ -887,16 +788,8 @@ export async function handleConfigHubAction(
       if (typeof value.option !== 'string' || !Object.hasOwn(FLOWS, value.option)) return;
       await beginWizard(ctx, value.option as ConfigWizardFlowId);
       return;
-    case 'provider-add':
-    case 'provider-update':
-    case 'provider-remove':
-    case 'model-add':
-    case 'model-remove':
-    case 'model-use':
-    case 'model-default':
-    case 'key-set':
-    case 'key-remove':
-      await beginWizard(ctx, action as ConfigWizardFlowId);
+    case 'model-find':
+      await beginWizard(ctx, action);
       return;
     default:
       await sendWizardMarkdown(ctx, '未知操作。');

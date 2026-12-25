@@ -52,9 +52,10 @@ export async function buildAgentAdapter(
   // unset so it falls back to `env.model` (DSH_LARK_MODEL) instead of producing
   // an empty AgentOptions.model that fails startup (issue #112 Bug C).
   const configuredModel = resolveModelChoice(preferences.model, env.model);
+  const config = new DshProviderManager({ env: process.env });
   const route = await resolveAdapterRoute(
     { provider: env.provider, model: configuredModel },
-    new DshProviderManager({ env: process.env }),
+    { defaultModelSelection: () => config.defaultModelSelection(), resolveModelRoute: (model) => config.routeOf(model) },
   );
   if (!route) {
     throw new Error(

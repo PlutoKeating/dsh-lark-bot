@@ -19,7 +19,7 @@ The program connects to the services below directly from your computer. The data
 - **Feishu or Lark**: to send and receive messages, cards and files, and to create and configure the bot app. What you write in chat and what the bot replies travels through that platform and is stored there.
 - **The model service you configured in DeepSeek Harness**: to process your messages and the file contents the agent reads for a task.
 - **npm**: to look up new versions, and to download one after you confirm an upgrade.
-- **models.dev**: to read a public model catalog.
+- **models.dev**: to read a public model catalog, which tells whether a model can read images.
 - **Notification channels you turn on**: such as Telegram, WeCom, WeChat or QQ. The program sends notifications there only after you configure them.
 
 Commands the agent runs for a task may also use the network, depending on the task and your permission settings. Each service handles data under its own privacy policy.

@@ -71,7 +71,7 @@ describe('ServiceManager guardian takeover (issue #112 Bug D)', () => {
       controller,
       dshBin: '/opt/dsh.js',
       findProcess: async () => ({ pid: 4242, ppid: 777, cmdline: 'dsh --profile dsh-lark' }),
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     // The process is already gone (ESRCH), so the stop returns without waiting.
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => {
@@ -99,7 +99,7 @@ describe('ServiceManager guardian takeover (issue #112 Bug D)', () => {
       dshBin: '/opt/dsh.js',
       // No ppid -> not a guardian child -> must refuse.
       findProcess: async () => ({ pid: 4242, cmdline: 'dsh --profile dsh-lark' }),
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     try {
       await expect(manager.install()).rejects.toThrow(/pid 4242/);

@@ -349,13 +349,14 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
               const view = deps.secretRequests!.get(input.scope, request.id)!;
               try {
                 await commandChannel.sendCard(input.chatId, renderSecretCard(view), {
-                  ...(input.threadId ? { threadId: input.threadId } : {}),
+                  // Feishu puts a card into a topic only as a reply to a message there.
+                  ...(input.threadId ? { threadId: input.threadId, replyTo: target.messageId } : {}),
                 });
               } catch (error) {
                 deps.secretRequests!.cancel(input.scope, request.id);
                 throw error;
               }
-              void request.promise;
+              return { saved: request.promise.then(({ ok }) => ok) };
             },
             configured: (target: Parameters<NonNullable<CommandContext['secretService']>['configured']>[0], reference: string) => deps.secretRequests!.configured(target, reference),
             remove: (target: Parameters<NonNullable<CommandContext['secretService']>['remove']>[0], reference: string) => deps.secretRequests!.remove(target, reference),

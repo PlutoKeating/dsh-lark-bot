@@ -8,6 +8,7 @@ import type {
   NativeCommandResult,
 } from '../types.js';
 import type { SdkLaunchSpec } from './sdk-runtime.js';
+import { LARK_MODELS, type LarkModelsRequest, type LarkModelsResult } from './sdk-extension.js';
 import { initializeRuntime, SdkRuntime, type ModelRoute } from './sdk-session.js';
 
 export type { ModelRoute } from './sdk-session.js';
@@ -113,6 +114,20 @@ export class SdkDshAdapter implements AgentAdapter {
         error: error instanceof Error ? error.message : String(error),
         version: undefined,
       };
+    } finally {
+      await client.close();
+    }
+  }
+
+  /** Ask a process that already runs with the current configuration, or a short-lived one. */
+  async listModels(request: LarkModelsRequest, fresh = false): Promise<LarkModelsResult> {
+    const revision = this.revision();
+    const running = fresh ? undefined : [...this.runtimes.values()].find((runtime) => runtime.serving && runtime.revision === revision);
+    if (running) return running.listModels(request);
+    await this.prepare();
+    const client = this.clientFactory(process.cwd(), {});
+    try {
+      return await client.request(LARK_MODELS, { ...request }, INITIALIZE_TIMEOUT_MS) as LarkModelsResult;
     } finally {
       await client.close();
     }

@@ -1,4 +1,5 @@
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
+import { setTimeout } from 'node:timers/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Document, parseDocument } from 'yaml';
@@ -6,30 +7,16 @@ import { withFileLock, writeFileAtomic } from '../platform/atomic-write.js';
 import { log } from '../core/logger.js';
 import { resolveDshHome } from './dsh-runtime.js';
 import { DshSettingsStore, type ModelRow } from './dsh-settings-store.js';
-import {
-  ModelsDevCatalog,
-  type CatalogProvider,
-  type ModelCatalog,
-} from './model-catalog.js';
+import { ModelsDevCatalog, type ModelCatalog } from './model-catalog.js';
+import type {
+  LarkEndpoint,
+  LarkModel,
+  LarkModelsRequest,
+  LarkModelsResult,
+} from '../adapters/dsh/sdk-extension.js';
 
 export const DEEPSEEK_NAMESPACE = 'llm-deepseek' satisfies ModelRow;
 export const DEEPSEEK_PROVIDER = 'deepseek-official';
-/** Providers dsh ships that the public model catalog lists under another id. */
-const CATALOG_IDS: Readonly<Record<string, string>> = {
-  [DEEPSEEK_PROVIDER]: 'deepseek',
-  'ant-ling': 'bailing',
-  fireworks: 'fireworks-ai',
-  'kimi-coding': 'kimi-code-plan-cn',
-  'openai-codex': 'openai',
-  'qwen-token-plan': 'alibaba-token-plan',
-  'qwen-token-plan-cn': 'alibaba-token-plan-cn',
-  'qwen-token-plan-individual': 'alibaba-token-plan',
-  'qwen-token-plan-individual-cn': 'alibaba-token-plan-cn',
-  together: 'togetherai',
-  'vercel-ai-gateway': 'vercel',
-  'zai-coding-cn': 'zhipuai-coding-plan',
-};
-const DEEPSEEK_ORIGIN = 'https://api.deepseek.com';
 /** Route that uses the DeepSeek account signed in through dsh instead of an API key. */
 export const DEEPSEEK_ACCOUNT_PROVIDER = 'deepseek-account';
 const DEEPSEEK_ACCOUNT_RECORD = 'deepseek-account-platform/default';
@@ -81,13 +68,22 @@ export interface DshModelEntry {
 export interface DshProviderSummary {
   id: string;
   displayName: string;
-  namespace: string;
-  configured: boolean;
-  credentialRef: string | undefined;
-  credentialReady: boolean;
-  models: DshModelEntry[];
-  /** Whether dsh-lark-bot can add/update/remove this provider via chat. */
+  /** Empty while the provider cannot be used. */
+  models: LarkModel[];
+  /** Whether it is set up through dsh-lark-bot, and can be changed there. */
   managed: boolean;
+  credentialRef?: string;
+  /** Why the list could not be refreshed, and when the one shown here was read. */
+  stale?: { reason: string; since?: number };
+}
+
+/** A provider to set up: one dsh ships, or the address of any other. */
+export interface DshProviderDraft {
+  id?: string;
+  baseURL?: string;
+  api?: string;
+  /** Models of an address that does not list its own. */
+  models?: string[];
 }
 
 export interface DshProviderManagerOptions {
@@ -95,6 +91,9 @@ export interface DshProviderManagerOptions {
   env?: NodeJS.ProcessEnv;
   credentialsFile?: string;
   catalog?: ModelCatalog;
+  /** Asks dsh what can be used; without it only the configuration is known. */
+  listModels?: (request: LarkModelsRequest, fresh: boolean) => Promise<LarkModelsResult>;
+  now?: () => number;
 }
 
 export interface DshModelSelection {
@@ -111,7 +110,14 @@ export interface DshPiAiProviderInput {
   models?: DshModelEntry[];
 }
 
+const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 const PUBLIC_MODEL_CATALOG = new ModelsDevCatalog();
+/** Vendors release models every few days; a list this old is read again when someone looks at it. */
+const LISTING_MAX_AGE_MS = 10 * 60_000;
+/** Whoever opens a menu sees the last list when a new one takes longer than this. */
+const LISTING_PATIENCE_MS = 3_000;
+/** Starting dsh is slow; one that just failed is not started again for every step of a dialog. */
+const RETRY_AFTER_MS = 60_000;
 
 function isMapLike(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -135,24 +141,6 @@ function defaultModelSelectionFromSettings(
 
 /** `llm-deepseek` names a model's input kinds `inputModalities`; `llm-pi-ai` names them `input`. */
 type ModalityField = 'inputModalities' | 'input';
-
-function declaredModalities(raw: Record<string, unknown>): Array<'text' | 'image'> | undefined {
-  const value = raw.input ?? raw.inputModalities;
-  if (!Array.isArray(value)) return undefined;
-  return value.filter(
-    (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
-  );
-}
-
-function parseModels(value: unknown): DshModelEntry[] {
-  return rawModels(value).flatMap((raw) => typeof raw.id === 'string' && raw.id.length > 0 ? [{
-    id: raw.id,
-    name: typeof raw.name === 'string' ? raw.name : undefined,
-    contextWindow: typeof raw.contextWindow === 'number' ? raw.contextWindow : undefined,
-    maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : undefined,
-    inputModalities: declaredModalities(raw),
-  }] : []);
-}
 
 /** Raw model entries preserved verbatim so exotic fields survive round-trips. */
 function rawModels(value: unknown): Record<string, unknown>[] {
@@ -190,113 +178,25 @@ function withModel(
   return models.map((model) => model === existing ? modelRecord(input, field, existing) : model);
 }
 
-function origin(value: unknown): string | undefined {
-  return typeof value === 'string' && URL.canParse(value) ? new URL(value).origin : undefined;
+/** The name a provider's key is stored under. */
+export function credentialNameFor(id: string): string {
+  return `${id === DEEPSEEK_PROVIDER ? 'deepseek' : id}_API_KEY`.toUpperCase().replaceAll(/[^A-Z0-9]/g, '_');
 }
 
-/**
- * Public catalog entries that describe a provider, best match first. Several
- * plans of one vendor can share a host, so the provider's own id and then the
- * closest path decide between them.
- */
-function catalogEntriesFor(
-  providers: readonly CatalogProvider[],
-  providerId: string,
-  baseURL: unknown,
-): CatalogProvider[] {
-  const id = CATALOG_IDS[providerId] ?? providerId;
-  const endpoint = origin(baseURL);
-  const path = (api: string | undefined) =>
-    api !== undefined && String(baseURL).startsWith(api) ? api.length : 0;
-  return providers
-    .filter((provider) => provider.id === id || (endpoint !== undefined && origin(provider.api) === endpoint))
-    .sort((a, b) => Number(b.id === id) - Number(a.id === id) || path(b.api) - path(a.api));
-}
-
-/**
- * Fill what a configured model leaves open with what is publicly known. The
- * configuration always wins. A model its own provider entry does not list, as
- * behind a private gateway, accepts images when most of the other providers
- * that offer the same model id say so.
- */
-function describeModel(
-  model: DshModelEntry,
-  entries: readonly CatalogProvider[],
-  providers: readonly CatalogProvider[],
-): DshModelEntry {
-  const offers = (from: readonly CatalogProvider[]) =>
-    from.flatMap(({ models }) => models.filter(({ id }) => id === model.id));
-  const known = offers(entries)[0];
-  const elsewhere = known ? [] : offers(providers);
-  const image = elsewhere.filter(({ inputModalities }) => inputModalities?.includes('image')).length * 2 > elsewhere.length;
-  return {
-    id: model.id,
-    name: model.name ?? known?.name,
-    contextWindow: model.contextWindow ?? known?.contextWindow,
-    maxTokens: model.maxTokens ?? known?.maxTokens,
-    inputModalities: model.inputModalities ?? known?.inputModalities ?? (image ? ['text', 'image'] : undefined),
-  };
-}
-
-function validateProviderId(id: string): void {
-  if (!PROVIDER_ID_PATTERN.test(id)) {
-    throw new Error(`provider id 必须是小写字母开头且仅含 a-z 0-9 . _ -，得到 "${id}"`);
+/** A provider id for an address: readable, and unique among `taken`. */
+function idForAddress(baseURL: string, taken: readonly string[]): string {
+  const host = new URL(baseURL).hostname.replaceAll(/[^a-z0-9]+/g, '-').replaceAll(/^-|-$/g, '');
+  const id = PROVIDER_ID_PATTERN.test(host) ? host : `gateway-${host}`;
+  for (let suffix = 1; ; suffix += 1) {
+    const candidate = suffix === 1 ? id : `${id}-${String(suffix)}`;
+    if (!taken.includes(candidate)) return candidate;
   }
 }
 
-/**
- * Normalize an OpenAI-compatible gateway base URL. A bare origin (no path) is
- * completed with `/v1` (the conventional versioned route used by most
- * OpenAI-compatible gateways, including KingAI); a full chat endpoint is kept
- * as-is. Throws a clear error when the URL is not parseable / not http(s).
- */
-export function normalizeBaseUrl(url: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error(`baseURL 不是合法 URL：${url}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`baseURL 仅支持 http/https：${url}`);
-  }
-  validateBaseUrl(url);
-  const pathname = stripApiOperationSuffix(parsed.pathname);
-  if (pathname === '') {
-    parsed.pathname = '/v1';
-  } else {
-    parsed.pathname = pathname;
-  }
-  return parsed.toString();
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-/**
- * Normalize a deepseek-official base URL. The dsh llm-deepseek adapter also
- * appends its own API paths (`${baseURL}/chat/completions`), so a full
- * endpoint pasted by the user must be trimmed the same way — but unlike
- * pi-ai gateways the official API serves chat at the bare root, so we must
- * NOT default an empty path to `/v1`.
- */
-export function normalizeDeepseekBaseUrl(url: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error(`baseURL 不是合法 URL：${url}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`baseURL 仅支持 http/https：${url}`);
-  }
-  validateBaseUrl(url);
-  const pathname = stripApiOperationSuffix(parsed.pathname);
-  if (pathname === '' || pathname === '/') {
-    // Keep the official bare-root form (https://api.deepseek.com) without a
-    // trailing slash; the adapter appends its own API paths.
-    return parsed.origin;
-  }
-  parsed.pathname = pathname;
-  return parsed.toString();
-}
 
 /**
  * The dsh pi-ai / llm-deepseek adapters build request URLs by appending the
@@ -317,7 +217,7 @@ function stripApiOperationSuffix(pathname: string): string {
   return trimmed;
 }
 
-function validateBaseUrl(url: string): void {
+function parseBaseUrl(url: string): URL {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -327,6 +227,50 @@ function validateBaseUrl(url: string): void {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`baseURL 仅支持 http/https：${url}`);
   }
+  if (parsed.username || parsed.password) throw new Error('地址里不能带账号或密码，请把密钥填在安全表单里');
+  return parsed;
+}
+
+function validateProviderId(id: string): void {
+  if (!PROVIDER_ID_PATTERN.test(id)) {
+    throw new Error(`provider id 必须是小写字母开头且仅含 a-z 0-9 . _ -，得到 "${id}"`);
+  }
+}
+
+/**
+ * Normalize an OpenAI-compatible gateway base URL. A bare origin (no path) is
+ * completed with `/v1` (the conventional versioned route used by most
+ * OpenAI-compatible gateways, including KingAI); a full chat endpoint is kept
+ * as-is. Throws a clear error when the URL is not parseable / not http(s).
+ */
+export function normalizeBaseUrl(url: string): string {
+  const parsed = parseBaseUrl(url);
+  const pathname = stripApiOperationSuffix(parsed.pathname);
+  if (pathname === '') {
+    parsed.pathname = '/v1';
+  } else {
+    parsed.pathname = pathname;
+  }
+  return parsed.toString();
+}
+
+/**
+ * Normalize a deepseek-official base URL. The dsh llm-deepseek adapter also
+ * appends its own API paths (`${baseURL}/chat/completions`), so a full
+ * endpoint pasted by the user must be trimmed the same way — but unlike
+ * pi-ai gateways the official API serves chat at the bare root, so we must
+ * NOT default an empty path to `/v1`.
+ */
+export function normalizeDeepseekBaseUrl(url: string): string {
+  const parsed = parseBaseUrl(url);
+  const pathname = stripApiOperationSuffix(parsed.pathname);
+  if (pathname === '' || pathname === '/') {
+    // Keep the official bare-root form (https://api.deepseek.com) without a
+    // trailing slash; the adapter appends its own API paths.
+    return parsed.origin;
+  }
+  parsed.pathname = pathname;
+  return parsed.toString();
 }
 
 function assertProtocol(api: string): asserts api is PiAiProtocol {
@@ -369,6 +313,10 @@ function credentialDocument(text: string | undefined, filename: string): Documen
   return upgraded;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function readOptional(file: string): Promise<string | undefined> {
   try {
     return await readFile(file, 'utf8');
@@ -405,17 +353,13 @@ function providerSection(input: DshPiAiProviderInput, existing: unknown): Record
   return section;
 }
 
-/** A provider the user configured wins over the built-in DeepSeek one. */
-function routeIn(providers: readonly DshProviderSummary[], selection: string): DshModelSelection | undefined {
+/** Split `<provider>/<model>` when the first part names one of the providers. */
+function qualified(selection: string, providers: readonly string[]): DshModelSelection | undefined {
   const separator = selection.indexOf('/');
-  const model = separator > 0 ? selection.slice(separator + 1) : selection;
-  const offering = providers.filter((provider) => separator > 0
-    // An empty list means that only dsh knows what the provider offers.
-    ? provider.id === selection.slice(0, separator)
-      && (provider.models.some(({ id }) => id === model) || (provider.namespace === PIAI_NAMESPACE && provider.models.length === 0))
-    : provider.models.some(({ id }) => id === model));
-  const provider = offering.find(({ configured }) => configured) ?? offering[0];
-  return provider && { provider: provider.id, model };
+  const provider = selection.slice(0, separator);
+  return separator > 0 && providers.includes(provider)
+    ? { provider, model: selection.slice(separator + 1) }
+    : undefined;
 }
 
 export class DshProviderManager {
@@ -424,6 +368,13 @@ export class DshProviderManager {
   private readonly settings: DshSettingsStore;
   private readonly credentialsFile: string;
   private readonly catalog: ModelCatalog;
+  private readonly source: DshProviderManagerOptions['listModels'];
+  private readonly now: () => number;
+  private listing: { key: string; credentials: number | undefined; at: number; result: LarkModelsResult; stale: Map<string, NonNullable<DshProviderSummary['stale']>> } | undefined;
+  private failure: { key: string; at: number } | undefined;
+  /** Providers for which dsh refused a model it was not built with. */
+  private readonly closed = new Set<string>();
+  private reading: { key: string; done: Promise<void> } | undefined;
 
   constructor(options: DshProviderManagerOptions = {}) {
     this.home = options.home ?? homedir();
@@ -431,6 +382,8 @@ export class DshProviderManager {
     const dshHome = resolveDshHome(this.home, this.env);
     this.settings = new DshSettingsStore(dshHome);
     this.credentialsFile = options.credentialsFile ?? join(dshHome, '.credentials.yaml');
+    this.source = options.listModels;
+    this.now = options.now ?? Date.now;
     const catalogUrl = this.env.DSH_LARK_MODEL_CATALOG_URL;
     this.catalog = options.catalog ?? (
       catalogUrl ? new ModelsDevCatalog({ url: catalogUrl }) : PUBLIC_MODEL_CATALOG
@@ -464,150 +417,302 @@ export class DshProviderManager {
     return Object.keys(await this.readCredentials());
   }
 
-  async listProviders(): Promise<DshProviderSummary[]> {
-    const settings = await this.readSettings();
-    let catalogProviders: CatalogProvider[] = [];
-    try {
-      catalogProviders = await this.catalog.listProviders();
-    } catch (error) {
-      // `models.dev` (the default of DSH_LARK_MODEL_CATALOG_URL) may be
-      // unreachable from some regions (e.g. mainland China), so a refresh
-      // timeout is expected and benign — the catalog is best-effort with a
-      // short-TTL cache and stale-on-error. Keep it as informational noise
-      // rather than a per-invocation warning (issue #112 Bug E).
-      log.info('model-catalog', 'refresh-failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    const providers = [
-      await this.describeDeepseek(settings, catalogProviders),
-      ...(await this.describeAccount(settings)),
-      ...(await this.describePiAi(settings, catalogProviders)),
-    ];
-    const configuredDefault = defaultModelSelectionFromSettings(settings);
-    if (!configuredDefault) return providers;
-    return providers.map((provider) => {
-      if (
-        provider.id !== configuredDefault.provider
-        || provider.models.some((model) => model.id === configuredDefault.model)
-      ) return provider;
-      return { ...provider, models: [...provider.models, { id: configuredDefault.model }] };
-    });
-  }
-
-  private async describeDeepseek(
-    settings: Record<string, unknown>,
-    catalogProviders: readonly CatalogProvider[],
-  ): Promise<DshProviderSummary> {
-    const deepseek = isMapLike(settings[DEEPSEEK_NAMESPACE])
-      ? settings[DEEPSEEK_NAMESPACE]
+  private piAiProviders(): Record<string, Record<string, unknown>> {
+    const providers = this.settings.effective()[PIAI_NAMESPACE]?.providers;
+    return isMapLike(providers)
+      ? Object.fromEntries(Object.entries(providers).map(([id, value]) => [id, isMapLike(value) ? value : {}]))
       : {};
-    const credentialRef =
-      typeof deepseek.apiKeyEnv === 'string' && deepseek.apiKeyEnv.length > 0
-        ? deepseek.apiKeyEnv
-        : DEEPSEEK_DEFAULT_API_KEY_ENV;
-    const entries = catalogEntriesFor(catalogProviders, DEEPSEEK_PROVIDER, deepseek.baseURL);
-    const declared = parseModels(deepseekModels(deepseek));
-    // dsh sends any model id to DeepSeek, so what the catalog adds can be used as well.
-    const others = (entries[0]?.models ?? []).filter(({ id }) => !declared.some((model) => model.id === id));
-    return {
-      id: DEEPSEEK_PROVIDER,
-      displayName: entries[0]?.name ?? DEEPSEEK_PROVIDER,
-      namespace: DEEPSEEK_NAMESPACE,
-      configured: Object.keys(deepseek).length > 0,
-      credentialRef,
-      credentialReady: await this.hasCredential(credentialRef),
-      models: [...declared.map((model) => describeModel(model, entries, catalogProviders)), ...others],
-      managed: true,
+  }
+
+  private usesDeepseekAddress(): boolean {
+    // The same order in which dsh looks for the address.
+    const address = nonEmpty(this.deepseekSection().baseURL) ?? nonEmpty(this.env.DEEPSEEK_BASE_URL) ?? DEEPSEEK_BASE_URL;
+    return URL.canParse(address) && new URL(address).origin === DEEPSEEK_BASE_URL;
+  }
+
+  private deepseekKeyRef(): string {
+    return nonEmpty(this.deepseekSection().apiKeyEnv) ?? DEEPSEEK_DEFAULT_API_KEY_ENV;
+  }
+
+  /** Every credential name the configuration refers to. */
+  referencedCredentials(): string[] {
+    return [this.deepseekKeyRef(), ...Object.values(this.piAiProviders()).flatMap(({ apiKeyEnv }) => nonEmpty(apiKeyEnv) ?? [])];
+  }
+
+  /** Models written in the configuration by provider, whatever the provider offers. */
+  async writtenModels(): Promise<Map<string, string[]>> {
+    const sections = { [DEEPSEEK_PROVIDER]: this.deepseekSection(), ...this.piAiProviders() };
+    return new Map(Object.entries(sections).flatMap(([id, { models }]) => {
+      const ids = rawModels(models).flatMap((model) => nonEmpty(model.id) ?? []);
+      return ids.length > 0 ? [[id, ids] as const] : [];
+    }));
+  }
+
+  /** What is set up, with the models written in the configuration. */
+  private async configured(): Promise<DshProviderSummary[]> {
+    const models = (value: unknown) => rawModels(value).flatMap(({ id }) => nonEmpty(id) === undefined ? [] : [{ id: id as string }]);
+    const deepseek = this.deepseekSection();
+    const credentialRef = this.deepseekKeyRef();
+    const usesDeepseek = Object.keys(deepseek).length > 0 || await this.hasCredential(credentialRef);
+    return [
+      ...(usesDeepseek
+        ? [{ id: DEEPSEEK_PROVIDER, displayName: 'DeepSeek API', models: models(deepseekModels(deepseek)), managed: true, credentialRef }]
+        : []),
+      ...Object.entries(this.piAiProviders()).map(([id, section]) => {
+        const ref = nonEmpty(section.apiKeyEnv);
+        return {
+          id, displayName: nonEmpty(section.displayName) ?? id, models: models(section.models), managed: true,
+          ...(ref === undefined ? {} : { credentialRef: ref }),
+        };
+      }),
+    ];
+  }
+
+  /**
+   * The providers that are set up or signed in, with the models each offers
+   * now. dsh is the only source of both; what it cannot refresh keeps the last list.
+   */
+  async listProviders(options: { refresh?: boolean } = {}): Promise<DshProviderSummary[]> {
+    const configured = await this.configured();
+    await this.readListing(options.refresh === true);
+    const { listing } = this;
+    if (!listing) return configured;
+    const listed = listing.result.providers.map(({ id, name, models }): DshProviderSummary => {
+      const own = configured.find((provider) => provider.id === id);
+      const stale = listing.stale.get(id);
+      const usable = this.closed.has(id) ? models.filter(({ unserved }) => !unserved) : models;
+      return { managed: false, ...own, id, displayName: own?.displayName ?? name, models: usable, ...(stale ? { stale } : {}) };
+    });
+    // A route nobody set up, such as DeepSeek's API next to its account sign-in, is not a problem to report.
+    return [
+      ...listed.filter(({ managed, models, stale }) => managed || models.length > 0 || stale !== undefined),
+      ...configured.filter(({ id }) => !listed.some((provider) => provider.id === id)).map((provider) => ({ ...provider, models: [] })),
+    ];
+  }
+
+  /** Providers that can be set up with nothing but a key. */
+  async availableProviders(): Promise<Array<{ id: string; name: string }>> {
+    await this.readListing(false);
+    // dsh ships DeepSeek's API a second time under another name, with the same key.
+    const taken = ['deepseek', ...(await this.configured()).map(({ id }) => id)];
+    return [{ id: DEEPSEEK_PROVIDER, name: 'DeepSeek' }, ...this.listing?.result.available ?? []]
+      .filter(({ id }) => !taken.includes(id));
+  }
+
+  private async readListing(refresh: boolean): Promise<void> {
+    if (!this.source) return;
+    const credentials = await stat(this.credentialsFile).catch(() => undefined);
+    const key = `${this.settings.revision()}${String(credentials?.mtimeMs)}`;
+    const known = this.listing?.key === key ? this.listing : undefined;
+    const maxAge = known && known.stale.size > 0 ? RETRY_AFTER_MS : LISTING_MAX_AGE_MS;
+    if (!refresh && known && this.now() - known.at < maxAge) return;
+    if (!refresh && this.failure?.key === key && this.now() - this.failure.at < RETRY_AFTER_MS) return;
+    if (this.reading?.key !== key) {
+      const reading = { key, done: this.askDsh(key, credentials?.mtimeMs).finally(() => { if (this.reading === reading) this.reading = undefined; }) };
+      this.reading = reading;
+    }
+    const { done } = this.reading!;
+    await (refresh || !known ? done : Promise.race([done, setTimeout(LISTING_PATIENCE_MS, undefined, { ref: false })]));
+  }
+
+  private async askDsh(key: string, credentials: number | undefined): Promise<void> {
+    const previous = this.listing;
+    const before = (id: string) => previous?.result.providers.find((provider) => provider.id === id);
+    const since = (id: string) => previous?.stale.has(id) ? previous.stale.get(id)!.since : before(id) && previous?.at;
+    const deepseek: Record<string, unknown> = {
+      // Only DeepSeek itself is asked about the key: another address may want it in another form.
+      ...(this.usesDeepseekAddress() ? { baseURL: DEEPSEEK_BASE_URL } : {}),
+      api: 'openai-completions', apiKeyEnv: this.deepseekKeyRef(),
     };
-  }
-
-  /** Present only while a DeepSeek account is signed in, or is the chosen default. */
-  private async describeAccount(settings: Record<string, unknown>): Promise<DshProviderSummary[]> {
-    const root = parseYamlMap(await readOptional(this.credentialsFile), this.credentialsFile);
-    const signedIn = isMapLike(root.records) && DEEPSEEK_ACCOUNT_RECORD in root.records;
-    if (!signedIn && defaultModelSelectionFromSettings(settings)?.provider !== DEEPSEEK_ACCOUNT_PROVIDER) {
-      return [];
+    const endpoints = Object.fromEntries(Object.entries({ [DEEPSEEK_PROVIDER]: deepseek, ...this.piAiProviders() }).map(([id, { baseURL, api, apiKeyEnv }]): [string, LarkEndpoint] => [
+      id, Object.fromEntries(Object.entries({ baseURL, api, apiKeyEnv }).filter(([, value]) => nonEmpty(value) !== undefined)),
+    ]));
+    const stale: NonNullable<typeof this.listing>['stale'] = new Map();
+    const unavailable = (id: string, reason: string) => {
+      const at = since(id);
+      stale.set(id, { reason, ...(at === undefined ? {} : { since: at }) });
+    };
+    try {
+      // A process that runs already may not have noticed a new key yet.
+      const result = await this.source!({ endpoints }, previous?.credentials !== credentials);
+      for (const provider of result.providers) {
+        if (provider.error === undefined) continue;
+        log.info('models', 'listing-failed', { provider: provider.id, error: provider.error });
+        // A provider dsh ships still has the list dsh was built with.
+        if (provider.id in endpoints && endpoints[provider.id]?.baseURL === undefined) continue;
+        // What dsh serves is its answer of now; only what the provider adds to it comes from the last list.
+        const added = (before(provider.id)?.models ?? []).filter(({ id }) => !provider.models.some((model) => model.id === id));
+        provider.models = [...provider.models, ...added.map(({ id }) => ({ id, unserved: true as const }))];
+        unavailable(provider.id, provider.error);
+      }
+      this.listing = { key, credentials, at: this.now(), result, stale };
+    } catch (error) {
+      const reason = errorMessage(error);
+      log.warn('models', 'dsh-unavailable', { error: reason });
+      if (!previous) {
+        this.failure = { key, at: this.now() };
+        return;
+      }
+      for (const { id } of previous.result.providers) unavailable(id, reason);
+      this.listing = { ...previous, key, at: this.now(), stale };
     }
-    return [{
-      id: DEEPSEEK_ACCOUNT_PROVIDER,
-      displayName: 'DeepSeek 账号',
-      namespace: 'llm-deepseek-account',
-      configured: true,
-      credentialRef: undefined,
-      credentialReady: signedIn,
-      models: parseModels(DEEPSEEK_CATALOG),
-      managed: false,
-    }];
-  }
-
-  private async describePiAi(
-    settings: Record<string, unknown>,
-    catalogProviders: readonly CatalogProvider[],
-  ): Promise<DshProviderSummary[]> {
-    const piAi = isMapLike(settings[PIAI_NAMESPACE]) ? settings[PIAI_NAMESPACE] : {};
-    const providers = isMapLike(piAi.providers) ? piAi.providers : {};
-    const summaries: DshProviderSummary[] = [];
-    for (const [id, raw] of Object.entries(providers)) {
-      const profile = isMapLike(raw) ? raw : {};
-      const ref =
-        typeof profile.apiKeyEnv === 'string' && profile.apiKeyEnv.length > 0
-          ? profile.apiKeyEnv
-          : undefined;
-      const entries = catalogEntriesFor(catalogProviders, id, profile.baseURL);
-      const declared = parseModels(profile.models);
-      summaries.push({
-        id,
-        displayName: typeof profile.displayName === 'string'
-          ? profile.displayName
-          : entries[0]?.name ?? id,
-        namespace: PIAI_NAMESPACE,
-        configured: true,
-        credentialRef: ref,
-        credentialReady: ref === undefined ? false : await this.hasCredential(ref),
-        // dsh refuses a model missing from the list; without a list it serves its own catalog.
-        models: declared.length > 0
-          ? declared.map((model) => describeModel(model, entries, catalogProviders))
-          : entries[0]?.models ?? [],
-        managed: true,
-      });
-    }
-    return summaries;
   }
 
   /** Read the full `agent-default-model` selection (provider + model). */
   async defaultModelSelection(): Promise<DshModelSelection | undefined> {
-    return defaultModelSelectionFromSettings(await this.readSettings()) ?? DSH_DEFAULT_MODEL;
+    const chosen = defaultModelSelectionFromSettings(await this.readSettings());
+    if (chosen) return chosen;
+    // dsh falls back to the API; someone who only signed in with an account has no key for it.
+    const signedIn = !await this.hasCredential(this.deepseekKeyRef()) && await this.signedIn();
+    return signedIn ? { ...DSH_DEFAULT_MODEL, provider: DEEPSEEK_ACCOUNT_PROVIDER } : DSH_DEFAULT_MODEL;
   }
 
-  /** Resolve a bare model id or an explicit `<provider>/<model>` selection. */
+  private async signedIn(): Promise<boolean> {
+    const root = parseYamlMap(await readOptional(this.credentialsFile), this.credentialsFile);
+    return isMapLike(root.records) && DEEPSEEK_ACCOUNT_RECORD in root.records;
+  }
+
+  /** Find a model someone asks for among those that can be used now. */
   async resolveModelRoute(selection: string): Promise<DshModelSelection | undefined> {
-    return routeIn(await this.listProviders(), selection);
+    const providers = await this.listProviders();
+    const offers = ({ provider, model }: DshModelSelection) =>
+      providers.some(({ id, models }) => id === provider && models.some((offered) => offered.id === model));
+    const exact = qualified(selection, providers.map(({ id }) => id));
+    if (exact) return offers(exact) ? exact : undefined;
+    const chosen = defaultModelSelectionFromSettings(await this.readSettings());
+    if (chosen?.model === selection && offers(chosen)) return chosen;
+    const order = await this.precedence();
+    const rank = (id: string) => order.includes(id) ? order.indexOf(id) : order.length;
+    const provider = [...providers].sort((a, b) => rank(a.id) - rank(b.id))
+      .find(({ models }) => models.some(({ id }) => id === selection));
+    return provider && { provider: provider.id, model: selection };
   }
 
-  /** Resolve a model route and make sure dsh knows what the model can do. */
+  /** Who serves a model named without its provider: DeepSeek's API only comes first when it was set up on purpose. */
+  private async precedence(): Promise<string[]> {
+    return [
+      ...(Object.keys(this.deepseekSection()).length > 0 ? [DEEPSEEK_PROVIDER] : []),
+      ...(await this.signedIn() ? [DEEPSEEK_ACCOUNT_PROVIDER] : []),
+      ...Object.keys(this.piAiProviders()),
+    ];
+  }
+
+  /**
+   * Like {@link resolveModelRoute}, and makes sure that dsh serves the model.
+   * That can change dsh's configuration, which only admins may do.
+   */
+  async useModel(selection: string, admin: boolean): Promise<DshModelSelection | undefined> {
+    const route = await this.resolveModelRoute(selection);
+    if (!route) return undefined;
+    const { provider, model } = route;
+    const find = () => this.listing?.result.providers.find(({ id }) => id === provider)?.models ?? [];
+    const models = find();
+    if (!models.find(({ id }) => id === model)?.unserved) return route;
+    if (!admin) throw new Error(`${model} 是新模型，请管理员先选用一次`);
+    let before: unknown;
+    let written = false;
+    await this.updateProviders((providers) => {
+      const section = providers[provider];
+      if (!isMapLike(section)) return undefined;
+      before = section.models;
+      const own = rawModels(before);
+      // The first entry replaces the list dsh ships for the provider, so that list comes along.
+      const current = own.length > 0 ? own : models.filter(({ unserved }) => !unserved).map(({ id }) => ({ id }));
+      if (current.some(({ id }) => id === model)) return undefined;
+      written = true;
+      return { ...providers, [provider]: { ...section, models: [...current, { id: model }] } };
+    });
+    await this.listProviders({ refresh: true });
+    if (find().some(({ id, unserved }) => id === model && !unserved)) return route;
+    const answered = !this.listing?.stale.has(provider);
+    if (written) {
+      if (answered) this.closed.add(provider);
+      await this.updateProviders((providers) => {
+        const section = providers[provider];
+        if (!isMapLike(section)) return undefined;
+        const { models: current, ...rest } = section;
+        const others = rawModels(current).filter(({ id }) => id !== model);
+        return { ...providers, [provider]: before === undefined ? rest : { ...rest, models: others } };
+      });
+    }
+    throw new Error(answered ? `dsh 还不能使用 ${model}，请选其他模型` : `暂时没能核实 ${model}，请稍后再试`);
+  }
+
+  /**
+   * The route of a chosen model for a run. The choice was checked when it was
+   * made, so a provider that cannot list its models right now does not stop it.
+   */
   async resolveRuntimeModelRoute(selection: string): Promise<DshModelSelection | undefined> {
-    const providers = await this.listProviders();
-    const route = routeIn(providers, selection);
-    const model = providers.find(({ id }) => id === route?.provider)?.models.find(({ id }) => id === route?.model);
-    if (route && model?.inputModalities?.includes('image')) await this.declareImageInput(route);
+    const route = await this.routeOf(selection);
+    if (route) await this.declareImageInput(route);
     return route;
   }
 
-  async setDefaultModel(model: string): Promise<void> {
-    if (!model.trim()) throw new Error('默认模型不能为空');
-    const route = await this.resolveModelRoute(model);
-    if (!route) {
-      throw new Error(
-        `模型 ${model} 未在任何已配置 provider 中找到，无法设为默认；可先 /model add 或 /provider add 添加。`,
-      );
+  async routeOf(selection: string): Promise<DshModelSelection | undefined> {
+    const piAi = this.piAiProviders();
+    const exact = qualified(selection, [DEEPSEEK_PROVIDER, DEEPSEEK_ACCOUNT_PROVIDER, ...Object.keys(piAi)]);
+    if (exact) return exact;
+    const chosen = defaultModelSelectionFromSettings(await this.readSettings());
+    if (chosen?.model === selection) return chosen;
+    const written: Record<string, unknown> = {
+      [DEEPSEEK_PROVIDER]: deepseekModels(this.deepseekSection()),
+      [DEEPSEEK_ACCOUNT_PROVIDER]: DEEPSEEK_CATALOG,
+      ...Object.fromEntries(Object.entries(piAi).map(([id, { models }]) => [id, models])),
+    };
+    const owner = (await this.precedence()).find((id) => rawModels(written[id]).some((model) => model.id === selection));
+    if (owner) return { provider: owner, model: selection };
+    // A name nobody lists belongs to the default provider.
+    const fallback = await this.defaultModelSelection();
+    return await this.resolveModelRoute(selection)
+      ?? (selection.includes('/') || !fallback ? undefined : { provider: fallback.provider, model: selection });
+  }
+
+  /** How a provider is called, from what is known without asking dsh. */
+  providerName(id: string): string {
+    return nonEmpty(this.piAiProviders()[id]?.displayName)
+      ?? this.listing?.result.providers.find((provider) => provider.id === id)?.name ?? id;
+  }
+
+  /** Set up a provider whose key is stored already, and read its models with it. */
+  async connectProvider(draft: DshProviderDraft, credentialRef: string): Promise<DshProviderSummary & { problem?: string }> {
+    let { id } = draft;
+    if (draft.baseURL !== undefined) {
+      const baseURL = normalizeBaseUrl(draft.baseURL);
+      const api = draft.api ?? 'openai-completions';
+      let models = draft.models;
+      if (!models) {
+        const { providers } = await this.source!({ endpoints: {}, probe: { baseURL, api, apiKeyEnv: credentialRef } }, true);
+        // dsh wants one model written down; the others are read from the address whenever someone looks.
+        models = providers[0]!.models.slice(0, 1).map((model) => model.id);
+        if (models.length === 0) throw new Error('模型列表是空的');
+      }
+      id ??= this.newProviderId(baseURL);
+      await this.upsertPiAiProvider({
+        id, displayName: new URL(baseURL).hostname, api, baseURL, apiKeyEnv: credentialRef, models: models.map((model) => ({ id: model })),
+      });
+    } else if (id === DEEPSEEK_PROVIDER) {
+      if (this.deepseekKeyRef() !== credentialRef) await this.upsertDeepseekProvider({ apiKeyEnv: credentialRef });
+    } else {
+      await this.updateProviders((providers) => ({
+        ...providers, [id!]: { ...(isMapLike(providers[id!]) ? providers[id!] as object : {}), apiKeyEnv: credentialRef },
+      }));
     }
-    // dsh's official `agent-default-model` schema requires BOTH provider and
-    // model; writing only `model` makes the section unreadable for the runtime.
-    await this.settings.write(AGENT_DEFAULT_MODEL_NAMESPACE, {
-      provider: route.provider,
-      model: route.model,
-    });
+    const provider = (await this.listProviders({ refresh: true })).find((candidate) => candidate.id === id);
+    if (!provider) throw new Error(`dsh 没有加载服务商 ${id!}`);
+    const problem = provider.stale?.reason ?? this.listing?.result.providers.find((candidate) => candidate.id === id)?.error;
+    return { ...provider, ...(problem === undefined ? {} : { problem }) };
+  }
+
+  newProviderId(baseURL: string): string {
+    return idForAddress(normalizeBaseUrl(baseURL), Object.keys(this.piAiProviders()));
+  }
+
+  async setDefaultModel(model: string): Promise<DshModelSelection> {
+    const route = await this.useModel(model, true);
+    if (!route) throw new Error(`没有找到模型 ${model}`);
+    // dsh's official `agent-default-model` schema requires both provider and model.
+    await this.settings.write(AGENT_DEFAULT_MODEL_NAMESPACE, { ...route });
+    return route;
   }
 
   async upsertDeepseekProvider(input: {
@@ -644,27 +749,28 @@ export class DshProviderManager {
     }));
   }
 
-  /** dsh drops images for a model unless its entry declares them; write that down once. */
+  /** dsh drops images for a model unless its entry declares them; write down once that it reads them. */
   private async declareImageInput({ provider, model }: DshModelSelection): Promise<void> {
+    const deepseek = provider === DEEPSEEK_PROVIDER;
+    const field: ModalityField = deepseek ? 'inputModalities' : 'input';
+    const undeclared = (section: Record<string, unknown>) => {
+      const entry = rawModels(section.models).find(({ id }) => id === model);
+      return entry !== undefined && entry[field] === undefined;
+    };
+    const section = deepseek ? this.deepseekSection() : this.piAiProviders()[provider];
+    if (!section || !undeclared(section)) return;
+    if (!await this.catalog.readsImages(model, nonEmpty(section.baseURL))) return;
     const image: DshModelEntry = { id: model, inputModalities: ['text', 'image'] };
-    if (provider === DEEPSEEK_PROVIDER) {
-      await this.settings.update(DEEPSEEK_NAMESPACE, (section) => {
-        // Without a list of its own, dsh follows the one DeepSeek publishes, image input included.
-        if (section.models === undefined && (origin(section.baseURL) ?? DEEPSEEK_ORIGIN) === DEEPSEEK_ORIGIN) return undefined;
-        const models = deepseekModels(section);
-        if (models.find(({ id }) => id === model)?.inputModalities !== undefined) return undefined;
-        return { ...section, models: withModel(models, image, 'inputModalities', provider) };
+    const declared = (current: Record<string, unknown>) =>
+      ({ ...current, models: withModel(rawModels(current.models), image, field, provider) });
+    if (deepseek) {
+      await this.settings.update(DEEPSEEK_NAMESPACE, (current) => undeclared(current) ? declared(current) : undefined);
+    } else {
+      await this.updateProviders((providers) => {
+        const current = providers[provider];
+        return isMapLike(current) && undeclared(current) ? { ...providers, [provider]: declared(current) } : undefined;
       });
-      return;
     }
-    await this.updateProviders((providers) => {
-      const section = providers[provider];
-      if (!isMapLike(section)) return undefined;
-      const models = rawModels(section.models);
-      const entry = models.find(({ id }) => id === model);
-      if (!entry || entry.input !== undefined) return undefined;
-      return { ...providers, [provider]: { ...section, models: withModel(models, image, 'input', provider) } };
-    });
   }
 
   /** Change the pi-ai providers; `undefined` leaves them alone. */
