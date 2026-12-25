@@ -1,7 +1,6 @@
-import { redactSecrets } from '../config/security.js';
 import { localizedCard, type CardLocale } from './i18n.js';
 import { body, button, clip, form, header, input as textInput, md, note, select } from './kit.js';
-import { projectName, reminderLine, type TaskContext } from './task-context.js';
+import { agentText, projectName, reminderLine, type TaskContext } from './task-context.js';
 
 export type QuestionKind = 'single' | 'multi' | 'text';
 
@@ -38,7 +37,7 @@ export function renderQuestionCard(input: QuestionCardInput): object {
   const labels = options.map((option, index) => spellOut ? `${index + 1}. ${clip(option, 24)}` : option);
   const variant = (locale: CardLocale) => {
     const zh = locale === 'zh_cn';
-    const [ask = '', ...details] = redactSecrets(input.question).split('\n');
+    const [ask = '', ...details] = agentText(input.question).split('\n');
     const question = [
       input.background && !ask.includes('**') ? `**${ask}**` : ask,
       ...details,
@@ -54,7 +53,7 @@ export function renderQuestionCard(input: QuestionCardInput): object {
           options: labels.map((label, index) => [`option-${index}`, label] as const),
         });
     return {
-      summary: clip(`${projectName(input.task)} · ${zh ? '等你回答' : 'Needs an answer'} · ${redactSecrets(input.question).replaceAll(/\s+/gu, ' ')}`, 80),
+      summary: clip(`${projectName(input.task)} · ${zh ? '等你回答' : 'Needs an answer'} · ${agentText(input.question).replaceAll(/\s+/gu, ' ')}`, 80),
       header: header(
         input.kind === 'text'
           ? zh ? '请你回答' : 'Your answer?'
@@ -64,7 +63,7 @@ export function renderQuestionCard(input: QuestionCardInput): object {
       ),
       body: body(
         ...reminderLine(input.task, locale),
-        ...(input.background ? [md(redactSecrets(input.background))] : []),
+        ...(input.background ? [md(agentText(input.background))] : []),
         md(question),
         ...(tapToAnswer
           ? labels.map((label, index) =>

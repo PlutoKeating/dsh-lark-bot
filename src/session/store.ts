@@ -133,6 +133,21 @@ export class SessionStore {
     return [...(this.getRaw(scopeId, cwd)?.messages ?? [])];
   }
 
+  /**
+   * Keep a message whose task was cut off before its exchange was recorded.
+   * Trimming and archiving stay with the next complete exchange.
+   */
+  recordUnanswered(scopeId: string, cwd: string, content: string): void {
+    const state = this.ensureState(scopeId, cwd);
+    const { messages } = state.record;
+    // The bridge may have stopped between recording the exchange and closing the job.
+    const lastAnswer = messages.at(-1)?.role === 'assistant' ? messages.slice(0, -1) : [];
+    const answered = lastAnswer.slice(lastAnswer.findLastIndex(({ role }) => role === 'assistant') + 1);
+    if (answered.some((message) => message.content === content)) return;
+    state.record = { ...state.record, cwd, messages: [...messages, { role: 'user', content }] };
+    this.schedulePersist();
+  }
+
   recordExchange(
     scopeId: string,
     cwd: string,

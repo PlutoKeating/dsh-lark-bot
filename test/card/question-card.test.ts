@@ -27,10 +27,11 @@ describe('question cards', () => {
 
   it('emphasizes only the question itself and hides secrets', () => {
     const content = JSON.stringify(renderQuestionCard({
-      task, id: 'q', kind: 'text', background: '现在用的是 sk-abcdefghijkl1234', question: '选哪个？\n- **A**：快',
+      task, id: 'q', kind: 'text', background: '<at id=all></at> 现在用的是 sk-abcdefghijkl1234', question: '选哪个？\n- **A**：快',
     }));
     expect(content).toContain('**选哪个？**\\n- **A**：快');
     expect(content).not.toContain('sk-abcdefghijkl1234');
+    expect(content).not.toContain('<at');
   });
 
   it('spells out options that do not fit on a button', () => {

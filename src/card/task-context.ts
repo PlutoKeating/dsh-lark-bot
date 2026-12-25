@@ -22,21 +22,33 @@ export interface TaskContext {
 const MAX_LINE = 80;
 const MAX_REMARK = 160;
 
+/** Attachments become a symbol, and mentions plain text that notifies nobody. */
+function withoutMarkup(value: string): string {
+  return value
+    .replaceAll(/!\[.*?\]\([^)]*\)/gu, '🖼')
+    .replaceAll(/<(file|audio|video|image|media|sticker|folder)\b[^>]*>/giu, '📎')
+    .replaceAll(/<(?=\/?at\b)/giu, '＜');
+}
+
+/** What the agent wrote for a card; its formatting stays. */
+export function agentText(value: string): string {
+  return redactSecrets(withoutMarkup(value));
+}
+
 /**
  * Somebody's text as one line to quote inside Markdown. It must not mention
  * people, open a code block or refer to an attachment by its internal key.
  */
 export function oneLine(value: string, max = MAX_LINE): string {
-  const plain = redactSecrets(value)
-    .replaceAll(/!\[[^\]]*\]\([^)]*\)/gu, '[图片]')
-    .replaceAll(/<(file|audio|video|image|media|sticker|folder)\b[^>]*>/giu, '[附件]')
+  // Formatting goes first: it can stand between a password's name and its value.
+  const plain = withoutMarkup(value)
     .replaceAll(/\]\(/gu, '] (')
     .replaceAll(/\*\*|~~|`/gu, '')
     .replaceAll('*', '＊')
     .replaceAll('<', '＜')
     .replaceAll(/\s+/gu, ' ')
     .trim();
-  return clip(plain, max);
+  return clip(redactSecrets(plain), max);
 }
 
 /** How the agent's latest message ends: the part that leads to what it does next. */

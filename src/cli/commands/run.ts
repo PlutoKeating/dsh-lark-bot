@@ -807,7 +807,10 @@ export async function startBridgeEngine(
           const speakers = sessionSpeakers.get(sessionId) ?? new Set();
           sessionSpeakers.set(sessionId, speakers.add(target.senderId ?? ''));
           // A goal goes on in turns of dsh's own; this line is all a person said about it.
-          if (create) activeRuns.rememberTask(sessionId, { request: line });
+          if (!create) return;
+          const run = activeRuns.list(target.scope).find((candidate) => candidate.sessionId?.() === sessionId);
+          if (run) run.addition = line;
+          else activeRuns.rememberTask(sessionId, { request: line });
         },
       );
     },

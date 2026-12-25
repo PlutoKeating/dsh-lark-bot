@@ -39,7 +39,7 @@ export async function recoverDurableJobs(
   jobs: Pick<JobLedger, 'recoverInterrupted' | 'markRecoveryNotified'>,
   pending: Pick<PendingQueue<QueuedMessage>, 'push'>,
   channel: Pick<StreamingChannel, 'sendMarkdown'>,
-  sessions: Pick<SessionStore, 'recordExchange'>,
+  sessions: Pick<SessionStore, 'recordUnanswered'>,
 ): Promise<JobRecoverySummary> {
   for (const record of plan.queued) {
     await channel.sendMarkdown(
@@ -65,7 +65,7 @@ export async function recoverDurableJobs(
   // "Continue" has to make sense also when dsh cannot resume its session and
   // the next task starts from the bridge's own transcript.
   for (const { message } of newlyInterrupted.filter(underway)) {
-    sessions.recordExchange(message.scope, message.workspaceCwd, [message.content], undefined);
+    sessions.recordUnanswered(message.scope, message.workspaceCwd, message.content);
   }
   const interrupted = new Map<string, JobRecord>();
   for (const record of [...plan.interrupted, ...newlyInterrupted]) {
@@ -220,14 +220,18 @@ function interruptedNotice(record: JobRecord): string {
   const resumable = underway(record);
   return bilingualMarkdown(
     [
-      `⚠️ **${project}** 有件事做到一半，机器人重启了，现在停着。`,
+      resumable
+        ? `⚠️ **${project}** 有件事做到一半，机器人重启了，现在停着。`
+        : `⚠️ **${project}** 有件事还没开始做，机器人就重启了。`,
       `要求是：“${quoted(record)}”`,
-      resumable ? '要接着做，发「继续」。' : '它还没真正开始，要做的话请再发一次。',
+      resumable ? '要接着做，发「继续」。' : '还要做的话，请再发一次。',
     ].join('\n'),
     [
-      `⚠️ The bot restarted in the middle of a task in **${project}**, which is now stopped.`,
+      resumable
+        ? `⚠️ The bot restarted in the middle of a task in **${project}**, which is now stopped.`
+        : `⚠️ The bot restarted before it began a task in **${project}**.`,
       `The request: “${quoted(record)}”`,
-      resumable ? 'Send “continue” to go on.' : 'It had not really started. Send it again if you still want it.',
+      resumable ? 'Send “continue” to go on.' : 'Send it again if you still want it.',
     ].join('\n'),
   );
 }

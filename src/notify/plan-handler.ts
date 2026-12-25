@@ -84,7 +84,7 @@ export function buildPlanHandler(
       }
       cardMessageId = await deps.channel.sendCard(
         destination.chatId,
-        renderPlanApprovalCard({ id: registered.id, task, summary: redactEmails(redactSecrets(payload.summary)), actionScope: scope }),
+        renderPlanApprovalCard({ id: registered.id, task, summary: redactEmails(payload.summary), actionScope: scope }),
         options,
       );
       const result = await registered.promise;

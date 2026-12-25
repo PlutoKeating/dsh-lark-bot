@@ -7,7 +7,7 @@ const SECRET_PATTERNS: readonly { label: string; pattern: RegExp; keyed: boolean
   { label: 'bearer', pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g, keyed: false },
   { label: 'deepseek-key', pattern: /\bsk-[A-Za-z0-9_-]{8,}/g, keyed: false },
   // The value needs a digit: `password: required` in a sentence or a type is no secret.
-  { label: 'named-secret', pattern: /([\w-]{0,40}(?:password|passwd|secret|token)|密码|密钥)\s*[=:：]\s*["']?(?=[!-~]*\d)[A-Za-z0-9._~+/=!@#%^&*-]{8,}/gi, keyed: true },
+  { label: 'named-secret', pattern: /([\w-]{0,40}(?:password|passwd|secret|token)|密码|密钥)["'`*]{0,3}\s{0,5}[=:：]\s{0,5}["'`*]{0,3}(?=[A-Za-z._~+/=!@#%^&*-]{0,200}\d)[A-Za-z0-9._~+/=!@#%^&*-]{8,}/gi, keyed: true },
   { label: 'api-key', pattern: /\b(api[_-]?key)\s*[=:]\s*["']?[A-Za-z0-9._~+/=-]{8,}/gi, keyed: true },
 ];
 

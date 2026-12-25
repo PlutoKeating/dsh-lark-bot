@@ -29,8 +29,8 @@ function message(messageId: string, threadId?: string): DurableQueuedMessage {
   };
 }
 
-const recordExchange = vi.fn();
-const sessions = { recordExchange };
+const recordUnanswered = vi.fn();
+const sessions = { recordUnanswered };
 
 describe('recoverDurableJobs', () => {
   it('replays queued messages and requires explicit retry for interrupted work', async () => {
@@ -65,7 +65,7 @@ describe('recoverDurableJobs', () => {
       { replyTo: 'running' },
     );
     // A session that dsh cannot resume still knows what "continue" refers to.
-    expect(recordExchange).toHaveBeenCalledWith('chat-a', '/repo-a', ['message running'], undefined);
+    expect(recordUnanswered).toHaveBeenCalledWith('chat-a', '/repo-a', 'message running');
     expect(jobs.get('running', 'chat-a', '/repo-a')?.state).toBe('interrupted');
     expect(jobs.get('live', 'chat-a', '/repo-a')?.state).toBe('queued');
   });
