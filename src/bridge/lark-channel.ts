@@ -37,8 +37,9 @@ function refusedWith(error: unknown, codes: readonly number[]): boolean {
 
 /** The card was recalled or replaced and can never be patched again. */
 const MESSAGE_WITHDRAWN = [230011];
-/** No such group, a dissolved one, or one the bot was removed from. */
+/** The app was never granted what a request needs. */
 const PERMISSION_MISSING = [99991672];
+/** No such group, a dissolved one, or one the bot was removed from. */
 const GROUP_GONE = [232006, 232009, 232011, 99992356];
 
 /** False once a group was dissolved, everybody left it, or the bot was removed. */
@@ -81,6 +82,13 @@ export async function updateIfPresent(channel: Pick<LarkChannel, 'updateCard'>, 
     if (refusedWith(error, MESSAGE_WITHDRAWN)) return false;
     throw error;
   }
+}
+
+/** Recall a message, unless somebody already did. */
+export async function recallIfPresent(channel: Pick<LarkChannel, 'recallMessage'>, messageId: string): Promise<void> {
+  await channel.recallMessage(messageId).catch((error: unknown) => {
+    if (!refusedWith(error, MESSAGE_WITHDRAWN)) throw error;
+  });
 }
 
 function toLarkSendOptions(options: BridgeSendOptions | undefined): SendOptions {

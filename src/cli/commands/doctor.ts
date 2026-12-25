@@ -31,7 +31,7 @@ export interface DoctorOptions extends StartOptions {
   /** Injectable report on the user's dsh plugins (tests). */
   describePluginsFn?: () => Promise<string[]>;
   /** Injectable Feishu group-history probe (tests). */
-  permissionsCompleteFn?: (app: { appId: string; appSecret: string; tenant: 'feishu' | 'lark' }) => Promise<boolean>;
+  missingPermissionsFn?: (app: { appId: string; appSecret: string; tenant: 'feishu' | 'lark' }) => Promise<string[]>;
 }
 
 export interface DoctorResult {
@@ -184,11 +184,11 @@ export async function runDoctorChecks(
     await workspaces.load();
     if (env.groupNoAt || workspaces.hasProjects()) {
       const { appId, appSecret } = profile.accounts;
-      const probe = options.permissionsCompleteFn ?? permissionsComplete;
+      const probe = options.missingPermissionsFn ?? missingPermissions;
       lines.push(await probe({ appId, appSecret, tenant: profile.tenant }).then(
-        (granted) => granted
+        (missing) => missing.length === 0
           ? 'app_permissions: ok'
-          : 'app_permissions: missing (项目群里要 @ 机器人，也不会置顶；在项目群里 @ 机器人发 /open 加项目名，点「开启免 @」补上)',
+          : `app_permissions: missing ${missing.join(', ')} (在项目群里 @ 机器人发 /open 加项目名，点卡片上的按钮补上)`,
         (error: unknown) => `app_permissions: unknown (${error instanceof Error ? error.message : String(error)})`,
       ));
     }
@@ -244,14 +244,14 @@ async function describePlugins(): Promise<string[]> {
   });
 }
 
-async function permissionsComplete(app: { appId: string; appSecret: string; tenant: 'feishu' | 'lark' }): Promise<boolean> {
+async function missingPermissions(app: { appId: string; appSecret: string; tenant: 'feishu' | 'lark' }): Promise<string[]> {
   const channel = openLarkChannel({
     appId: app.appId,
     appSecret: app.appSecret,
     domain: app.tenant === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn',
     source: 'dsh-lark-bot-doctor',
   });
-  return new AppPermissions(app.appId, channel).complete();
+  return new AppPermissions(app.appId, channel).missing();
 }
 
 export async function runDoctor(options: DoctorOptions): Promise<void> {

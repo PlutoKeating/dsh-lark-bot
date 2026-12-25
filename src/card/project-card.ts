@@ -23,26 +23,31 @@ export function renderProjectOpenedCard(project: Project, url: string, reader: s
   return localizedCard({ zhCn: variant('zh_cn'), enUs: variant('en_us') });
 }
 
-export type GroupReading =
-  | { state: 'on' }
-  | { state: 'off'; url?: string };
+export interface GroupAccess {
+  /** The bot hears messages that do not mention it. */
+  noAt: boolean;
+  /** The app has every permission. */
+  complete: boolean;
+  /** Where the owner adds the missing ones. */
+  url?: string;
+}
 
 /** The first message of a project group. */
-export function renderProjectWelcomeCard(project: Project, reading: GroupReading): object {
+export function renderProjectWelcomeCard(project: Project, access: GroupAccess): object {
   const refresh = { cmd: 'project-permissions', version: randomUUID().slice(0, 8) };
   const variant = (locale: CardLocale) => {
     const zh = locale === 'zh_cn';
-    const turnOn = zh ? '开启免 @' : 'Stop needing @';
+    const turnOn = access.noAt ? (zh ? '补上权限' : 'Add permissions') : (zh ? '开启免 @' : 'Stop needing @');
     return {
       summary: project.name,
       header: header(project.name, 'blue'),
       body: body(
-        md(reading.state === 'on'
+        md(access.noAt
           ? (zh ? '在这个群里直接说要做什么，不用 @ 我。' : 'Say what you want done in this group. No need to @ me.')
           : (zh ? '在这个群里 @ 我，说要做什么。' : '@ me in this group and say what you want done.')),
         md(zh ? '想同时做另一件事，就新开一个话题。' : 'To work on something else at the same time, start a new thread.'),
         note(inlineCode(project.cwd)),
-        ...(reading.state === 'on' ? [] : [reading.url ? link(turnOn, reading.url) : button(turnOn, refresh, { type: 'primary' })]),
+        ...(access.complete ? [] : [access.url ? link(turnOn, access.url) : button(turnOn, refresh, { type: 'primary' })]),
       ),
     };
   };

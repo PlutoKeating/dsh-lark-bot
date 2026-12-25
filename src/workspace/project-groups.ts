@@ -1,7 +1,7 @@
-import { renderProjectWelcomeCard, type GroupReading } from '../card/project-card.js';
+import { renderProjectWelcomeCard, type GroupAccess } from '../card/project-card.js';
 import { distinctPath, shortPath } from '../card/kit.js';
 import { log } from '../core/logger.js';
-import type { AppPermissions } from '../onboard/permissions.js';
+import { GROUP_MESSAGES, type AppPermissions } from '../onboard/permissions.js';
 import type { CommandChannel } from '../commands/index.js';
 import type { LarkTenant } from '../config/env.js';
 import type { Project, WorkspaceStore } from './store.js';
@@ -16,7 +16,7 @@ export interface ProjectGroupsDeps {
   groupExists: (chatId: string) => Promise<boolean>;
   /** Everybody in a group; undefined while the app may not read that. */
   membersOf: (chatId: string) => Promise<string[] | undefined>;
-  permissions: Pick<AppPermissions, 'complete' | 'upgrade'>;
+  permissions: Pick<AppPermissions, 'missing' | 'upgrade'>;
   tenant: LarkTenant;
 }
 
@@ -64,19 +64,21 @@ export class ProjectGroups {
   /** Greet a new group, or bring the greeting of an older one up to date. */
   async welcome(project: Project, messageId?: string): Promise<void> {
     let card = messageId;
-    const show = async (reading: GroupReading): Promise<void> => {
-      const content = renderProjectWelcomeCard(project, reading);
+    const show = async (access: GroupAccess): Promise<void> => {
+      const content = renderProjectWelcomeCard(project, access);
       if (card === undefined) card = await this.deps.channel.sendCard(project.chatId, content);
       else await this.deps.channel.updateCard(card, content);
     };
     const failed = (error: unknown): undefined => { log.warn('project', 'permissions-unavailable', { error }); };
-    if (await this.deps.permissions.complete().catch(failed)) return show({ state: 'on' });
+    const missing = await this.deps.permissions.missing().catch(failed);
+    if (missing?.length === 0) return show({ noAt: true, complete: true });
+    const noAt = missing !== undefined && !missing.includes(GROUP_MESSAGES);
     const page = await this.deps.permissions.upgrade().catch(failed);
     // Without a page the card keeps a button that asks for one again.
-    if (!page) return show({ state: 'off' });
-    await show({ state: 'off', url: page.url });
+    if (!page) return show({ noAt, complete: false });
+    await show({ noAt, complete: false, url: page.url });
     void page.granted
-      .then((done) => show(done ? { state: 'on' } : { state: 'off' }))
+      .then((done) => show(done ? { noAt: true, complete: true } : { noAt, complete: false }))
       .catch((error: unknown) => log.fail('project', error, { step: 'welcome-update' }));
   }
 
@@ -89,9 +91,9 @@ export class ProjectGroups {
         workspaces.bindProject(project);
         return { project, created: false };
       }
-      workspaces.unbindProject(known.chatId);
     }
     if (!mayCreate) return undefined;
+    if (known) workspaces.unbindProject(known.chatId);
     const name = this.nameFor(cwd);
     const { chatId } = await channel.createChat({
       name,

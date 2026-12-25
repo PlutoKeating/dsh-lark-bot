@@ -465,7 +465,7 @@ export async function onboardPersonalAgent(deps?: RegistrationDeps): Promise<Onb
   成员 scope 都返回项目目录。旧版本的 `chats` 与 `named` 只读沿用，出现在 `knownProjects()` 里。
 - `src/workspace/session-directory.ts` 的 `sessionDirectory(worktreesRoot, scope, project)` 返回执行目录：项目目录，或旧版本已为该
   scope 建好的 worktree。
-- `src/onboard/permissions.ts` 的 `AppPermissions`：`complete()` 查询权限是否齐全，`upgrade()` 返回补权限页面与结果。
+- `src/onboard/permissions.ts` 的 `AppPermissions`：`missing()` 返回还缺的权限，`upgrade()` 返回补权限页面与结果。
 - `src/bot/project-activity.ts` 的 `ProjectActivities.of(person)` 汇总项目状态：等待审批 / 计划 / 提问、进行中、出错、做完。
   `src/bridge/project-overview.ts` 的 `ProjectOverview` 据此更新每个私聊唯一的总台卡，并置顶或放下等待中的群；卡片 ID 与已置顶的群存于
   `<profile>/overview.json`。

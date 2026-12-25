@@ -133,12 +133,13 @@ describe('ProjectOverview', () => {
     await overview.open('oc_a', 'ou_a', async () => 'om_a');
     await overview.open('oc_b', 'ou_b', async () => 'om_b');
     deps.allowed.mockImplementation((_chatId, person) => person !== 'ou_a');
+    deps.recall.mockRejectedValueOnce(new Error('offline'));
     deps.update.mockResolvedValue(false);
     world.state = 'busy';
     await settle(overview);
     world.state = 'done';
     await settle(overview);
-    expect(deps.recall.mock.calls).toEqual([['om_a']]);
+    expect(deps.recall.mock.calls).toEqual([['om_a'], ['om_a']]);
     expect(deps.update.mock.calls).toEqual([['om_b', { state: 'busy' }]]);
   });
 

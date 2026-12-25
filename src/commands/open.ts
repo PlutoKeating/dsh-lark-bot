@@ -30,12 +30,14 @@ export async function findProjects(
 
 async function directories(paths: readonly string[], known: readonly KnownProject[]): Promise<KnownProject[]> {
   const found = new Map<string, KnownProject>();
+  const real = (path: string): Promise<string | undefined> => realpath(path).catch(() => undefined);
+  const targets = await Promise.all(known.map(async (project) => ({ project, target: await real(project.cwd) })));
   for (const path of paths) {
     if (!(await stat(path).catch(() => undefined))?.isDirectory()) continue;
     // One directory is one project, however someone gets there.
     const cwd = await realpath(path);
-    const name = known.find((project) => project.cwd === cwd || project.cwd === path)?.name ?? shortPath(cwd);
-    if (!found.has(cwd)) found.set(cwd, { name, cwd });
+    if (found.has(cwd)) continue;
+    found.set(cwd, targets.find(({ target }) => target === cwd)?.project ?? { name: shortPath(cwd), cwd });
   }
   return [...found.values()];
 }
@@ -44,6 +46,12 @@ type OpenedProject =
   | { project: Project; url: string }
   | { choices: KnownProject[] }
   | { problem: { zh: string; en: string } };
+
+/** With an allowlist of groups, the bot is silent everywhere else. */
+export function worksIn(chatId: string, ctx: CommandContext): boolean {
+  const { allowedChats } = ctx.accessManager.snapshot();
+  return allowedChats.length === 0 || allowedChats.includes(chatId);
+}
 
 /** Find a project and its group, creating the group the first time. */
 export async function openProject(query: string, ctx: CommandContext): Promise<OpenedProject> {
@@ -62,7 +70,6 @@ export async function openProject(query: string, ctx: CommandContext): Promise<O
       en: 'Nobody to invite: send this command from a chat yourself.',
     } };
   }
-  // With an allowlist of groups, the bot stays silent in a new one until an administrator adds it.
   const restricted = ctx.accessManager.snapshot().allowedChats.length > 0;
   const opened = await ctx.projects.open(cwd, ctx.senderId, !restricted || ctx.accessManager.isAdmin(ctx.senderId));
   if (!opened) {
@@ -87,6 +94,15 @@ export async function handleOpen(args: string, ctx: CommandContext): Promise<voi
   if ('choices' in opened) {
     await ctx.channel.sendCard(ctx.chatId, renderProjectChoiceCard(query, opened.choices, ctx.scope), { replyTo: ctx.messageId });
     return;
+  }
+  if (!worksIn(opened.project.chatId, ctx)) {
+    if (!ctx.accessManager.isAdmin(ctx.senderId)) {
+      return say({
+        zh: '机器人目前不在这个项目的群里工作，请管理员来打开。',
+        en: 'The bot does not work in the group of this project at the moment. Ask an administrator to open it.',
+      });
+    }
+    await ctx.accessManager.addChat(opened.project.chatId);
   }
   if (opened.project.chatId === ctx.chatId) {
     return ctx.projects!.welcome(opened.project);

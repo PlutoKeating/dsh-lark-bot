@@ -6,7 +6,7 @@ import { findProjects } from '../../src/commands/open.js';
 import { ProjectGroups } from '../../src/workspace/project-groups.js';
 import { WorkspaceStore } from '../../src/workspace/store.js';
 
-function setup(complete = true) {
+function setup(missing: string[] = []) {
   const workspaces = new WorkspaceStore(':memory:');
   let count = 0;
   const channel = {
@@ -18,7 +18,7 @@ function setup(complete = true) {
   const membersOf = vi.fn(async (): Promise<string[] | undefined> => undefined);
   let settle: (granted: boolean) => void = () => {};
   const granted = new Promise<boolean>((resolve) => { settle = resolve; });
-  const permissions = { complete: vi.fn(async () => complete), upgrade: vi.fn(async () => ({ url: 'https://grant.test', granted })) };
+  const permissions = { missing: vi.fn(async (): Promise<string[]> => missing), upgrade: vi.fn(async () => ({ url: 'https://grant.test', granted })) };
   const groups = new ProjectGroups({ workspaces, channel, groupExists, membersOf, permissions, tenant: 'feishu' });
   return { workspaces, channel, groupExists, groups, membersOf, permissions, settle };
 }
@@ -53,7 +53,7 @@ describe('ProjectGroups', () => {
   });
 
   it.each([[true, '不用 @ 我'], [false, 'project-permissions']])('updates the greeting when the permission page ends (granted: %s)', async (granted, text) => {
-    const { channel, groups, settle } = setup(false);
+    const { channel, groups, settle } = setup(['im:message.group_msg']);
     await groups.open('/work/shop', 'ou_a', true);
     expect(JSON.stringify(channel.sendCard.mock.calls[0]![1])).toContain('https://grant.test');
     settle(granted);
@@ -63,17 +63,26 @@ describe('ProjectGroups', () => {
 
   it('greets a new group with a way to retry when the permissions cannot be checked', async () => {
     const { channel, groups, permissions } = setup();
-    permissions.complete.mockRejectedValue(new Error('offline'));
+    permissions.missing.mockRejectedValue(new Error('offline'));
     permissions.upgrade.mockRejectedValue(new Error('offline'));
     await groups.open('/work/shop', 'ou_a', true);
     expect(JSON.stringify(channel.sendCard.mock.calls)).toContain('project-permissions');
   });
 
+  it('does not ask for a mention when only other permissions are missing', async () => {
+    const { channel, groups } = setup(['im:chat.members:read']);
+    await groups.open('/work/shop', 'ou_a', true);
+    const card = JSON.stringify(channel.sendCard.mock.calls);
+    expect(card).toContain('不用 @ 我');
+    expect(card).toContain('补上权限');
+  });
+
   it('does not replace a dissolved group for someone who may not create one', async () => {
-    const { channel, groupExists, groups } = setup();
+    const { channel, groupExists, groups, workspaces } = setup();
     await groups.open('/work/shop', 'ou_a', true);
     groupExists.mockResolvedValue(false);
     expect(await groups.open('/work/shop', 'ou_b', false)).toBeUndefined();
+    expect(workspaces.knownProjects()).toHaveLength(1);
     expect(channel.createChat).toHaveBeenCalledTimes(1);
   });
 
@@ -105,6 +114,7 @@ describe('findProjects', () => {
       expect(await find('web')).toEqual([at('work/web')]);
       await symlink(at('work/shop'), at('link'));
       expect(await find(at('link'))).toEqual([at('work/shop')]);
+      expect(await find(at('work/shop'), [{ name: 'store', cwd: at('link') }])).toEqual([at('link')]);
       expect(await find('~/notes')).toEqual([at('home/notes')]);
       expect(await find('～/notes')).toEqual([at('home/notes')]);
       expect(await find(`${at('old/shop')}/`)).toEqual([at('old/shop')]);

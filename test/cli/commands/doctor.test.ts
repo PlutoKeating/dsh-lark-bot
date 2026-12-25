@@ -181,10 +181,10 @@ describe('runDoctor', () => {
     const store = new ConfigStore(join(root, 'config.json'));
     await store.load();
     await store.saveProfile('default', { tenant: 'feishu', appId: 'cli_test', appSecret: 'secret', workspace: root });
-    const permissionsCompleteFn = vi.fn().mockResolvedValue(false);
+    const missingPermissionsFn = vi.fn().mockResolvedValue(['im:message.group_msg']);
     const report = async (): Promise<string> => {
       const output: string[] = [];
-      await runDoctor({ version: 'test', output: (text) => output.push(text), permissionsCompleteFn });
+      await runDoctor({ version: 'test', output: (text) => output.push(text), missingPermissionsFn });
       return output.join('');
     };
     try {
@@ -192,8 +192,8 @@ describe('runDoctor', () => {
       const workspaces = new WorkspaceStore(join(root, 'profiles', 'default', 'workspaces.json'));
       workspaces.bindProject({ chatId: 'oc_group', name: 'shop', cwd: root, members: ['ou'], lastOpened: 1 });
       await workspaces.flush();
-      expect(await report()).toContain('app_permissions: missing');
-      permissionsCompleteFn.mockRejectedValue(new Error('offline'));
+      expect(await report()).toContain('app_permissions: missing im:message.group_msg');
+      missingPermissionsFn.mockRejectedValue(new Error('offline'));
       expect(await report()).toContain('app_permissions: unknown (offline)');
     } finally {
       await rm(root, { recursive: true, force: true });

@@ -24,6 +24,7 @@ export interface DurableQueuedMessage {
   threadId?: string;
   replyToMessageId?: string;
   createTime: number;
+  handedOver?: true;
 }
 
 export interface JobCheckpoint {

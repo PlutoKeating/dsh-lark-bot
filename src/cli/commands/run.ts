@@ -646,6 +646,7 @@ export async function startBridgeEngine(
           ...(collaborationPeers.length > 0 ? { collaborationPeers } : {}),
           ...modelRoute,
           speakers,
+          handedOver: selected.every((message) => message.handedOver === true),
           onStarted: (started) => {
             run = started;
             task.started();

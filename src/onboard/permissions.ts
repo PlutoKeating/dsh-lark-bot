@@ -1,6 +1,9 @@
 import { registerApp, type LarkChannel, type RegisterAppOptions, type RegisterAppResult } from '@larksuite/channel';
 import { log } from '../core/logger.js';
 
+/** Messages in groups that do not mention the bot. */
+export const GROUP_MESSAGES = 'im:message.group_msg';
+
 /** What scanning the QR code asks for on top of the PersonalAgent defaults. */
 export const APP_ADDONS = {
   // Card callbacks are a separate application capability in Feishu/Lark.
@@ -9,8 +12,7 @@ export const APP_ADDONS = {
   callbacks: { items: ['card.action.trigger'] },
   scopes: {
     tenant: [
-      // Messages in project groups that do not mention the bot.
-      'im:message.group_msg',
+      GROUP_MESSAGES,
       // Who is in a project group, so that nobody else sees its tasks.
       'im:chat.members:read',
       // Move a group that waits for someone to the top of the chat list.
@@ -40,13 +42,13 @@ export class AppPermissions {
     private readonly register: (options: RegisterAppOptions) => Promise<RegisterAppResult> = registerApp,
   ) {}
 
-  /** Whether the app has everything a new one gets. */
-  async complete(): Promise<boolean> {
+  /** What a new app gets and this one lacks. */
+  async missing(): Promise<string[]> {
     const response = await this.channel.rawClient.request<{
       data?: { scopes?: Array<{ scope_name?: string; grant_status?: number }> };
     }>({ method: 'GET', url: '/open-apis/application/v6/scopes' });
     const granted = new Set(response.data?.scopes?.filter((scope) => scope.grant_status === 1).map((scope) => scope.scope_name));
-    return APP_ADDONS.scopes.tenant.every((scope) => granted.has(scope));
+    return APP_ADDONS.scopes.tenant.filter((scope) => !granted.has(scope));
   }
 
   /** A page where the owner confirms the missing permissions, valid for some minutes. */

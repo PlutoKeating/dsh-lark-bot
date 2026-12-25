@@ -52,7 +52,7 @@ import { EXECUTION_MODE_NAMES } from '../card/execution-mode-card.js';
 import { settleCard, type LocalizedText } from '../card/settled-card.js';
 import { updateProgressText } from '../card/update-card.js';
 import type { SendOptions } from './send-options.js';
-import { adaptLarkChannel, groupExists, groupMembers, updateIfPresent } from './lark-channel.js';
+import { adaptLarkChannel, groupExists, recallIfPresent, groupMembers, updateIfPresent } from './lark-channel.js';
 import type { ScopeDirectory } from './scope-directory.js';
 import { openLarkChannel } from './sdk-channel.js';
 import { isolatedScope, memberOwnerForScope } from './scope-isolation.js';
@@ -73,7 +73,11 @@ import type { NativeCommandResult } from '../adapters/types.js';
 import type { ChannelRestart } from '../service/channel-restart.js';
 import type { ChannelUpdateController } from '../upgrade/channel-update.js';
 
-export type QueuedMessage = NormalizedMessage & { workspaceCwd: string };
+export type QueuedMessage = NormalizedMessage & {
+  workspaceCwd: string;
+  /** Written by an agent in another conversation, for the person it names. */
+  handedOver?: true;
+};
 
 /** Default SDK liveness ping timeout (seconds) before a stuck WS is reconnected. */
 export const DEFAULT_CHANNEL_PING_TIMEOUT_SEC = 30;
@@ -284,7 +288,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       })),
       allowed: (chatId, person) => mayUseBot('p2p', chatId, person),
       update: (messageId, card) => updateIfPresent(channel, messageId, card),
-      recall: (messageId) => channel.recallMessage(messageId),
+      recall: (messageId) => recallIfPresent(channel, messageId),
       waitingChats: () => activities.waitingChats(),
       raise: async (chatId, raised) => {
         await projects.checkMembers([chatId]);
@@ -416,7 +420,10 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     };
   };
 
-  deps.accessManager.subscribe(() => channel.updatePolicy(accessPolicy()));
+  deps.accessManager.subscribe(() => {
+    channel.updatePolicy(accessPolicy());
+    overview?.changed();
+  });
 
   /** The SDK applies the allowlists to messages only, not to buttons and menus. */
   const mayUseBot = (chatMode: string | undefined, chatId: string, openId: string): boolean => {
@@ -1042,6 +1049,7 @@ export function durableMessageFor(message: QueuedMessage, scope: string): Durabl
     ...(message.threadId ? { threadId: message.threadId } : {}),
     ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
     createTime: message.createTime,
+    ...(message.handedOver ? { handedOver: true } : {}),
   };
 }
 
@@ -1066,6 +1074,7 @@ export function queuedMessageFromDurable(message: DurableQueuedMessage): QueuedM
     ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
     createTime: message.createTime,
     workspaceCwd: message.workspaceCwd,
+    ...(message.handedOver ? { handedOver: true } : {}),
   };
 }
 

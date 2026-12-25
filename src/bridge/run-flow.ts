@@ -71,6 +71,8 @@ export interface RunFlowInput {
   densityStore?: DensityStore;
   /** Everyone whose messages the run works on; people who join in later are added. */
   speakers?: Set<string>;
+  /** An agent in another conversation wrote the messages. */
+  handedOver?: boolean;
   channel: StreamingChannel;
   /** Announces messages posted by other parts of the bridge in this chat. */
   chatBubbles?: ChatBubbles;
@@ -373,6 +375,7 @@ async function followRun(
     sessionId: () => activeSessionId,
     stop: run.stop,
     ...(input.speakers ? { speakers: input.speakers } : {}),
+    ...(input.handedOver ? { handedOver: true } : {}),
     ...(run.steer ? { steer: run.steer } : {}),
   };
   input.activeRuns.set(input.scope, handle);

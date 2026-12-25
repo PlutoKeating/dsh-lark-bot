@@ -7,6 +7,8 @@ export interface ActiveRunHandle {
   project?: string;
   /** The message that started this run. */
   request?: string;
+  /** An agent in another conversation wrote the latest message. */
+  handedOver?: boolean;
   /** What a person last added while this run was going on. */
   addition?: string;
   /** What the agent last said it is working on. */

@@ -526,12 +526,15 @@ describe('command router', () => {
     const open = vi.fn(async (cwd: string, owner: string, mayCreate: boolean) => mayCreate ? {
       project: { chatId: 'oc_new', name: 'tmp', cwd, members: [owner], lastOpened: 1 }, created: true,
     } : undefined);
-    const attempt = async (senderId: string, allowedChats: string[]) => {
+    const attempt = async (senderId: string, listed: string[], exists = false) => {
+      const allowedChats = [...listed];
       const accessManager = makeAccessManager({ admins: ['ou_admin'], allowedChats });
-      const addChat = vi.spyOn(accessManager, 'addChat').mockResolvedValue();
+      vi.spyOn(accessManager, 'snapshot').mockImplementation(() => ({ admins: ['ou_admin'], allowedChats, allowedUsers: [] }));
+      const addChat = vi.spyOn(accessManager, 'addChat').mockImplementation(async (chatId) => { allowedChats.push(chatId); });
       const sendCard = vi.fn(async (_chatId: string, _card: object) => 'card');
       const sendMarkdown = vi.fn(async () => {});
       open.mockClear();
+      if (exists) open.mockImplementationOnce(async (cwd, owner) => ({ project: { chatId: 'oc_new', name: 'tmp', cwd, members: [owner], lastOpened: 1 }, created: false }));
       await tryHandleCommand('/open /tmp', makeContext({
         senderId, accessManager, projects: { open, linkTo: (chatId: string) => `https://link.test/${chatId}`, welcome: async () => {}, checkMembers: async () => {} },
         channel: { sendCard, sendMarkdown } as unknown as CommandChannel,
@@ -541,6 +544,9 @@ describe('command router', () => {
     expect(await attempt('ou_member', [])).toMatchObject({ opened: true, added: 0, card: expect.stringContaining('https://link.test/oc_new') });
     expect(await attempt('ou_member', ['oc_known'])).toMatchObject({ opened: false, added: 0 });
     expect(await attempt('ou_admin', ['oc_known'])).toMatchObject({ opened: true, added: 1 });
+    // A group that dropped off the allowlist is silent until an administrator opens it again.
+    expect(await attempt('ou_member', ['oc_known'], true)).toMatchObject({ opened: false, added: 0 });
+    expect(await attempt('ou_admin', ['oc_known'], true)).toMatchObject({ opened: true, added: 1 });
   });
 
   it('/new clears only the currently selected workspace session', async () => {

@@ -120,8 +120,8 @@ export class ProjectOverview {
     let done = true;
     for (const [chatId, { messageId, person }] of Object.entries(this.data.cards)) {
       if (!this.deps.allowed(chatId, person)) {
-        delete this.data.cards[chatId];
-        await this.withdraw(messageId);
+        if (await this.withdraw(messageId)) delete this.data.cards[chatId];
+        else done = false;
         continue;
       }
       const state = this.stateOf(person);
@@ -157,8 +157,14 @@ export class ProjectOverview {
     return done;
   }
 
-  private withdraw(messageId: string): Promise<void> {
-    return this.deps.recall(messageId).catch((error: unknown) => log.warn('overview', 'recall-failed', { error }));
+  private async withdraw(messageId: string): Promise<boolean> {
+    try {
+      await this.deps.recall(messageId);
+      return true;
+    } catch (error) {
+      log.warn('overview', 'recall-failed', { error });
+      return false;
+    }
   }
 
   private save(): Promise<void> {
