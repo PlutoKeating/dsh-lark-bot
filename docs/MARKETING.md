@@ -127,8 +127,7 @@
 - **Cloudflare Pages（官网，正式域名）**：`https://dsh-lark-bot.arr2018.dpdns.org/`
   - Pages 项目 `dsh-lark-bot`，内容由 `docs/site/`（VitePress）构建，`sitemap.xml` 随构建生成；
   - 自定义域名：zone `arr2018.dpdns.org` 下 CNAME `dsh-lark-bot → dsh-lark-bot.pages.dev`（proxied）；
-  - 工作流 [`.github/workflows/cf-pages.yml`](../.github/workflows/cf-pages.yml) 在 `docs/**` 变更进入 main 时
-    自动构建并部署（需仓库 Secret `CLOUDFLARE_API_TOKEN`，作用域仅限 Pages Write）。
+  - Pages 项目直连 GitHub 仓库：`main` 上 `docs/site/` 有改动就自动构建并发布。
 - **GitHub Pages**：`https://plutokeating.github.io/dsh-lark-bot/`，Source = main 分支 `/docs`，
   `docs/index.html` 只负责跳转到正式域名，canonical 也指向正式域名。
 - **sitemap 提交清单**：见 §6.1.1。

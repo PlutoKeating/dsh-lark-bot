@@ -18,7 +18,7 @@
 
 | 目录 | 装什么 | 生命周期 |
 |---|---|---|
-| `.github/` | CI、Release、dsh 上游探测、Cloudflare Pages 工作流 | 长期 |
+| `.github/` | CI、Release、dsh 上游探测工作流 | 长期 |
 | `bin/` | CLI 入口 `dsh-lark-bot.mjs`（npm `bin` 指向这里） | 长期 |
 | `src/` | TypeScript 源码：bridge、session、workspace、adapters、card、cli、commands 等 | 长期 |
 | `test/` | vitest 测试与 fixtures | 长期 |
