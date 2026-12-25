@@ -40,9 +40,13 @@ describe('ProjectGroups', () => {
     groupExists.mockRejectedValueOnce(new Error('offline'));
     await expect(groups.open('/work/shop', 'ou_a', true)).rejects.toThrow('offline');
     expect(channel.createChat).toHaveBeenCalledTimes(1);
-    groupExists.mockResolvedValueOnce(false);
+    groupExists.mockResolvedValue(false);
+    channel.createChat.mockRejectedValueOnce(new Error('timeout'));
+    await expect(groups.open('/work/shop', 'ou_a', true)).rejects.toThrow('timeout');
+    expect(workspaces.knownProjects()).toEqual([{ name: 'shop', cwd: '/work/shop' }]);
     expect((await groups.open('/work/shop', 'ou_a', true))!.project.chatId).toBe('oc_2');
     expect(workspaces.projectOf('oc_1')).toBeUndefined();
+    expect(channel.createChat).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'shop' }));
   });
 
   it('names a second project with the same directory name after its parent too', async () => {

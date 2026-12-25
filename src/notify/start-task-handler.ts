@@ -43,7 +43,7 @@ export function buildStartTaskHandler(
     }
     const { chatId, name } = project;
     if (!worksIn(chatId, ctx)) {
-      return { ok: false, error: `The bot does not work in the group of "${name}" at the moment; an administrator can change that by sending /open with the project name.` };
+      return { ok: false, error: `The bot does not work in the group of "${name}" at the moment; it was taken off the allowlist, which only an administrator can change.` };
     }
     await ctx.projects.checkMembers([chatId]);
     if (!ctx.workspaces.projectOf(chatId)?.members.includes(ctx.senderId)) {

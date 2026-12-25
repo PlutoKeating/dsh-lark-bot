@@ -30,6 +30,7 @@ const task = { cwd: '/work/shop', doing: 'd', request: 'r', lastSaid: 's' };
 const project = { chatId: 'oc_project', name: 'shop', cwd: '/work/shop', members: ['ou_owner'], lastOpened: 1 };
 const cards: Record<string, object> = {
   'project opened': renderProjectOpenedCard(project, 'https://example.test', 'ou_other'),
+  'project opened, bot kept out': renderProjectOpenedCard(project, 'https://example.test', 'ou_admin', 'oc_scope'),
   'project welcome': renderProjectWelcomeCard(project, { noAt: false, complete: false, url: 'https://example.test' }),
   'project choice': renderProjectChoiceCard('shop', [project, { name: 'shop', cwd: '/old/shop' }], 'oc'),
   ...Object.fromEntries(CONSOLE_PAGES.flatMap((page) => [0, 2].map((running) => [`console ${page} ${running}`, renderConsoleCard({

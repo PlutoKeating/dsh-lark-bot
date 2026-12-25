@@ -4,7 +4,14 @@ import { localizedCard, type CardLocale } from './i18n.js';
 import { body, button, header, inlineCode, link, md, note } from './kit.js';
 
 /** Sent where someone asked for the project: the way into its group. */
-export function renderProjectOpenedCard(project: Project, url: string, reader: string): object {
+export function renderProjectOpenedCard(
+  project: Project,
+  url: string,
+  reader: string,
+  /** The conversation this card is for, when the bot was taken off the group of the project. */
+  silentFor?: string,
+): object {
+  const allow = { cmd: 'console', version: randomUUID().slice(0, 8), line: `/invite group ${project.chatId}`, quiet: true, scope: silentFor };
   const variant = (locale: CardLocale) => {
     const zh = locale === 'zh_cn';
     return {
@@ -16,6 +23,12 @@ export function renderProjectOpenedCard(project: Project, url: string, reader: s
           : [md(zh
               ? `进不去的话，请 <at id="${project.members[0]}"></at> 拉你进群。`
               : `If you cannot enter, ask <at id="${project.members[0]}"></at> to add you to the group.`)]),
+        ...(silentFor === undefined ? [] : [
+          md(zh
+            ? '机器人已被移出这个群的白名单，在群里不会回应。管理员可以让它回来。'
+            : 'The bot was taken off the allowlist for this group and does not answer there. An administrator can bring it back.'),
+          button(zh ? '让机器人回到这个群' : 'Bring the bot back', allow),
+        ]),
         link(zh ? '进入项目群' : 'Go to the project group', url),
       ),
     };

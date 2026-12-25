@@ -95,21 +95,12 @@ export async function handleOpen(args: string, ctx: CommandContext): Promise<voi
     await ctx.channel.sendCard(ctx.chatId, renderProjectChoiceCard(query, opened.choices, ctx.scope), { replyTo: ctx.messageId });
     return;
   }
-  if (!worksIn(opened.project.chatId, ctx)) {
-    if (!ctx.accessManager.isAdmin(ctx.senderId)) {
-      return say({
-        zh: '机器人目前不在这个项目的群里工作，请管理员来打开。',
-        en: 'The bot does not work in the group of this project at the moment. Ask an administrator to open it.',
-      });
-    }
-    await ctx.accessManager.addChat(opened.project.chatId);
-  }
   if (opened.project.chatId === ctx.chatId) {
     return ctx.projects!.welcome(opened.project);
   }
   await ctx.channel.sendCard(
     ctx.chatId,
-    renderProjectOpenedCard(opened.project, opened.url, ctx.senderId ?? ''),
+    renderProjectOpenedCard(opened.project, opened.url, ctx.senderId ?? '', worksIn(opened.project.chatId, ctx) ? undefined : ctx.scope),
     { replyTo: ctx.messageId },
   );
 }

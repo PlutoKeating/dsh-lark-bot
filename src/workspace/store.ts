@@ -69,8 +69,9 @@ export class WorkspaceStore {
     return Object.keys(this.data.projects).length > 0;
   }
 
-  nameTaken(name: string): boolean {
-    return Object.values(this.data.projects).some((project) => project.name === name);
+  /** Whether another directory has a group of this name. */
+  nameTaken(name: string, cwd: string): boolean {
+    return Object.values(this.data.projects).some((project) => project.name === name && project.cwd !== cwd);
   }
 
   bindProject(project: Project): void {

@@ -93,7 +93,6 @@ export class ProjectGroups {
       }
     }
     if (!mayCreate) return undefined;
-    if (known) workspaces.unbindProject(known.chatId);
     const name = this.nameFor(cwd);
     const { chatId } = await channel.createChat({
       name,
@@ -103,6 +102,7 @@ export class ProjectGroups {
       userIdType: 'open_id',
     });
     const project = { chatId, name, cwd, members: [person], lastOpened: Date.now() };
+    if (known) workspaces.unbindProject(known.chatId);
     workspaces.bindProject(project);
     // The group works without its greeting.
     await this.welcome(project).catch((error: unknown) => log.fail('project', error, { step: 'welcome' }));
@@ -112,6 +112,6 @@ export class ProjectGroups {
   private nameFor(cwd: string): string {
     const saved = this.deps.workspaces.knownProjects().find((project) => project.cwd === cwd)?.name ?? shortPath(cwd);
     const { workspaces } = this.deps;
-    return (workspaces.nameTaken(saved) ? distinctPath(cwd, (name) => workspaces.nameTaken(name)) : saved).slice(0, MAX_GROUP_NAME);
+    return (workspaces.nameTaken(saved, cwd) ? distinctPath(cwd, (name) => workspaces.nameTaken(name, cwd)) : saved).slice(0, MAX_GROUP_NAME);
   }
 }

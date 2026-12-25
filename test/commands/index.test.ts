@@ -544,9 +544,8 @@ describe('command router', () => {
     expect(await attempt('ou_member', [])).toMatchObject({ opened: true, added: 0, card: expect.stringContaining('https://link.test/oc_new') });
     expect(await attempt('ou_member', ['oc_known'])).toMatchObject({ opened: false, added: 0 });
     expect(await attempt('ou_admin', ['oc_known'])).toMatchObject({ opened: true, added: 1 });
-    // A group that dropped off the allowlist is silent until an administrator opens it again.
-    expect(await attempt('ou_member', ['oc_known'], true)).toMatchObject({ opened: false, added: 0 });
-    expect(await attempt('ou_admin', ['oc_known'], true)).toMatchObject({ opened: true, added: 1 });
+    // Bringing the bot back to a group it was taken off takes a click, never just this command.
+    expect(await attempt('ou_admin', ['oc_known'], true)).toMatchObject({ added: 0, card: expect.stringContaining('/invite group oc_new') });
   });
 
   it('/new clears only the currently selected workspace session', async () => {

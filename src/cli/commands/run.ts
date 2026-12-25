@@ -334,6 +334,8 @@ export async function startBridgeEngine(
   const accessManager = new AccessManager(configStore, profileName);
   /** Everyone whose messages the latest turn of a session worked on, its starter first. */
   const sessionSpeakers = new Map<string, Set<string>>();
+  /** Sessions whose latest turn works on what an agent elsewhere handed over. */
+  const handedOverSessions = new Set<string>();
   let defaultModel = env.model;
   let liveSettingsModel: string | undefined;
   /** Read from the store each time: `/model default` replaces the stored profile. */
@@ -652,7 +654,11 @@ export async function startBridgeEngine(
             task.started();
           },
           onCheckpoint: (checkpoint) => {
-            if (checkpoint.nativeSessionId) sessionSpeakers.set(checkpoint.nativeSessionId, speakers);
+            if (checkpoint.nativeSessionId) {
+              sessionSpeakers.set(checkpoint.nativeSessionId, speakers);
+              if (run?.handedOver) handedOverSessions.add(checkpoint.nativeSessionId);
+              else handedOverSessions.delete(checkpoint.nativeSessionId);
+            }
             return jobs.checkpoint(
               ledgerMessageIds,
               {
@@ -726,6 +732,7 @@ export async function startBridgeEngine(
     void presentFollowUp({
       ...runInputFor(scope, { ...target, workspaceCwd }),
       ...(speakers ? { speakers } : {}),
+      handedOver: handedOverSessions.has(followUp.sessionId),
       provider: followUp.provider,
       model: followUp.model,
     }, { run: followUp.run, sessionId: followUp.sessionId, workspaceCwd })
@@ -814,6 +821,7 @@ export async function startBridgeEngine(
         (sessionId) => {
           const speakers = sessionSpeakers.get(sessionId) ?? new Set();
           sessionSpeakers.set(sessionId, speakers.add(target.senderId ?? ''));
+          handedOverSessions.delete(sessionId);
           // A goal goes on in turns of dsh's own; this line is all a person said about it.
           if (!create) return;
           const run = activeRuns.list(target.scope).find((candidate) => candidate.sessionId?.() === sessionId);
