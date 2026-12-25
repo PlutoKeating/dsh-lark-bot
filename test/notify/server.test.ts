@@ -114,6 +114,30 @@ describe('NotifyServer', () => {
     );
   });
 
+  it('routes a subagent message to the chat of the conversation it works for', async () => {
+    const directory = new ScopeDirectory(':memory:');
+    directory.register('chat-a', 'oc_group', undefined);
+    const send = vi.fn().mockResolvedValue(undefined);
+    const server = new NotifyServer({
+      token: 'test-token',
+      rootSessionId: (sessionId) => (sessionId === 'child' ? 'root' : sessionId),
+      resolve: (message) => resolveNotifyDestination(message, directory, {
+        scopeForSession: (sessionId) => (sessionId === 'root' ? 'chat-a' : undefined),
+      }),
+      send,
+    });
+    servers.push(server);
+    await server.start();
+
+    const response = await fetch(server.url!, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'test-token', sessionId: 'child', text: 'task done' }),
+    });
+    expect(response.status).toBe(200);
+    expect(send).toHaveBeenCalledWith({ chatId: 'oc_group', threadId: undefined }, { text: 'task done' });
+  });
+
   it('fails closed instead of guessing a chat when the session is unknown', async () => {
     const directory = new ScopeDirectory(':memory:');
     directory.register('chat-a', 'oc_group', undefined);

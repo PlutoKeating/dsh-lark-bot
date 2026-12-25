@@ -94,7 +94,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    - **协议扩展**：受管 profile 用 `dsh-lark-bot/sdk-server`（`src/adapters/dsh/sdk-server.ts`）替换官方 SDK server 行。
      它继承官方实现，增加 `lark/steer`、`lark/interrupt`、`lark/permission`、`lark/model`、`lark/pause-goal` 等请求和 `lark.assistant-stream` 通知
      （`src/adapters/dsh/sdk-extension.ts`）。
-   - **子代理与后续轮次**：子代理 session 由 `rootSessionId` 映射到所属会话，其审批和提问回到同一聊天。dsh 在后台
+   - **子代理与后续轮次**：子代理 session 由 `rootSessionId` 映射到所属会话，其审批、提问和通知回到同一聊天。dsh 在后台
      任务完成后自行开始的轮次经 `onFollowUp` 展示。
    - **受管 profile**：`src/adapters/dsh/managed-profile.ts` 描述并生成 `dsh-lark-sdk` 与 `dsh-lark-safe-sdk`，
      每次启动 SDK 进程前核对。组件全部来自已安装的 dsh，只链接本包，不运行包管理器；内容与预期不一致时重写。用户 profile
