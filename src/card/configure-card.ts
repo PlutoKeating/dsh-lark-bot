@@ -2,10 +2,12 @@ import type { AgentCommand } from '../commands/catalog.js';
 import { redactSecrets } from '../config/security.js';
 import { localizedCard, type CardLocale } from './i18n.js';
 import { body, button, clip, header, inlineCode, md } from './kit.js';
+import { projectName, reminderLine, type TaskContext } from './task-context.js';
 
 export interface ConfigureCardInput {
   id: string;
   scope: string;
+  task: TaskContext;
   /** What the change is for, in the agent's words. */
   description: string;
   commands: readonly AgentCommand[];
@@ -26,9 +28,10 @@ export function renderConfigureCard(input: ConfigureCardInput): object {
     const t = (zh: string, en: string): string => locale === 'zh_cn' ? zh : en;
     const description = clip(redactSecrets(input.description), 500);
     return {
-      summary: `${t('Agent 想改设置', 'The agent wants to change settings')} · ${clip(description, 60)}`,
-      header: header(t('Agent 想改设置', 'Change these settings?'), 'orange'),
+      summary: `${projectName(input.task)} · ${t('Agent 想改设置', 'The agent wants to change settings')} · ${clip(description, 60)}`,
+      header: header(t('Agent 想改设置', 'Change these settings?'), 'orange', projectName(input.task)),
       body: body(
+        ...reminderLine(input.task, locale),
         md([description, ...input.commands.map((command) => commandLine(command, locale))].join('\n')),
         ...(input.commands.some(({ line }) => BYPASS.test(line))
           ? [md(t(

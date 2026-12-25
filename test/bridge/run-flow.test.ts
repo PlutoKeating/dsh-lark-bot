@@ -5,7 +5,9 @@ import type {
   AgentAvailability,
   AgentEvent,
   AgentRun,
+  AgentRunOptions,
 } from '../../src/adapters/types.js';
+import { taskOf } from '../../src/bot/running-tasks.js';
 import { ActiveRuns } from '../../src/bot/active-runs.js';
 import { ApprovalRegistry } from '../../src/bot/approvals.js';
 import type { PermissionPolicyStore } from '../../src/bot/permission-policy-store.js';
@@ -15,7 +17,7 @@ import {
   IdleWatchdog,
   approvalHandlerFor,
   questionHandlerFor,
-  runAgentBatch,
+  presentFollowUp, runAgentBatch,
 } from '../../src/bridge/run-flow.js';
 import type { StreamingChannel } from '../../src/bridge/types.js';
 import { SessionStore } from '../../src/session/store.js';
@@ -1102,13 +1104,7 @@ describe('runAgentBatch', () => {
         };
       },
     };
-    const manager = {
-      ensure: vi.fn().mockResolvedValue({
-        cwd: '/tmp/worktrees/chat-a',
-        created: true,
-        branch: 'dsh-lark/chat-a-1',
-      }),
-    };
+    const sessionDirectory = vi.fn(async () => '/tmp/worktrees/chat-a');
 
     await runAgentBatch({
       scope: 'chat-a',
@@ -1117,13 +1113,13 @@ describe('runAgentBatch', () => {
       adapter,
       sessions: new SessionStore(':memory:'),
       workspaces: new WorkspaceStore(':memory:'),
-      workspaceManager: manager as never,
+      sessionDirectory,
       activeRuns: new ActiveRuns(),
       channel: makeChannel().channel,
       defaultWorkspace: '/tmp/project',
     });
 
-    expect(manager.ensure).toHaveBeenCalledWith('chat-a', '/tmp/project');
+    expect(sessionDirectory).toHaveBeenCalledWith('chat-a', '/tmp/project');
     expect(observedCwd).toBe('/tmp/worktrees/chat-a');
   });
 
@@ -1270,7 +1266,7 @@ describe('runAgentBatch', () => {
       checkAvailability: async () => ({ ok: true, error: undefined, version: 'test' }),
       run,
     } as unknown as AgentAdapter;
-    activeRuns.set('chat-a', { runId: 'run-0', stop: vi.fn() });
+    activeRuns.set('chat-a', { runId: 'run-0', workspaceCwd: '/tmp/project', stop: vi.fn() });
 
     const fake = makeChannel();
     const outcome = runAgentBatch({
@@ -1379,6 +1375,84 @@ describe('runAgentBatch', () => {
 
 });
 
+describe('what a card says about its run', () => {
+  it('quotes the request and explains a dsh question with what the agent wrote before it', async () => {
+    const questions = new QuestionRegistry();
+    const fake = makeChannel();
+    const cards: string[] = [];
+    const channel = {
+      ...fake.channel,
+      sendCard: async (_chatId: string, card: object) => {
+        cards.push(JSON.stringify(card));
+        const id = /"id":"(question-[^"]+)"/u.exec(cards.at(-1)!)?.[1];
+        if (id) queueMicrotask(() => { questions.resolve('chat-a', id, '留着'); });
+        return `card-${cards.length}`;
+      },
+    };
+    const adapter = {
+      id: 'dsh', displayName: 'DeepSeek Harness', isAvailable: async () => true,
+      checkAvailability: async () => ({ ok: true, error: undefined, version: 'test' }),
+      run: (options: AgentRunOptions) => ({
+        runId: options.runId,
+        events: (async function* () {
+          yield { type: 'system', sessionId: 's1', cwd: '/work/shop', model: 'm' };
+          yield { type: 'text', delta: '旧接口还有三个调用方。' };
+          yield { type: 'tool_use', id: 't1', name: 'ask', input: {} };
+          await options.onUserQuestion!({
+            requestId: 'r1', sessionId: 's1', signal: new AbortController().signal,
+            questions: [{ id: 'q1', question: '旧接口删掉吗？', options: [], multiSelect: false }],
+          });
+          yield { type: 'done', sessionId: 's1', terminationReason: 'normal' };
+        })(),
+        stop: vi.fn(),
+        waitForExit: async () => true,
+      }),
+    } as unknown as AgentAdapter;
+    await runAgentBatch({
+      scope: 'chat-a', chatId: 'chat-a', messages: ['清理支付模块'], adapter, questions,
+      sessions: new SessionStore(':memory:'), workspaces: new WorkspaceStore(':memory:'), activeRuns: new ActiveRuns(),
+      channel, defaultWorkspace: '/work/shop',
+    });
+    const card = cards.find((content) => content.includes('question-submit'));
+    for (const shown of ['shop', '清理支付模块', '旧接口还有三个调用方。', '旧接口删掉吗？']) expect(card).toContain(shown);
+  });
+});
+
+describe('what a turn dsh starts by itself is about', () => {
+  it('keeps the request and its later additions, and drops what the agent said before them', async () => {
+    const activeRuns = new ActiveRuns();
+    const seen: Array<ReturnType<typeof taskOf>> = [];
+    const look = () => { seen.push(taskOf(activeRuns.list('chat-a')[0]!)); };
+    const runOf = (runId: string, steps: () => AsyncGenerator<unknown>) => ({
+      runId, events: steps(), stop: vi.fn(), waitForExit: async () => true,
+    });
+    const adapter = {
+      id: 'dsh', displayName: 'DeepSeek Harness', isAvailable: async () => true,
+      checkAvailability: async () => ({ ok: true, error: undefined, version: 'test' }),
+      run: ({ runId }: AgentRunOptions) => runOf(runId, async function* () {
+        yield { type: 'system', sessionId: 's1', cwd: '/w', model: 'm' };
+        activeRuns.list('chat-a')[0]!.doing = '修登录页';
+        yield { type: 'steered', text: '改导出' };
+        yield { type: 'done', sessionId: 's1', terminationReason: 'normal' };
+      }),
+    } as unknown as AgentAdapter;
+    const input = {
+      scope: 'chat-a', chatId: 'chat-a', messages: ['修登录页'], adapter, activeRuns,
+      sessions: new SessionStore(':memory:'), workspaces: new WorkspaceStore(':memory:'),
+      channel: makeChannel().channel, defaultWorkspace: '/w',
+    };
+    await runAgentBatch(input);
+    await presentFollowUp({ ...input, messages: [] }, {
+      run: runOf('follow-up', async function* () {
+        look();
+        yield { type: 'done', sessionId: 's1', terminationReason: 'normal' };
+      }) as unknown as AgentRun,
+      sessionId: 's1', workspaceCwd: '/w',
+    });
+    expect(seen).toEqual([{ cwd: '/w', request: '修登录页', addition: '改导出' }]);
+  });
+});
+
 describe('approvalHandlerFor', () => {
   it('auto-allows or rejects without a card according to the persisted scope policy', async () => {
     const sendCard = vi.fn();
@@ -1387,17 +1461,19 @@ describe('approvalHandlerFor', () => {
       id: 'call-1', sessionId: 's1', toolName: 'bash', reason: 'test', options: [],
     };
     const allow = approvalHandlerFor({
+      task: () => ({ cwd: '/work/shop' }),
       approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard, sendMarkdown }, chatId: 'chat-a', scope: 'chat-a',
       permissionPolicies: { get: () => 'allow' } as unknown as PermissionPolicyStore,
     });
     await expect(allow(request)).resolves.toBe('allowed-once');
     const deny = approvalHandlerFor({
+      task: () => ({ cwd: '/work/shop' }),
       approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard, sendMarkdown }, chatId: 'chat-a', scope: 'chat-a',
       permissionPolicies: { get: () => 'deny' } as unknown as PermissionPolicyStore,
     });
     await expect(deny(request)).resolves.toBe('rejected');
     expect(sendCard).not.toHaveBeenCalled();
-    expect(sendMarkdown).toHaveBeenCalledWith('chat-a', expect.stringContaining('deny'), undefined);
+    expect(sendMarkdown).toHaveBeenCalledWith('chat-a', expect.stringMatching(/shop[\s\S]*没有执行/u), undefined);
   });
 
   it('renders an approval card and resolves through the registry', async () => {
@@ -1406,6 +1482,7 @@ describe('approvalHandlerFor', () => {
     const cancelReminder = vi.fn();
     const onApprovalWaiting = vi.fn(() => cancelReminder);
     const handler = approvalHandlerFor({
+      task: () => ({ cwd: '/work/shop' }),
       approvals,
       channel: { ...channelStubs(), sendCard },
       chatId: 'chat-a',
@@ -1428,7 +1505,7 @@ describe('approvalHandlerFor', () => {
     expect(id).toBeTruthy();
     expect(approvals.resolve('chat-a', id!, 'allowed-once')).toBe(true);
     await expect(outcome).resolves.toBe('allowed-once');
-    expect(onApprovalWaiting).toHaveBeenCalledWith('chat-a', 'bash');
+    expect(onApprovalWaiting).toHaveBeenCalledWith('chat-a', 'bash', { cwd: '/work/shop' });
     expect(cancelReminder).toHaveBeenCalledOnce();
   });
 
@@ -1440,12 +1517,14 @@ describe('approvalHandlerFor', () => {
       return undefined;
     });
     const first = approvalHandlerFor({
+      task: () => ({ cwd: '/work/shop' }),
       approvals, channel: { ...channelStubs(), sendCard }, chatId: 'chat-a', scope: 'chat-a', ownerSessionId: 'run-a',
     })({
       id: 'same-call', sessionId: 's-a', toolName: 'bash', reason: 'A',
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
     });
     const second = approvalHandlerFor({
+      task: () => ({ cwd: '/work/shop' }),
       approvals, channel: { ...channelStubs(), sendCard }, chatId: 'chat-a', scope: 'chat-a', ownerSessionId: 'run-b',
     })({
       id: 'same-call', sessionId: 's-b', toolName: 'bash', reason: 'B',
@@ -1463,6 +1542,7 @@ describe('approvalHandlerFor', () => {
 
   it('fails closed when no registry or card channel exists', async () => {
     const handler = approvalHandlerFor({
+      task: () => ({ cwd: '/work/shop' }),
       approvals: undefined,
       channel: { ...channelStubs(),},
       chatId: 'chat-a',
@@ -1492,7 +1572,7 @@ describe('questionHandlerFor', () => {
       sendOptions: { replyTo: 'om-source', threadId: 'thread-a' },
     });
 
-    const answer = handler({ id: '', kind: 'text', question: 'Why?' });
+    const answer = handler({ id: '', task: { cwd: '/work/shop' }, kind: 'text', question: 'Why?' });
     await vi.waitFor(() => {
       expect(questions.pendingForMessage('question-card-message')).toBeDefined();
     });
@@ -1518,7 +1598,7 @@ describe('questionHandlerFor', () => {
       scope: 'chat-a',
     });
 
-    await expect(handler({ id: '', kind: 'text', question: 'Why?' })).resolves.toBeUndefined();
+    await expect(handler({ id: '', task: { cwd: '/work/shop' }, kind: 'text', question: 'Why?' })).resolves.toBeUndefined();
     expect(questions.pendingForMessage('other-card')?.id).toBe(other.id);
     questions.resolve('chat-a', other.id, 'answer');
     await expect(other.promise).resolves.toBe('answer');

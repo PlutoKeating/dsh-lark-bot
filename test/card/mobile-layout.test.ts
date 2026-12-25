@@ -12,6 +12,7 @@ import { renderPlanApprovalCard } from '../../src/card/plan-approval-card.js';
 import { renderProcessCard } from '../../src/card/process-card.js';
 import { renderQuestionCard } from '../../src/card/question-card.js';
 import { renderSecretCard } from '../../src/card/secret-card.js';
+import { renderProjectChoiceCard, renderProjectOpenedCard, renderProjectWelcomeCard } from '../../src/card/project-card.js';
 import { renderStatusCard } from '../../src/card/status-card.js';
 import { renderUpdateCard } from '../../src/card/update-card.js';
 
@@ -25,32 +26,38 @@ const provider = (id: string, models: number) => ({
 });
 const options = (count: number) => Array.from({ length: count }, (_, index) => ({ label: `o${index}`, value: `o${index}` }));
 
+const task = { cwd: '/work/shop', doing: 'd', request: 'r', lastSaid: 's' };
+const project = { chatId: 'oc_project', name: 'shop', cwd: '/work/shop', members: ['ou_owner'], lastOpened: 1 };
 const cards: Record<string, object> = {
+  'project opened': renderProjectOpenedCard(project, 'https://example.test', 'ou_other'),
+  'project opened, bot kept out': renderProjectOpenedCard(project, 'https://example.test', 'ou_admin', 'oc_scope'),
+  'project welcome': renderProjectWelcomeCard(project, { noAt: false, complete: false, url: 'https://example.test' }),
+  'project choice': renderProjectChoiceCard('shop', [project, { name: 'shop', cwd: '/old/shop' }], 'oc'),
   ...Object.fromEntries(CONSOLE_PAGES.flatMap((page) => [0, 2].map((running) => [`console ${page} ${running}`, renderConsoleCard({
     page, scope: 'oc', group: true, cwd: '/home/me/app', model: 'p/m', running,
     permission: { current: 'allow', inherits: false, global: 'ask' }, busyMode: 'steer', executionMode: 'balanced',
     density: 'standard', notifications: 'off', language: 'zh', isolation: 'topic', concurrency: 6, timeoutMinutes: 5,
-    workspaces: [{ name: 'web', cwd: '/web' }], roles: [{ id: 'r', name: 'R' }], role: 'R',
+    projects: [{ name: 'web', cwd: '/web' }], roles: [{ id: 'r', name: 'R' }], role: 'R',
   })]))),
   process: renderProcessCard({
     steps: [{ id: '1', name: 'bash', input: { command: 'pnpm test' }, status: 'running' }],
     phase: 'tool', outcome: 'running', startedAtMs: 0, lastActivityMs: 0, preview: 'text', scope: 's', runId: 'r',
   }, { density: 'standard', now: 90_000 }),
   approval: renderApprovalCard({
-    id: 'a', toolName: 'bash', reason: undefined, toolInput: { command: 'ls', run_in_background: true }, actionScope: 'oc',
+    task, id: 'a', toolName: 'bash', reason: undefined, toolInput: { command: 'ls', run_in_background: true }, actionScope: 'oc',
     options: [{ optionId: 'y', name: 'y', kind: 'allow_once' }, { optionId: 'n', name: 'n', kind: 'reject_once' }],
   }),
   ...Object.fromEntries((['single', 'multi', 'text'] as const).flatMap((kind) => [2, 9].map((count) => [
     `question ${kind} ${count}`,
-    renderQuestionCard({ id: 'q', kind, question: 'Which?', options: options(count).map(({ label }) => label) }),
+    renderQuestionCard({ task, id: 'q', kind, question: 'Which?', options: options(count).map(({ label }) => label) }),
   ]))),
   configure: renderConfigureCard({
-    id: 'c', scope: 'oc', description: 'why', commands: [agentCommand('/permission bypass')!, agentCommand('/mode deep')!],
+    task, id: 'c', scope: 'oc', description: 'why', commands: [agentCommand('/permission bypass')!, agentCommand('/mode deep')!],
   }),
-  plan: renderPlanApprovalCard({ id: 'p', actionScope: 'oc' }),
+  plan: renderPlanApprovalCard({ task, summary: 's', id: 'p', actionScope: 'oc' }),
   mode: renderExecutionModeCard({ scope: 'oc', actorId: 'ou', current: 'deep' }),
   update: renderUpdateCard({ scope: 'oc', actorId: 'ou', offerId: 'o', current: '1.0.0', latest: '1.1.0' }),
-  secret: renderSecretCard({ id: 's', scope: 'oc', ownerId: 'ou', target: 'dsh-credential', reference: 'K', purpose: 'p', createdAt: 1 }),
+  secret: renderSecretCard({ id: 's', scope: 'oc', ownerId: 'ou', target: 'dsh-credential', reference: 'K', purpose: 'p', createdAt: 1 }, task),
   hub: renderConfigHubCard({ providers: [provider('a', 9), provider('b', 1)], defaultSelection: undefined, currentModel: 'm', currentSelection: 'a/model-1' }),
   ...Object.fromEntries([3, 9].map((count) => [`wizard ${count}`, renderWizardOptionsCard({ flow: 'f', step: 0, question: '?', options: options(count) })])),
   'wizard text': renderWizardTextStepCard({ flow: 'f', step: 1, question: '?', hint: 'h', problem: 'bad' }),

@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { ApprovalOutcome, ApprovalRequest } from '../adapters/types.js';
+import type { RunningTasks } from '../bot/running-tasks.js';
+import type { TaskContext } from '../card/task-context.js';
 import type { ApprovalRegistry } from '../bot/approvals.js';
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
+import { deniedNotice } from '../card/denied-notice.js';
 import { renderApprovalCard } from '../card/approval-card.js';
 import { approvalSettledText, settleCard } from '../card/settled-card.js';
-import { bilingualMarkdown } from '../card/i18n.js';
 import { log } from '../core/logger.js';
 import type { SessionStore } from '../session/store.js';
 import type { PermissionPolicy, PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import {
   permissionPolicyDenial,
-  policyDenialText,
   toolApprovalDenial,
   type PolicyDenial,
 } from '../policy/tool-policy.js';
@@ -41,8 +42,9 @@ export interface ApprovalHandlerDeps {
   sessions: SessionStore;
   scopeDirectory: ScopeDirectory;
   approvals: ApprovalRegistry;
+  tasks: Pick<RunningTasks, 'of'>;
   permissionPolicies?: PermissionPolicyStore;
-  onApprovalWaiting?: (scope: string, toolName: string) => () => void;
+  onApprovalWaiting?: (scope: string, toolName: string, task: TaskContext) => () => void;
   channel: {
     sendCard(chatId: string, card: object, options?: SendOptions): Promise<string | undefined>;
     sendMarkdown(chatId: string, markdown: string, options?: SendOptions): Promise<void>;
@@ -68,8 +70,8 @@ export function buildApprovalHandler(
           : {}),
       };
     }
-    // These follow the policy themselves, command by command.
-    if (payload.toolName === 'lark_settings' || payload.toolName === 'lark_configure') {
+    // The first two follow the policy themselves, command by command; a new task takes it along.
+    if (['lark_settings', 'lark_configure', 'lark_start_task'].includes(payload.toolName)) {
       return { ok: true, outcome: 'allowed-once' };
     }
     if (policy === 'allow' || policy === 'bypass') return { ok: true, outcome: 'allowed-once' };
@@ -81,10 +83,7 @@ export function buildApprovalHandler(
       try {
         await deps.channel.sendMarkdown(
           destination.chatId,
-          bilingualMarkdown(
-            `⛔ **权限策略拒绝**\n\n\`\`\`text\n${policyDenialText(denial)}\n\`\`\``,
-            `⛔ **Permission policy denial**\n\n\`\`\`text\n${policyDenialText(denial)}\n\`\`\``,
-          ),
+          deniedNotice(deps.tasks.of(payload.sessionId), payload.toolName, payload.toolInput),
           options,
         );
       } catch (error) {
@@ -108,6 +107,7 @@ export function buildApprovalHandler(
         { optionId: 'reject-once', name: '拒绝', kind: 'reject_once' },
       ],
     };
+    const task = deps.tasks.of(payload.sessionId);
     if (signal?.aborted) return { ok: false, error: 'approval cancelled' };
     const promise = deps.approvals.register(scope, request, payload.sessionId);
     let cardMessageId: string | undefined;
@@ -123,11 +123,12 @@ export function buildApprovalHandler(
         destination.chatId,
         renderApprovalCard({
           ...request,
+          task,
           actionScope: scope,
         }),
         options,
       );
-      const cancelReminder = deps.onApprovalWaiting?.(scope, payload.toolName);
+      const cancelReminder = deps.onApprovalWaiting?.(scope, payload.toolName, task);
       let outcome: ApprovalOutcome;
       try {
         outcome = await promise;

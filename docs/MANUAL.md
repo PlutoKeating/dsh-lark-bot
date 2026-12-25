@@ -92,9 +92,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | --- | --- |
 | `/menu` | 打开控制台卡片（直接发「菜单」也可以） |
 | `/new` `/reset` `/clear` | 开始新会话 |
-| `/newg` | `<群名>` — 新建群聊并开始独立会话 |
-| `/cd` | `<path>` — 切换到该目录的独立会话 |
-| `/ws` | `list\|save <name>\|use <name>\|remove <name>` — 管理工作空间 |
+| `/open` `/cd` | `[<项目名或目录>]` — 打开项目：进入它的群，没有就建一个 |
 | `/status` | 看一眼当前状态：在忙什么、项目目录、模型、上下文用量 |
 | `/jobs` | `[show <消息ID>\|retry <消息ID>]` — 对账并重试任务 |
 | `/version` | 查看当前与最新版本 |
@@ -153,9 +151,9 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 ### 控制台与机器人菜单
 
 发送 `菜单`、`控制台`、`设置`（或 `menu` / `console` / `settings`）或 `/menu` 打开控制台卡片。机器人被拉进
-群时会自动发一张。首页只放最常用的：有任务时的「停止任务」、「新会话」、「切换项目」、「切换模型」，其余在「更多」
+群时会自动发一张。首页只放最常用的：有任务时的「停止任务」、「新会话」、「打开项目」、「切换模型」，其余在「更多」
 下拉框里（权限、设置、会话与归档、角色、状态、任务记录、更新与诊断）。所有卡片一行只有一个按钮，方便手机单手点按。
-`/menu <页名>` 可直达某一页（`home|permission|settings|workspace|session|role|maintenance`）。每个按钮和下拉框都等于
+`/menu <页名>` 可直达某一页（`home|permission|settings|projects|session|role|maintenance`）。每个按钮和下拉框都等于
 执行一条普通命令，权限检查与直接发命令一致；「全部放行」会先弹确认。选项改完后卡片原地更新，结果用顶部提示显示。
 
 **`/` 面板**：在飞书输入框输入 `/` 会列出 bot 的全部命令，可继续输入来筛选。列表直接取自命令清单，bot 每次启动时自动
@@ -329,26 +327,32 @@ npx dsh-lark-bot@latest bot remove reviewer
   当前群的群主 / 群管理员；策略 0600 持久化，`/replies` 查看当前值。
 - agent 侧工具 `lark_send_file`：SDK runtime 与 dsh 宿主自动装配；参数 `path` 与可选
   `file_name`。文件总是发回当前 native session 对应的原聊天 / 话题，不能指定其他目标。bridge
-  仅允许当前 workspace、当前 scope 的实际执行 worktree、当前 scope 归档目录与实例日志目录；
+  仅允许当前 workspace、当前会话的实际执行目录、当前 scope 归档目录与实例日志目录；
   校验 realpath、拒绝目录 / symlink 越界与不安全文件名，默认单文件上限 20 MiB。
+- 找你的消息都能单独看懂：审批、提问、计划、改设置、填密钥的卡片，以及做完、出错、等待审批的提醒，都写明是哪个项目、
+  在做什么、要你决定什么。项目和你的原话由机器人填，原因和摘要由 agent 写，缺了工具不会发出。
 - agent 侧工具 `lark_ask_user`（问答卡）：agent 需要你拍板、确认或补充信息时，向当前会话弹单选 / 多选 /
-  自由文本问答卡并等待。可以提交卡片，也可以直接打字作答（不必引用卡片，选项外的补充也接受）；同时有多张
+  自由文本问答卡并等待。卡上写明项目、正在做的事和为什么要问。可以提交卡片，也可以直接打字作答（不必引用卡片，选项外的补充也接受）；同时有多张
   问答卡时，直接打字回答最新一张，引用某张卡回复则精确回答那一张。等待期间暂停所属任务的空闲超时。
   dsh 自带的提问也走同样的卡片。与 `/ask`（你主动发结构化问题）方向相反。
 - agent 侧工具 `lark_settings` 与 `lark_configure`（agent 自己改设置）：前者读取当前会话与全局的全部设置、可选的模型 /
-  角色 / 工作空间和命令用法；后者按顺序执行一条或多条上表命令，除 `/stop`、`/ask` 外都可用。你直接说要改什么即可，
+  角色 / 项目和命令用法；后者按顺序执行一条或多条上表命令，除 `/stop`、`/ask` 外都可用。你直接说要改什么即可，
   agent 判断任务需要时也会主动提出。
   - 是否先问你，由会话的权限策略决定：`ask` 每次修改都发「Agent 想改设置」卡片，点「同意」或「不同意」；`allow`
     直接改，但 `/permission`、`/invite`、`/providers`、`/key`、`/secret`、`/channels` 的修改仍要你同意；`bypass`
     一律直接执行；`deny` 一律拒绝。查看类命令都不需要同意。
   - 仅管理员可用的命令仍然只认管理员：点了同意就看点的人；自动执行时看这一轮里说过话的所有人，有一个不是管理员就不执行。
-  - 模型从任务的下一步起更换；权限、空闲超时立即生效；任务强度和角色在本轮剩余部分生效。`/new`、`/cd`、`/ws use`
+  - 模型从任务的下一步起更换；权限、空闲超时立即生效；任务强度和角色在本轮剩余部分生效。`/new`
     等本轮结束再执行，排在它们后面的命令一起等；中途停止任务则不再执行。
   - `/key set` 与 `/secret set` 只会弹出安全表单，值由你填写，agent 看不到。
+- agent 侧工具 `lark_start_task`（另开一件事）：在群里说「另开一个，查一下登录报错」，或在私聊里说「让 shop 查一下登录报错」，
+  agent 就在那个项目的群里新开一个话题并 @ 你，由另一个会话去做，进展和结果都留在话题里，当前会话照常继续。
+  同一个群里新开的话题沿用发起会话的权限策略；派到别的群时，取发起会话和目标群中更严的一个。
+  你要在目标群里，机器人也要能在那个群工作，否则不会派出。派出去的任务自己不能再往外派，除非你在那个话题里又说了话。
 - 继承 dsh 插件：agent 运行在自动生成的 `dsh-lark-sdk` profile。你在其他 dsh profile（例如 `web`）安装的插件、对它们的
   配置，以及 `mcp-manager` 里的 MCP 服务器都会带进来；安装、升级、卸载或改配置后，下一条消息起生效。
   `dsh-lark-bot doctor` 的 `plugin:` 行列出每个插件是否载入，没载入时附 dsh 给出的原因。安全模式不带这些插件。
-- agent 侧工具 `lark_request_plan_approval`（计划门禁）：较大或高风险动作前先发完整计划，再等待批准、
+- agent 侧工具 `lark_request_plan_approval`（计划门禁）：较大或高风险动作前先发完整计划，再用一张带项目和计划摘要的卡片等待批准、
   「开始做，这轮不再问」或修改意见。直接打字同样有效：「可以」「批准」「同意」「好」「开始」「执行」「ok」「yes」等
   算批准，其他文字算修改意见。门禁没有固定截止时间，停止任务时一并取消。
 
@@ -419,7 +423,6 @@ npx dsh-lark-bot@latest guardian uninstall
 | `queue` | 作为新任务并行或排队 |
 | `interrupt` | 停止当前任务，再处理这条消息 |
 
-切换到其他工作区后发的消息不会插入原工作区的任务。
 任务在消息插入前就结束时，这条消息作为新任务执行。
 
 你的消息上会出现表情回执：`OneSecond` 等待，`Typing` 处理中（结束后移除），`Get` 已读入当前任务。
@@ -438,14 +441,34 @@ npx dsh-lark-bot@latest guardian uninstall
 - `date`、`id`、`pwd`、`uname`、`whoami` 与仓库内只读 Git 命令无需计划和审批；读取文件内容、枚举路径、外部
   路径、串联、重定向和未知参数都按高风险处理。
 
+### 项目群
+
+- 发 `/open <项目名或目录>`，或在控制台点「打开项目」。项目还没有群时，机器人建一个以项目命名的群并把你拉进去；已有群时
+  直接给出入口。直接说「打开 shop」也可以，agent 会替你执行。
+- 能认的写法：用过的项目名、完整路径、`~/` 开头的路径，以及和用过的项目放在同一层的文件夹名。多个目录同名时让你选。
+- 一个群永久对应一个项目。换项目就换一个群，原来的任务继续跑。群解散后再次打开会建新群。
+- 群里直接说话，不用 @。只有 @ 了别人而没 @ 机器人的消息会被忽略。群主聊天是一个会话，每个话题是另一个独立会话。
+- 旧版本创建的应用缺少读取群消息的权限：项目群第一条消息里有「开启免 @」按钮，在打开的页面里确认即可，马上生效。
+  没开之前在群里 @ 机器人也能用。
+- 设置了群白名单时，只有管理员能打开新项目，新群会自动加入白名单。
+- 不属于任何项目的群仍要 @ 机器人。以前在私聊或群里用 `/cd` 选过的目录和会话保留，继续在原处使用。
+
+### 私聊里的总台
+
+- 在和机器人的私聊里发「菜单」，看到的是你参与的所有项目：等你处理的排最前，然后是进行中、出错和做完的，点一行进入那个群。
+  没有动静的项目不列出，从「打开项目」进。做完或出错的结果保留 12 小时，重启机器人后清空。
+- 状态变化时卡片原地更新。再发一次「菜单」，新卡出现在最下面，旧卡撤回。
+- 你参与的项目，指你打开的，或你在群里说过话的。
+- 项目群里有审批、计划或提问等你处理时，这个群会临时置顶，处理完落回。旧应用用「开启免 @」一并补上这项权限。
+
 ### 会话与工作区
 - 私聊始终独立；群聊默认按话题隔离 scope。管理员可用 `/isolation group|topic|member` 改为
   整群共享、话题独立或成员独立；切换只影响后续消息路由，旧 scope 数据与已经发出的停止 / 审批 /
   问答卡继续绑定原 scope，`/stop` 也覆盖操作者可达的旧 scope。成员任务卡显示入队时固化的 owner。
   注意：成员模式只隔离 agent 上下文，不隐藏共享群里的输入、进度卡或回复；这些内容仍对群成员可见。
 - 每个 scope + workspace 默认保存最近 40 条对话（`/retention` 调整，`DSH_LARK_RETENTION_MSGS` 配置默认值）。
-- `sessions.json` 按 `scope + workspace cwd` 保存独立 native session、transcript 与指标；`/cd` / `/ws use`
-  会中断原工作区仍在运行的任务，但不删除数据，切回会续接。`/new` / `/reset` 只清空当前工作区。
+- `sessions.json` 按 `scope + workspace cwd` 保存独立 native session、transcript 与指标。
+  `/new` / `/reset` 只清空当前会话。
 - 同一 scope 默认允许 2 个任务并行（`/concurrency` 或 `DSH_LARK_SCOPE_CONCURRENCY` 调整，
   1 为严格串行）；并行任务各用独立 dsh session。卡片「停止」只终止对应任务，`/stop` 终止当前 scope 内全部
   任务，不影响其他群。同一工作区的后续消息默认插话，因此并行主要出现在 `queue` 模式。
@@ -461,7 +484,7 @@ npx dsh-lark-bot@latest guardian uninstall
   不含消息正文/transcript/凭据，并再次脱敏已知敏感值与主目录。群文件对成员可见，优先私聊使用。
 - 普通 agent 消息先原子写入 `jobs.json` 再排队。重启自动恢复 queued；running 转为 interrupted，
   保留最后阶段但不自动重复可能已有副作用的工具。`/jobs show` 对账后可用 `/jobs retry` 显式重跑；
-  重连提示显示当前 workspace 的账本统计，`/status` 显示排队条数。仅已被 bridge 接收并成功落盘的事件受此保证，
+  中断通知写明项目和你的原话，发「继续」接着做；`/status` 显示排队条数。仅已被 bridge 接收并成功落盘的事件受此保证，
   WebSocket 断开期间平台未投递的事件无法恢复。执行前 running receipt 落盘失败时不会启动任务，
   并明确落 failed 或保留 queued；中断通知持久化并在投递失败后跨启动重试。
 - 超出保留窗口的消息自动归档到 `~/.dsh-lark/profiles/<profile>/archives/`：每条归档同时写
@@ -471,9 +494,8 @@ npx dsh-lark-bot@latest guardian uninstall
   `ScopeDirectory` 已登记会话。归档来源仍只从当前 scope + workspace 选择，避免跨会话读取。
 - 保留策略：每个 scope + workspace 最多保留 `DSH_LARK_ARCHIVE_MAX`（默认 50）条归档、超过
   `DSH_LARK_ARCHIVE_MAX_AGE_DAYS`（默认 90 天）的归档会被自动清理，`/archive clean` 只清当前 workspace。
-- 工作目录是 Git 仓库时，按 scope + 项目路径自动创建独立 git worktree，避免多项目互相污染。
-- 非 Git 目录直接使用指定目录。
-- 项目根目录有 `AGENTS.md` 时，会注入到 worktree。
+- 同一项目的所有会话都直接在项目目录里工作，改动马上能在本机看到。需要隔离时直接告诉 agent「单独开一个 worktree 做」。
+  v0.23 及以前自动建的 worktree 仍归原来的会话使用，里面的改动不会丢。
 
 ## 6. 权限 · Permissions
 
@@ -512,7 +534,9 @@ npx dsh-lark-bot@latest guardian uninstall
 | `im:message.reactions:write_only` | 表情回执 | 没有回执 |
 | `application:app_slash_command:read` / `:write` | 注册 `/` 面板 | 没有 `/` 面板 |
 | `application.bot.menu_v6` 事件 | 机器人菜单 | 菜单点击无响应 |
-| `im:message.group_msg` | 群内免 @（`DSH_LARK_GROUP_NO_AT=true`） | 读不到未 @ 的群消息 |
+| `im:datasync.feed_card.time_sensitive:write` | 等你处理的项目群临时置顶；扫码向导会自动申请 | 不置顶 |
+| `im:chat.members:read` | 核对项目群成员，离群的人不再看到该项目；扫码向导会自动申请 | 按已知成员显示 |
+| `im:message.group_msg` | 项目群里不用 @；扫码向导会自动申请，旧应用点项目群里的「开启免 @」补上 | 群里要 @ 机器人 |
 
 在开发者后台修改权限或事件后，需要创建版本并发布才生效。
 
@@ -563,8 +587,7 @@ dsh plugin --profile dsh-lark remove dsh-lark-bot
 | `DSH_LARK_PLAN_GATE` | `strict` | 设 `off` 只关闭计划门禁，逐操作审批仍生效；受管服务需在该环境下 restart |
 | `DSH_LARK_PERMISSION_DEFAULT` | `ask` | 没有单独设置的会话使用的权限策略：`ask` / `allow` / `deny` / `bypass` |
 | `DSH_LARK_REPLY_LANG` | 按租户 | 纯文本消息的初始语言：`zh` / `en` / `bilingual`；`/language` 设置后以其为准 |
-| `DSH_LARK_GROUP_NO_AT` | `false` | 接收已登记群聊里未 @ bot 的消息；需非空用户白名单与 `im:message.group_msg` |
-| `DSH_LARK_GROUP_POLL_MS` | `3000` | 免 @ 群消息的轮询间隔（毫秒，最小 1000） |
+| `DSH_LARK_GROUP_NO_AT` | `false` | 不属于任何项目的群也免 @，只对用户白名单里的人生效；需要 `im:message.group_msg` |
 | `DSH_LARK_ACCESS_DEFAULT_DENY` | `false` | 无白名单时拒绝私聊 |
 | `DSH_LARK_EVENT_FRESHNESS_MS` | `600000` | 过期消息拒绝窗口 |
 | `DSH_LARK_RUN_TIMEOUT_MS` | `300000` | 单次运行空闲超时（持续无活动事件才终止） |

@@ -227,4 +227,14 @@ describe('SessionStore', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('keeps an interrupted request without trimming the transcript or repeating a recorded one', () => {
+    const store = new SessionStore(':memory:');
+    for (let index = 0; index < 60; index += 1) store.recordExchange('c', '/w', [`q${index}`], `a${index}`, { retention: 0 });
+    store.recordUnanswered('c', '/w', 'q59');
+    expect(store.historyFor('c', '/w')).toHaveLength(120);
+    store.recordUnanswered('c', '/w', '被打断的事');
+    expect(store.historyFor('c', '/w')).toHaveLength(121);
+    expect(store.historyFor('c', '/w').at(-1)).toEqual({ role: 'user', content: '被打断的事' });
+  });
 });

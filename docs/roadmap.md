@@ -41,7 +41,7 @@
 
 - **P1 done**：安装 bundle 后 `dsh --profile <name>` 启动，首次扫码绑定，私聊发消息，收到
   `dsh` 返回的流式卡片。
-- **P2 done**：`/ws save/use` 管理命名项目，每个会话绑定独立 git worktree，注入项目级 AGENTS.md；
+- **P2 done**：`/ws save/use` 管理命名项目，每个会话绑定独立 git worktree（v0.24 起改为一个项目一个群、共用项目目录），注入项目级 AGENTS.md；
   SDK 原生 session 续跑。
 - **P3 done（审批部分）**：默认 SDK `approval/request` 与 ACP `session/request_permission` 统一审批卡 + 问答卡；异步任务队列已交付，沙箱调度待办。
 - **P4 done**：已发布 `dsh-lark-bot@0.4.1` 与 `dsh-feishu-bot@0.4.1`，第三方可

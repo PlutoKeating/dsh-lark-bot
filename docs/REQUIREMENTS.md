@@ -42,7 +42,7 @@
 | :--- | :--- |
 | **一键安装部署** | 一行命令 `npx dsh-lark-bot@latest setup --profile <name>` 装进 dsh profile，`dsh --profile <name>` 启动并首次扫码；桥接引擎作为 dsh 标准插件在 dsh 进程内运行 |
 | **飞书原生体验** | 流式卡片、交互按钮、图片 / 文件、文档评论、富文本回复，全程双语 |
-| **完整项目工作区管理** | 多项目隔离、git worktree / 分支、项目级规则注入、上下文持久化、任务调度、沙箱隔离（核心差异化能力） |
+| **完整项目工作区管理** | 一个项目一个群、会话共用项目目录、项目级规则注入、上下文持久化、任务调度、沙箱隔离（核心差异化能力） |
 | **可长期维护** | 工程化目录树、完善文档、CI、AGENTS.md 工作流规范 |
 
 ---
@@ -71,10 +71,9 @@
   任务执行。原消息上用表情回执显示状态。
 - 消息可靠性（issue #28）：普通 agent 消息必须以 messageId 幂等、先原子写 profile 级任务账本再
   进入内存队列；启动自动重放 queued，遗留 running 标记 interrupted 并保留安全 checkpoint，
-  不自动重跑可能已有外部副作用的任务。`/jobs` 按 scope + workspace 对账/显式重试，
-  重连提示显示统计，`/status` 显示排队条数。保证仅覆盖 bridge 已接收并落盘的事件，不宣称恢复平台从未投递的消息。
+  不自动重跑可能已有外部副作用的任务。`/jobs` 按 scope + workspace 对账/显式重试，`/status` 显示排队条数。保证仅覆盖 bridge 已接收并落盘的事件，不宣称恢复平台从未投递的消息。
 - 中断命令：`/new` 只打断并清空当前 workspace 的任务；`/stop` 仍可打断 scope 内任务。
-  `/cd`、`/ws use` 切换前中断旧 workspace 的 active run，但其 native session、transcript、指标与归档保留。
+  换项目是换一个群，不中断任何任务。
 - 会话续跑 `/resume`；`/status` 以可原位刷新的卡片回答用户一眼想知道的事：在忙什么、什么在等他处理、项目目录与
   Git 分支、provider 与模型、上下文已用百分比；排队、非默认权限与角色有才显示。不出现 scope、session ID、run ID 等
   内部标识，这些由 `/doctor` 提供。上游不可得的数据省略，不得估算；pending 只统计当前 workspace 的 session/run，成员 scope 状态卡只允许 owner 刷新。
@@ -90,9 +89,9 @@
   （`DSH_LARK_ARCHIVE_MAX` / `DSH_LARK_ARCHIVE_MAX_AGE_DAYS`）。
 
 ### 4.3 项目工作区管理（workspace，核心差异化）
-- `/cd <path>` 切换工作目录；`/ws save/use/list/remove` 管理命名工作区；同一 scope 按 canonical cwd
-  保存独立 session，A → B → A 会恢复 A 的 native session 与上下文。
-- **git worktree / 分支隔离**：worktree 由 scope + 项目路径共同派生，不同项目互不串改。
+- `/open <项目名或目录>` 是打开项目的唯一入口：一个目录对应一个群，永久绑定；重复打开回到同一个群，群不在了才重建。
+- 项目群内免 @；消息只 @ 了别人时忽略。缺少权限时必须给出一键补权限入口，且 @ 仍然可用。
+- **共用目录**：同一项目的会话都在项目目录里工作；旧版本建过 worktree 的会话留在原 worktree，不丢未合并的改动。
 - **项目级规则注入**：每项目注入 AGENTS.md / dsh preset / cordis.yml。
 - **上下文持久化**：append-only session log，支持 fork / resume / 回放。
 - **自然问答续接**：等待问答卡期间可提交表单、引用卡片回复或直接打字；引用回复按 card messageId、topic 与 member owner 精确路由，单选/多选也接受自由文本补充，答案到达后原 agent turn 自动继续。
@@ -182,7 +181,7 @@
 
 - agent 自动获得 `lark_send_file(path, file_name?)`；目标由当前 native session
   固定为原 chat/thread，不允许模型指定其他会话。
-- bridge 只读取当前 workspace、当前 scope 的实际执行 worktree、当前 scope 归档和实例日志中的
+- bridge 只读取当前 workspace、当前 scope 的实际执行目录、当前 scope 归档和实例日志中的
   realpath 普通文件；runtime cwd 仅解析相对路径，不能扩大允许根。路径包含检查必须统一平台路径
   别名，并从最深已存在祖先解析尚未创建的后代。拒绝 symlink 越界、目录、不安全
   文件名与默认超过 20 MiB 的文件，失败作为结构化工具结果返回。
@@ -339,7 +338,7 @@
 
 1. **飞书通道与 agent 后端解耦**——桥接层复刻 `lark-channel-bridge` 成熟做法，agent 后端通过 adapter 抽象。
 2. **dsh 是唯一后端**，通过官方 SDK client（JSON-RPC）接入。
-3. **工作区管理是核心差异化**——会话绑定 git worktree + 项目规则注入 + 上下文持久化。
+3. **工作区管理是核心差异化**——一个项目一个群 + 项目规则注入 + 上下文持久化。
 4. **只维护一条运行路径**：原生 session、流式、插话与逐操作审批都依赖 SDK；headless 只在守护安全模式下作为回退。
 
 ---

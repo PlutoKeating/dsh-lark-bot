@@ -7,8 +7,8 @@ describe('ActiveRuns', () => {
     const stop1 = vi.fn().mockResolvedValue(undefined);
     const stop2 = vi.fn().mockResolvedValue(undefined);
 
-    runs.set('chat-a', { runId: 'run-1', stop: stop1 });
-    runs.set('chat-a', { runId: 'run-2', stop: stop2 });
+    runs.set('chat-a', { runId: 'run-1', workspaceCwd: '/w', stop: stop1 });
+    runs.set('chat-a', { runId: 'run-2', workspaceCwd: '/w', stop: stop2 });
     expect(runs.count('chat-a')).toBe(2);
     expect(runs.list('chat-a').map((run) => run.runId).sort()).toEqual(['run-1', 'run-2']);
 
@@ -23,8 +23,8 @@ describe('ActiveRuns', () => {
     const stop1 = vi.fn().mockResolvedValue(undefined);
     const stop2 = vi.fn().mockResolvedValue(undefined);
 
-    runs.set('chat-a', { runId: 'run-1', stop: stop1 });
-    runs.set('chat-a', { runId: 'run-2', stop: stop2 });
+    runs.set('chat-a', { runId: 'run-1', workspaceCwd: '/w', stop: stop1 });
+    runs.set('chat-a', { runId: 'run-2', workspaceCwd: '/w', stop: stop2 });
 
     await expect(runs.interruptRun('chat-a', 'run-1')).resolves.toBe(true);
     expect(stop1).toHaveBeenCalledOnce();

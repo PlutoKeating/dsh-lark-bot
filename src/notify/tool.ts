@@ -37,7 +37,7 @@ export function apply(ctx: Context, config: Config = {}) {
         additionalProperties: false,
         required: ['text'],
         properties: {
-          text: { type: 'string', minLength: 1, description: 'The message text to send.' },
+          text: { type: 'string', minLength: 1, description: 'The message text to send. Its reader sees only this message: name the project, what was being done, the result, and what they should do, if anything.' },
           scope: {
             type: 'string',
             description:

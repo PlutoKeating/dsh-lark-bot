@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter } from '../../../src/adapters/types.js';
 import { runDoctor as runDoctorCommand, type DoctorOptions } from '../../../src/cli/commands/doctor.js';
 import { ConfigStore } from '../../../src/config/profile-store.js';
-import { ScopeDirectory } from '../../../src/bridge/scope-directory.js';
+import { WorkspaceStore } from '../../../src/workspace/store.js';
 import { guardianServiceFilePath } from '../../../src/guardian/install.js';
 
 afterEach(() => {
@@ -173,77 +173,30 @@ describe('runDoctor', () => {
     expect(outputChunks.join('')).toContain('upgrade: 上次升级未自动重启');
   });
 
-  it('probes group history access when no-at polling is enabled', async () => {
+  it('reports whether groups are heard without a mention once a project has one', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-group-'));
     process.env.DSH_LARK_HOME = root;
     process.env.DSH_LARK_DSH_COMMAND = 'node';
     process.env.DSH_LARK_UPGRADE_CHECK = '0';
-    process.env.DSH_LARK_GROUP_NO_AT = 'true';
     const store = new ConfigStore(join(root, 'config.json'));
     await store.load();
-    await store.saveProfile('default', {
-      tenant: 'feishu',
-      appId: 'cli_test',
-      appSecret: 'secret',
-      workspace: join(root, 'workspace'),
-      access: { allowedUsers: ['ou_allowed'] },
-    });
-    const scopes = new ScopeDirectory(join(root, 'profiles', 'default', 'scopes.json'));
-    await scopes.load();
-    scopes.register('oc_group', 'oc_group', undefined, 'group');
-    await scopes.flush();
-    const probe = vi.fn().mockResolvedValue({ ok: true });
-    const outputChunks: string[] = [];
-
+    await store.saveProfile('default', { tenant: 'feishu', appId: 'cli_test', appSecret: 'secret', workspace: root });
+    const missingPermissionsFn = vi.fn().mockResolvedValue(['im:message.group_msg']);
+    const report = async (): Promise<string> => {
+      const output: string[] = [];
+      await runDoctor({ version: 'test', output: (text) => output.push(text), missingPermissionsFn });
+      return output.join('');
+    };
     try {
-      await runDoctor({
-        version: 'test',
-        output: (text) => outputChunks.push(text),
-        probeGroupHistoryFn: probe,
-      });
+      expect(await report()).not.toContain('app_permissions');
+      const workspaces = new WorkspaceStore(join(root, 'profiles', 'default', 'workspaces.json'));
+      workspaces.bindProject({ chatId: 'oc_group', name: 'shop', cwd: root, members: ['ou'], lastOpened: 1 });
+      await workspaces.flush();
+      expect(await report()).toContain('app_permissions: missing im:message.group_msg');
+      missingPermissionsFn.mockRejectedValue(new Error('offline'));
+      expect(await report()).toContain('app_permissions: unknown (offline)');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-
-    expect(probe).toHaveBeenCalledWith({
-      appId: 'cli_test',
-      appSecret: 'secret',
-      tenant: 'feishu',
-      chatId: 'oc_group',
-    });
-    expect(outputChunks.join('')).toContain('group_no_at: ok (群消息历史权限可用)');
-  });
-
-  it('explains why enabled no-at polling cannot be probed yet', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dsh-lark-doctor-group-empty-'));
-    process.env.DSH_LARK_HOME = root;
-    process.env.DSH_LARK_DSH_COMMAND = 'node';
-    process.env.DSH_LARK_UPGRADE_CHECK = '0';
-    process.env.DSH_LARK_GROUP_NO_AT = 'true';
-    const store = new ConfigStore(join(root, 'config.json'));
-    await store.load();
-    await store.saveProfile('default', {
-      tenant: 'feishu',
-      appId: 'cli_test',
-      appSecret: 'secret',
-      workspace: join(root, 'workspace'),
-    });
-    const probe = vi.fn();
-    const outputChunks: string[] = [];
-
-    try {
-      await runDoctor({
-        version: 'test',
-        output: (text) => outputChunks.push(text),
-        probeGroupHistoryFn: probe,
-      });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-
-    expect(probe).not.toHaveBeenCalled();
-    expect(outputChunks.join('')).toContain(
-      'group_no_at: blocked (请先配置 allowed_users，并在目标群中 @ 机器人一次)',
-    );
   });
 });

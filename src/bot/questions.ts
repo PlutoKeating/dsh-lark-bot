@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { QuestionCardInput } from '../card/question-card.js';
 
+/** The parts of a question that decide how its answer is read. */
+type AskedQuestion = Pick<QuestionCardInput, 'id' | 'kind' | 'question' | 'options' | 'placeholder'>;
+
 interface PendingQuestion {
-  input: QuestionCardInput;
+  input: AskedQuestion;
   sessionId?: string;
   resolve: (answer: string | string[] | undefined) => void;
   settled: boolean;
@@ -12,7 +15,7 @@ interface PendingQuestion {
 export interface PendingQuestionByMessage {
   scope: string;
   id: string;
-  input: QuestionCardInput;
+  input: AskedQuestion;
 }
 
 /**
@@ -22,6 +25,8 @@ export interface PendingQuestionByMessage {
 export class QuestionRegistry {
   private readonly pending = new Map<string, PendingQuestion>();
   private readonly messageIndex = new Map<string, string>();
+  /** Told whenever a question starts or stops waiting. */
+  onChange: () => void = () => {};
   private readonly settledListeners = new Map<string, Set<(sessionId: string | undefined) => void>>();
 
   /** Number of question cards currently awaiting an answer in a scope. */
@@ -51,17 +56,22 @@ export class QuestionRegistry {
     };
   }
 
+  waitingScopes(): string[] {
+    return [...this.pending].map(([key, { input }]) => key.slice(0, -(input.id.length + 1)));
+  }
+
   private notifySettled(scope: string, sessionId: string | undefined): void {
+    this.onChange();
     for (const listener of this.settledListeners.get(scope) ?? []) listener(sessionId);
   }
 
   register(
     scope: string,
-    input: Omit<QuestionCardInput, 'id'>,
+    input: Omit<AskedQuestion, 'id'>,
     sessionId?: string,
   ): { id: string; promise: Promise<string | string[] | undefined> } {
     const id = `question-${randomUUID().replaceAll('-', '')}`;
-    const full: QuestionCardInput = { ...input, id };
+    const full: AskedQuestion = { ...input, id };
     const promise = new Promise<string | string[] | undefined>((resolve) => {
       this.pending.set(`${scope}:${id}`, {
         input: full,
@@ -70,6 +80,7 @@ export class QuestionRegistry {
         ...(sessionId === undefined ? {} : { sessionId }),
       });
     });
+    this.onChange();
     return { id, promise };
   }
 
@@ -112,7 +123,7 @@ export class QuestionRegistry {
     return latest ? { scope, id: latest[1].input.id, input: latest[1].input } : undefined;
   }
 
-  get(scope: string, id: string): QuestionCardInput | undefined {
+  get(scope: string, id: string): AskedQuestion | undefined {
     return this.pending.get(`${scope}:${id}`)?.input;
   }
 

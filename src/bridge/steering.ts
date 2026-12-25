@@ -84,6 +84,7 @@ export class Steering {
     }
     // Before the agent can read it: from here on it may be acting for this person too.
     run.speakers?.add(message.senderId ?? '');
+    run.handedOver = message.handedOver === true;
     const { text, images } = prepared;
     const receipt = await run.steer({
       prompt: text,

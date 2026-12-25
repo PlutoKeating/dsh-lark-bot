@@ -20,13 +20,13 @@ The program connects to the services below directly from your computer. The data
 - **The model service you configured in DeepSeek Harness**: to process your messages and the file contents the agent reads for a task.
 - **npm**: to look up new versions, and to download one after you confirm an upgrade.
 - **models.dev**: to read a public model catalog, which tells whether a model can read images.
-- **Notification channels you turn on**: such as Telegram, WeCom, WeChat or QQ. The program sends notifications there only after you configure them.
+- **Notification channels you turn on**: such as Telegram, WeCom, WeChat or QQ. The program sends notifications there only after you configure them. A notification holds the project folder name, a short excerpt of the request and of the result, with recognizable secrets removed.
 
 Commands the agent runs for a task may also use the network, depending on the task and your permission settings. Each service handles data under its own privacy policy.
 
 ## Other people in group chats
 
-When you add the bot to a group, it processes the messages members send to it and may read recent group messages for context. Please let members know the bot is there, and follow your organization’s rules.
+When you add the bot to a group, it processes the messages members send to it. In a project group that includes messages that do not mention it, which go to the model service you configured. It reads the member list of project groups so that only people in the group see what happens there. It may also read recent group messages for context. Please let members know the bot is there, and follow your organization’s rules.
 
 ## Visiting this website
 

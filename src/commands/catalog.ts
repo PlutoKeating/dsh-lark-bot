@@ -32,22 +32,10 @@ export const COMMAND_CATALOG: readonly CommandDefinition[] = [
     agent: { direct: [], afterTurn: 'all' },
   },
   {
-    names: ['/newg'],
-    area: 'session', zh: '`<群名>` — 新建群聊并开始独立会话', en: '`<name>` — create a group and start an independent session',
-    title: { zh: '建群开新会话', en: 'New group session' },
-    agent: { direct: [] },
-  },
-  {
-    names: ['/cd'],
-    area: 'workspace', zh: '`<path>` — 切换到该目录的独立会话', en: '`<path>` — switch to that directory’s independent session',
-    title: { zh: '切换目录', en: 'Switch directory' },
-    agent: { direct: [], afterTurn: 'all' },
-  },
-  {
-    names: ['/ws'],
-    area: 'workspace', zh: '`list|save <name>|use <name>|remove <name>` — 管理工作空间', en: '`list|save <name>|use <name>|remove <name>` — manage workspaces',
-    title: { zh: '工作空间', en: 'Workspace' },
-    agent: { direct: ['', 'list'], afterTurn: ['use'] },
+    names: ['/open', '/cd'],
+    area: 'workspace', zh: '`[<项目名或目录>]` — 打开项目：进入它的群，没有就建一个', en: '`[<project name or directory>]` — open a project: go to its group, or create it',
+    title: { zh: '打开项目', en: 'Open project' },
+    agent: { direct: 'all' },
   },
   {
     names: ['/status'],

@@ -19,7 +19,7 @@ It checks the installation, the model settings and whether dsh can start. Then g
 
 1. Is dsh running? The bot goes offline when you close the terminal, unless you [installed the background service](/en/guide/quickstart#keep-it-online).
 2. Is the computer asleep or offline?
-3. In a group, did you mention the bot? By default it only handles messages that mention it.
+3. In a group, did you mention the bot? Project groups need no mention once that is turned on; in other groups it only handles messages that mention it.
 4. Are you or the group on the allowlist? See [Who can use it](/en/guide/security#who-can-use-it). Restart the bot after changing the list.
 
 If you use the background service, view its log like this:

@@ -36,7 +36,7 @@
         ▼
 ┌──────────────────────────────────────────┐
 │  workspace/  项目工作区管理（核心差异化）    │
-│  · git worktree / 分支隔离                 │
+│  · 一个项目一个群，会话共用项目目录          │
 │  · 项目级规则注入（AGENTS.md）               │
 │  · 上下文持久化 + 项目索引                  │
 └──────────────────────────────────────────┘
@@ -101,13 +101,13 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
      的模型配置会继承进来，dsh 自带的提问、插件管理、定时任务等在聊天里无法使用的行被禁用。
    - **图片**：入站图片按 magic bytes 识别格式，以图片内容块原样发送，由 dsh 附件库入库和压缩。图片从不退化为
      路径文本。
-3. **工作区管理**：会话绑定 git worktree / 分支 + 项目级规则注入 + 上下文持久化，是本项目的核心差异化能力。
+3. **工作区管理**：一个项目绑定一个群（`ProjectGroups` 建群、`WorkspaceStore.projects` 持久化），群内全部 scope 的 cwd 固定为项目目录；
+   mention gate 对项目群放行，除非消息 @ 了别人。`AppPermissions` 查询应用是否有读群消息的权限，缺少时给出补权限页面。
    `SessionStore` schema 2 在同一 `sessions.json` 中按 scope + canonical workspace cwd 分别保存
    transcript、native binding 与 metrics。v0.16.0 以前格式的文件改名为
    `sessions.json.v1.bak`，从空状态开始。消息入队
-   时固化 workspace，切换期间不会把旧任务重路由。`/cd` / `/ws use` 中断原 workspace 的 active run，
-   但保留其 session / transcript / metrics / archive，A → B → A 恢复 A；`/new` / `/reset` 只清当前
-   workspace。Git worktree 由 scope + base path hash 派生，同 scope 的不同项目不共用目录。run-flow 只接收 adapter 翻译出的真实 `usage` /
+   时固化 workspace，切换期间不会把旧任务重路由。`/new` / `/reset` 只清当前
+   workspace。`sessionDirectory` 让会话直接在项目目录执行，只有 v0.23 及以前建过 worktree 的 scope 留在原 worktree。run-flow 只接收 adapter 翻译出的真实 `usage` /
    `context_usage` 事件并累计，不从文本长度推算。累计 token 归属 workspace，最近 context 快照按
    workspace、native session 与 canonical provider/model 分别保存；`/status` 的 run / pending 和
    `/archive list|clean` 都只展示或操作当前 workspace，并发 run 不互相覆盖。
@@ -117,7 +117,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    最小消息/routing/workspace 快照再交给 `PendingQueue`，run-flow 只回报 starting/thinking/tool-name/
    responding/finalizing 等安全 checkpoint。启动且出站通道 ready 后自动重放 queued；遗留 running
    在 outbound ready 后转为 interrupted，并通过持久待通知标记投递原 chat/thread；发送失败会跨启动重试，
-   且必须由 `/jobs retry` 显式重跑以避免重复外部副作用。
+   不自动重跑以避免重复外部副作用：用户发「继续」接着做，或用 `/jobs retry` 从头重跑。
    账本按 scope + workspace 查询、终态最多保留 500 条；重连只对账已收妥事件，不能补造平台未投递事件。
    启动恢复集在 channel connect 前冻结，避免 live/replay 双重入队；首次、dispatch receipt 或终态
    落盘失败均向原会话显式告警。dispatch receipt 失败时不执行并明确落 failed/保留 queued；终态失败的
@@ -196,7 +196,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    SDK runtime 装配 `lark_notify` 工具（`dsh-lark-bot/notify`），agent 可主动 @ 提及
    并向其他会话推送汇报；本地回环 + 每启动随机 token，不暴露公网。
    `lark_send_file` 经同一回环服务按 native session 固定回原 chat/thread；bridge 只读取当前
-   workspace、该 scope 的实际 worktree/归档和实例日志中的 realpath 普通文件；no-follow 打开后
+   workspace、该 scope 的实际执行目录/归档和实例日志中的 realpath 普通文件；no-follow 打开后
    在同一文件句柄复核身份并以 20 MiB 上限有界读取，因此 runtime 自报 cwd、symlink 或并发替换
    不能越权。`/archive` 落盘后复用该二进制上传能力，失败可按 id
    重发；管理员可把当前 scope + workspace 的归档转发到 `ScopeDirectory` 已登记的指定会话。

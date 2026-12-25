@@ -76,7 +76,7 @@ describe('card i18n', () => {
     expect(configEnglish('显示名称')).toBe('Display name');
 
     const card = renderQuestionCard({
-      id: 'q-dynamic', kind: 'single', question: '选哪个？', options: ['保持原样'],
+      task: { cwd: '/repo' }, id: 'q-dynamic', kind: 'single', question: '选哪个？', options: ['保持原样'],
     }) as Record<string, any>;
     expect(JSON.stringify(card.body)).toContain('保持原样');
     // Text that is the same in both languages needs no translation entry.
@@ -85,7 +85,7 @@ describe('card i18n', () => {
 
   it('keeps intended agent content byte-identical', () => {
     const question = '¿Deploy 版本 α now?';
-    const questionCard = renderQuestionCard({ id: 'q-agent', kind: 'text', question }) as Record<string, any>;
+    const questionCard = renderQuestionCard({ task: { cwd: '/repo' }, id: 'q-agent', kind: 'text', question }) as Record<string, any>;
     expect(JSON.stringify(questionCard.body)).toContain(question);
   });
 
@@ -95,14 +95,14 @@ describe('card i18n', () => {
         scope: 'chat-1', isolation: 'group', directory: '/repo', model: 'm', running: 0, queued: 0,
         pending: { approvals: 0, questions: 0, plans: 0 }, permission: 'ask',
       }),
-      renderQuestionCard({ id: 'q1', kind: 'text', question: 'Keep this?' }),
+      renderQuestionCard({ task: { cwd: '/repo' }, id: 'q1', kind: 'text', question: 'Keep this?' }),
       renderApprovalCard({
-        id: 'a1', toolName: 'bash', reason: 'Keep this reason', options: [
+        task: { cwd: '/repo' }, id: 'a1', toolName: 'bash', reason: 'Keep this reason', options: [
           { optionId: 'yes', name: '允许执行一次', kind: 'allow_once' },
           { optionId: 'no', name: '拒绝', kind: 'reject_once' },
         ],
       }),
-      renderPlanApprovalCard({ id: 'p1', actionScope: 'chat-1' }),
+      renderPlanApprovalCard({ task: { cwd: '/repo' }, summary: 's', id: 'p1', actionScope: 'chat-1' }),
       renderConfigHubCard({ providers: [], defaultSelection: undefined, currentModel: 'm', currentSelection: 'p/m' }),
     ] as Array<Record<string, any>>;
 

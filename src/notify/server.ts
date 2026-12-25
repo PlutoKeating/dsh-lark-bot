@@ -8,6 +8,7 @@ import type { AskPayload, AskResult } from './ask-handler.js';
 import type { PlanPayload, PlanResult } from './plan-handler.js';
 import type { ApprovalPayload, ApprovalResult } from './approval-handler.js';
 import type { FilePayload, FileResult } from './file-handler.js';
+import type { StartTaskPayload } from './start-task-handler.js';
 import type { ConfigurePayload, ConfigureResult } from './configure-handler.js';
 import type { SecretPayload, SecretResult } from './secret-handler.js';
 
@@ -81,6 +82,8 @@ export interface NotifyServerDeps {
   secret?: (payload: SecretPayload, signal?: AbortSignal) => Promise<SecretResult>;
   /** Optional handler for the `lark_settings` and `lark_configure` tools. */
   configure?: (payload: ConfigurePayload, signal?: AbortSignal) => Promise<ConfigureResult>;
+  /** Optional handler for the `lark_start_task` tool, which shares the `/configure` address. */
+  startTask?: (payload: StartTaskPayload) => Promise<ConfigureResult>;
 }
 
 /**
@@ -218,8 +221,8 @@ export class NotifyServer {
           respond(401, { ok: false, error: 'invalid token' });
           return;
         }
-        if (!payload.sessionId || !payload.question?.trim()) {
-          respond(400, { ok: false, error: 'sessionId and question are required' });
+        if (!payload.sessionId || !payload.task?.trim() || !payload.background?.trim() || !payload.question?.trim()) {
+          respond(400, { ok: false, error: 'sessionId, task, background and question are required' });
           return;
         }
         const result = await waitForHuman((signal) => this.deps.ask!(payload, signal));
@@ -240,8 +243,8 @@ export class NotifyServer {
           respond(401, { ok: false, error: 'invalid token' });
           return;
         }
-        if (!payload.sessionId || !payload.plan?.trim()) {
-          respond(400, { ok: false, error: 'sessionId and plan are required' });
+        if (!payload.sessionId || !payload.task?.trim() || !payload.summary?.trim() || !payload.plan?.trim()) {
+          respond(400, { ok: false, error: 'sessionId, task, summary and plan are required' });
           return;
         }
         const result: PlanResult = await waitForHuman((signal) =>
@@ -333,8 +336,8 @@ export class NotifyServer {
         if (!this.deps.secret) { respond(404, { ok: false, error: 'secret channel is not wired' }); return; }
         const payload = this.parseSession<SecretPayload>(body);
         if (payload.token !== this.token) { respond(401, { ok: false, error: 'invalid token' }); return; }
-        if (!payload.sessionId || !payload.reference?.trim() || (payload.target !== 'dsh-credential' && payload.target !== 'app-secret')) {
-          respond(400, { ok: false, error: 'sessionId, supported target, and reference are required' }); return;
+        if (!payload.sessionId || !payload.reference?.trim() || !payload.purpose?.trim() || (payload.target !== 'dsh-credential' && payload.target !== 'app-secret')) {
+          respond(400, { ok: false, error: 'sessionId, supported target, reference, and purpose are required' }); return;
         }
         const result = await waitForHuman((signal) => this.deps.secret!(payload, signal));
         respond(result.ok ? 200 : 400, { ...result });
@@ -342,9 +345,18 @@ export class NotifyServer {
       }
       if (req.url === '/configure') {
         if (!this.deps.configure) { respond(404, { ok: false, error: 'configure channel is not wired' }); return; }
-        const payload = this.parseSession<ConfigurePayload>(body);
+        const payload = this.parseSession<ConfigurePayload & Partial<StartTaskPayload>>(body);
         if (payload.token !== this.token) { respond(401, { ok: false, error: 'invalid token' }); return; }
         if (!payload.sessionId) { respond(400, { ok: false, error: 'sessionId is required' }); return; }
+        const { task } = payload;
+        if (task) {
+          if (!this.deps.startTask || !task.title?.trim() || !task.request?.trim()) {
+            respond(400, { ok: false, error: 'title and request are required' });
+            return;
+          }
+          respond(200, { ...await this.deps.startTask({ ...payload, task }) });
+          return;
+        }
         const result = await waitForHuman((signal) => this.deps.configure!(payload, signal));
         respond(200, { ...result });
         return;

@@ -49,7 +49,7 @@ app → once bound, message the bot directly; groups / threads default to `@bot`
 
 - **Just talk**: every passage the agent writes is an ordinary message, sent as soon as it is finished. The tool calls between two passages fold into one live card; open it to see each step, or stop the task from it.
 - **Interject at any time**: a message sent during a task reaches the agent before its next step. The emoji on your message shows whether it is waiting, being worked on, or read. The console lets you queue or interrupt instead.
-- **No commands to remember**: send “menu” for the console card. Stop, new session, switch project and switch model are one tap away; everything else is under More. There is one button per row, so it works one-handed on a phone.
+- **No commands to remember**: send “menu” for the console card. Stop, new session, open a project and switch model are one tap away; everything else is under More. There is one button per row, so it works one-handed on a phone.
 - **Your permission level**: ask every time, auto-allow tools, always deny, or **bypass all permissions**. Bypass skips plan approval, tool approval and the dsh file sandbox, for one conversation or globally. Admins set it.
 - **Change settings by asking**: say “use a stronger model” or “bypass permissions in this chat” and the agent changes it itself, effective in the running task. The permission level above decides whether it asks first, on a card with Approve and Decline.
 - **Your dsh plugins come along**: plugins and MCP servers installed in your other dsh profiles also work for the agent in Feishu.
@@ -63,7 +63,7 @@ app → once bound, message the bot directly; groups / threads default to `@bot`
 
 - **Safety-net guardian**: Feishu still replies if dsh crashes; `/safemode` opens a core-only safe mode to self-heal, queued tasks are restored on restart, and `/jobs` retries explicitly. Most bridges are "serial single chat + lost on crash".
 - **Multi-bot trusted hand-off**: `bot add` adds independent instances and trusted bots hand off with a real @ in the same group, capped.
-- **Full workspace & session management**: an isolated git worktree is auto-created per session; `/archive` + `/retention` auto-archive and clean up, so the session list never gets cluttered.
+- **One group per project**: send `/open ~/projects/app` or press Open a project in the console, and the bot creates a group with you in it. Just talk there, no @ needed. To switch projects, switch groups; running tasks carry on, and each thread is its own session. `/archive` + `/retention` archive and clean up automatically.
 - **Robust version management**: an admin just sends `/upgrade` in Feishu to update, verify, and reload in the background; you're only nudged when a new version exists, with no interruption to current work.
 - **dsh Web visual settings**: point-and-click work dir, model, concurrency, and reminders in Settings → Plugins — no env vars to memorize.
 
@@ -91,8 +91,7 @@ Command help, status, and cards are bilingual; `/help` is the full authoritative
 | `/goal <objective>` | Keep the agent going until the objective is reached |
 | `/status` | Current state at a glance (activity / project directory / model / context used) |
 | `/mode` (`/effort`) | Pick quick / balanced / deep strength |
-| `/cd <path>` | Switch to an independent session in that directory |
-| `/ws list\|save\|use\|remove` | Manage named workspaces |
+| `/open [project name or directory]` | Open a project: go to its group, or create it |
 | `/jobs [list\|show\|retry]` | Reconcile and retry queued/running/failed/interrupted jobs |
 | `/role list\|show\|set\|clear` | View / bind roles |
 | `/notify <scope\|chatId> <text>` | Cross-session notification (admin) |

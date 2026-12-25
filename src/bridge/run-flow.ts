@@ -7,13 +7,16 @@ import type {
   UserQuestionAnswer,
   UserQuestionRequest,
 } from '../adapters/types.js';
-import type { ActiveRuns } from '../bot/active-runs.js';
+import type { ActiveRunHandle, ActiveRuns } from '../bot/active-runs.js';
+import { taskOf } from '../bot/running-tasks.js';
+import { lastRemark, type TaskContext } from '../card/task-context.js';
 import { ApprovalRegistry } from '../bot/approvals.js';
 import type { DensityStore } from '../bot/density-store.js';
 import type { RunPolicyStore } from '../bot/run-policy.js';
 import type { QuestionRegistry } from '../bot/questions.js';
 import type { PlanApprovalRegistry } from '../bot/plan-approvals.js';
 import { bilingualMarkdown } from '../card/i18n.js';
+import { deniedNotice } from '../card/denied-notice.js';
 import { renderApprovalCard } from '../card/approval-card.js';
 import {
   approvalSettledText,
@@ -27,7 +30,6 @@ import type { SessionStore } from '../session/store.js';
 import type { SessionArchive } from '../session/archive.js';
 import type { RoleDefinition } from '../bot/role-store.js';
 import type { WorkspaceStore } from '../workspace/store.js';
-import type { GitWorktreeManager } from '../workspace/git-worktree.js';
 import { formatDuration, type ProcessOutcome } from '../card/process-card.js';
 import { redactSecrets, truncateUtf8Safe } from '../config/security.js';
 import type { StreamingChannel } from './types.js';
@@ -38,7 +40,6 @@ import type { QuestionCardInput } from '../card/question-card.js';
 import type { SendOptions } from './send-options.js';
 import type { PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import type { ExecutionMode } from '../bot/execution-mode-store.js';
-import { permissionPolicyDenial, policyDenialText } from '../policy/tool-policy.js';
 import { renderChannelContext, type ChannelContext } from './channel-context.js';
 
 export interface RunFlowInput {
@@ -56,19 +57,22 @@ export interface RunFlowInput {
   workspaces: WorkspaceStore;
   /** Workspace selected when the inbound batch was queued; immutable for this run. */
   workspaceCwd?: string;
-  workspaceManager?: GitWorktreeManager;
+  /** Where the session of this scope works; the project directory when omitted. */
+  sessionDirectory?: (scope: string, project: string) => Promise<string>;
   activeRuns: ActiveRuns;
   runPolicies?: RunPolicyStore;
   /** Max concurrent runs allowed in the scope (queue enforces; guard is a fallback). */
   maxConcurrency?: number;
   approvals?: ApprovalRegistry;
   permissionPolicies?: PermissionPolicyStore;
-  onApprovalWaiting?: (scope: string, toolName: string) => () => void;
+  onApprovalWaiting?: (scope: string, toolName: string, task: TaskContext) => () => void;
   questions?: QuestionRegistry;
   plans?: PlanApprovalRegistry;
   densityStore?: DensityStore;
   /** Everyone whose messages the run works on; people who join in later are added. */
   speakers?: Set<string>;
+  /** An agent in another conversation wrote the messages. */
+  handedOver?: boolean;
   channel: StreamingChannel;
   /** Announces messages posted by other parts of the bridge in this chat. */
   chatBubbles?: ChatBubbles;
@@ -94,7 +98,7 @@ export interface RunFlowInput {
   /** Quote the user's message only on the first output (private chats). */
   quoteOnce?: boolean;
   /** Called once the run can be steered. */
-  onStarted?: () => void;
+  onStarted?: (run: ActiveRunHandle) => void;
   /** Visible member identity when the group uses member-isolated scopes. */
   scopeOwner?: string;
   /** Trusted peer identities available for an explicit lark_notify handoff. */
@@ -138,10 +142,7 @@ async function runBatch(input: RunFlowInput): Promise<RunBatchOutcome> {
   const requestedCwd = input.workspaceCwd ??
     input.workspaces.cwdFor(input.scope) ?? input.defaultWorkspace;
   const activeInWorkspace = input.activeRuns.countWorkspace(input.scope, requestedCwd);
-  const workspace = input.workspaceManager
-    ? await input.workspaceManager.ensure(input.scope, requestedCwd)
-    : { cwd: requestedCwd };
-  const cwd = workspace.cwd;
+  const cwd = await input.sessionDirectory?.(input.scope, requestedCwd) ?? requestedCwd;
   // Only the first run in this scope+workspace resumes its native dsh session:
   // concurrent runs in the same workspace get fresh wire session ids, while a
   // sibling workspace may safely resume its own independent binding.
@@ -213,7 +214,7 @@ export async function runNativeCommand(
   const workspaceCwd = input.workspaceCwd ?? input.workspaces.cwdFor(input.scope) ?? input.defaultWorkspace;
   const stored = input.sessions.resumeFor(input.scope, workspaceCwd);
   if (stored === undefined && !create) return undefined;
-  const cwd = (await input.workspaceManager?.ensure(input.scope, workspaceCwd))?.cwd ?? workspaceCwd;
+  const cwd = await input.sessionDirectory?.(input.scope, workspaceCwd) ?? workspaceCwd;
   const sessionId = stored ?? `session-${randomUUID().replaceAll('-', '')}`;
   // Before the command runs: the turns it starts find their conversation through this binding.
   if (stored === undefined) input.sessions.set(input.scope, sessionId, workspaceCwd);
@@ -263,7 +264,7 @@ function runOptions(
           },
         }
       : {}),
-    ...humanInputHandlers(input, runId, replyOptions),
+    ...humanInputHandlers(input, runId, workspaceCwd, replyOptions),
   };
 }
 
@@ -284,9 +285,17 @@ export async function presentFollowUp(
 function humanInputHandlers(
   input: RunFlowInput,
   runId: string,
+  workspaceCwd: string,
   sendOptions: SendOptions,
 ): Pick<AgentRunOptions, 'onApprovalRequest' | 'onUserQuestion'> {
-  const shared = { channel: input.channel, chatId: input.chatId, scope: input.scope, ownerSessionId: runId, sendOptions };
+  const task = (sessionId: string | undefined): TaskContext => {
+    // A turn dsh starts by itself reuses these handlers under a run id of its own.
+    const runs = input.activeRuns.list(input.scope);
+    const run = runs.find((candidate) => candidate.runId === runId) ??
+      runs.find((candidate) => sessionId !== undefined && candidate.sessionId?.() === sessionId);
+    return run ? taskOf(run) : { cwd: workspaceCwd };
+  };
+  const shared = { channel: input.channel, chatId: input.chatId, scope: input.scope, task, ownerSessionId: runId, sendOptions };
   return {
     ...(input.approvals
       ? {
@@ -305,10 +314,13 @@ function humanInputHandlers(
 }
 
 async function answerUserQuestions(
-  input: Parameters<typeof questionHandlerFor>[0],
+  input: Parameters<typeof questionHandlerFor>[0] & { task: (sessionId: string | undefined) => TaskContext },
   request: UserQuestionRequest,
 ): Promise<UserQuestionAnswer[] | undefined> {
   const ask = questionHandlerFor(input);
+  // dsh's own question tool has no field for it; what the agent wrote before asking is the background.
+  const task = input.task(request.sessionId);
+  const background = lastRemark(task);
   const answers: UserQuestionAnswer[] = [];
   for (const question of request.questions) {
     const labels = question.options.map((option) => option.label);
@@ -317,6 +329,8 @@ async function answerUserQuestions(
       .map((option) => `- **${option.label}**：${option.description!}`);
     const reply = await ask({
       id: question.id,
+      task,
+      ...(background === undefined ? {} : { background }),
       kind: labels.length === 0 ? 'text' : question.multiSelect ? 'multi' : 'single',
       question: [question.question, ...details].join('\n'),
       ...(labels.length === 0 ? {} : { options: labels }),
@@ -349,15 +363,23 @@ async function followRun(
   let outcome: RunOutcome = 'done';
   let failure: string | undefined;
 
-  input.activeRuns.set(input.scope, {
+  const project = input.workspaces.projectIn(workspaceCwd)?.name;
+  const handle: ActiveRunHandle = {
     runId,
     workspaceCwd,
+    ...(project === undefined ? {} : { project }),
+    ...(input.messages[0]
+      ? { request: input.messages[0] }
+      : options.sessionId === undefined ? {} : input.activeRuns.lastTask(options.sessionId)),
+    lastSaid: () => presenter.lastSaid,
     sessionId: () => activeSessionId,
     stop: run.stop,
     ...(input.speakers ? { speakers: input.speakers } : {}),
+    ...(input.handedOver ? { handedOver: true } : {}),
     ...(run.steer ? { steer: run.steer } : {}),
-  });
-  input.onStarted?.();
+  };
+  input.activeRuns.set(input.scope, handle);
+  input.onStarted?.(handle);
   const presenter = new RunPresenter({
     channel: input.channel,
     chatId: input.chatId,
@@ -440,7 +462,12 @@ async function followRun(
         resumeRejected = event.resumeRejected === true;
         return;
       }
-      if (event.type === 'steered') userMessages.push(event.text);
+      if (event.type === 'steered') {
+        userMessages.push(event.text);
+        handle.addition = event.text;
+        // It may have changed the task; until the agent says so again, quote the people.
+        delete handle.doing;
+      }
       if (event.type === 'thinking') await checkpoint('thinking');
       if (event.type === 'text' || event.type === 'final_text') await checkpoint('responding');
       if (event.type === 'tool_use') {
@@ -484,6 +511,8 @@ async function followRun(
       await presenter.discard();
       return { outcome: 'error', resumeFailed: true };
     }
+    const ended = watchdog.expired ? 'failed' : outcomeOf(outcome);
+    if (ended !== 'interrupted') handle.outcome = ended;
     if (outcome === 'error') log.fail('run-flow', new Error(failure ?? 'run failed'), { scope: input.scope, runId });
     await checkpoint('finalizing');
     await presenter.finish(outcome, outcome === 'idle_timeout'
@@ -514,6 +543,7 @@ async function followRun(
     watchdog.stop();
     stopWatchingChat?.();
     for (const off of unsubscribe) off?.();
+    if (activeSessionId !== undefined) input.activeRuns.rememberTask(activeSessionId, handle);
     input.activeRuns.delete(input.scope, runId);
     for (const owner of [runId, activeSessionId]) {
       if (owner === undefined) continue;
@@ -607,24 +637,21 @@ export function approvalHandlerFor(
     } & CardUpdater;
     chatId: string;
     scope: string;
+    task: (sessionId: string | undefined) => TaskContext;
     ownerSessionId?: string;
     sendOptions?: SendOptions;
     permissionPolicies?: PermissionPolicyStore;
-    onApprovalWaiting?: (scope: string, toolName: string) => () => void;
+    onApprovalWaiting?: (scope: string, toolName: string, task: TaskContext) => () => void;
   },
 ): (request: ApprovalRequest) => Promise<ApprovalOutcome> {
   return async (request) => {
     const policy = input.permissionPolicies?.get(input.scope) ?? 'ask';
     if (policy === 'allow' || policy === 'bypass') return 'allowed-once';
     if (policy === 'deny') {
-      const denial = permissionPolicyDenial(input.scope, request.toolName);
       try {
         await input.channel.sendMarkdown(
           input.chatId,
-          bilingualMarkdown(
-            `⛔ **权限策略拒绝**\n\n\`\`\`text\n${policyDenialText(denial)}\n\`\`\``,
-            `⛔ **Permission policy denial**\n\n\`\`\`text\n${policyDenialText(denial)}\n\`\`\``,
-          ),
+          deniedNotice(input.task(request.sessionId), request.toolName, request.toolInput),
           input.sendOptions,
         );
       } catch (error) {
@@ -633,6 +660,7 @@ export function approvalHandlerFor(
       return 'rejected';
     }
     if (!input.approvals) return 'cancelled';
+    const task = input.task(request.sessionId);
     const cardRequest: ApprovalRequest = {
       ...request,
       id: `approval-${randomUUID().replaceAll('-', '')}`,
@@ -645,6 +673,7 @@ export function approvalHandlerFor(
         input.chatId,
         renderApprovalCard({
           id: cardRequest.id,
+          task,
           toolName: cardRequest.toolName,
           reason: cardRequest.reason,
           ...(cardRequest.toolInput === undefined ? {} : { toolInput: cardRequest.toolInput }),
@@ -658,7 +687,7 @@ export function approvalHandlerFor(
       input.approvals.cancel(input.scope, cardRequest.id);
       return 'cancelled';
     }
-    const cancelReminder = input.onApprovalWaiting?.(input.scope, cardRequest.toolName);
+    const cancelReminder = input.onApprovalWaiting?.(input.scope, cardRequest.toolName, task);
     let outcome: ApprovalOutcome;
     try {
       outcome = await promise;

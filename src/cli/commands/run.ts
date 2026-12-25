@@ -5,7 +5,8 @@ import type { AgentAdapter } from '../../adapters/types.js';
 import type { LarkChannel } from '@larksuite/channel';
 import type { RuntimeEnv } from '../../config/env.js';
 import { buildAgentAdapter } from '../../adapters/index.js';
-import { ActiveRuns } from '../../bot/active-runs.js';
+import { ActiveRuns, type ActiveRunHandle } from '../../bot/active-runs.js';
+import { RunningTasks, taskOf } from '../../bot/running-tasks.js';
 import { ApprovalRegistry } from '../../bot/approvals.js';
 import { ConcurrencyStore } from '../../bot/concurrency-store.js';
 import { DensityStore } from '../../bot/density-store.js';
@@ -55,7 +56,7 @@ import { onboardPersonalAgent } from '../../onboard/registration.js';
 import { prepareAttachments } from '../../media/attachments.js';
 import { SessionStore } from '../../session/store.js';
 import { archiveScopeSlug, SessionArchive } from '../../session/archive.js';
-import { GitWorktreeManager } from '../../workspace/git-worktree.js';
+import { sessionDirectory } from '../../workspace/session-directory.js';
 import { WorkspaceStore } from '../../workspace/store.js';
 import { startHeartbeat } from '../../guardian/heartbeat.js';
 import { currentVersion } from '../../upgrade/update-check.js';
@@ -80,6 +81,7 @@ import {
 import { ServiceManager } from '../../service/manager.js';
 import { SecretRequestRegistry } from '../../secret/registry.js';
 import { SecretTargetManager } from '../../secret/targets.js';
+import { buildStartTaskHandler } from '../../notify/start-task-handler.js';
 import { buildConfigureHandler } from '../../notify/configure-handler.js';
 import { buildSecretHandler } from '../../notify/secret-handler.js';
 import { ownPackageInfo } from '../../adapters/dsh/own-package.js';
@@ -276,9 +278,8 @@ export async function startBridgeEngine(
       );
     },
   });
-  const worktreeManager = new GitWorktreeManager({
-    worktreesRoot: paths.profilePath(profileName, 'worktrees'),
-  });
+  const directoryOf = (scope: string, project: string) =>
+    sessionDirectory(paths.profilePath(profileName, 'worktrees'), scope, project);
   await Promise.all([
     sessions.load(),
     jobs.load(),
@@ -333,6 +334,8 @@ export async function startBridgeEngine(
   const accessManager = new AccessManager(configStore, profileName);
   /** Everyone whose messages the latest turn of a session worked on, its starter first. */
   const sessionSpeakers = new Map<string, Set<string>>();
+  /** Sessions whose latest turn works on what an agent elsewhere handed over. */
+  const handedOverSessions = new Set<string>();
   let defaultModel = env.model;
   let liveSettingsModel: string | undefined;
   /** Read from the store each time: `/model default` replaces the stored profile. */
@@ -363,7 +366,13 @@ export async function startBridgeEngine(
       await liveChannel().sendMarkdown(chatId, markdown, options);
     },
   });
+  const tasks = new RunningTasks(activeRuns, sessions);
   const notifyToken = generateNotifyToken();
+  /** Whose rights a command of the agent has: the least privileged of those who spoke. */
+  const actorForSession = (sessionId: string): string | undefined => {
+    const speakers = [...sessionSpeakers.get(sessionId) ?? []];
+    return speakers.find((speaker) => !accessManager.isAdmin(speaker)) ?? speakers[0];
+  };
   const notifyServer = new NotifyServer({
     rootSessionId: (sessionId) => adapter.rootSessionId?.(sessionId) ?? sessionId,
     token: notifyToken,
@@ -376,6 +385,7 @@ export async function startBridgeEngine(
     },
     ask: buildAskHandler({
       sessions,
+      tasks,
       scopeDirectory,
       questions,
       channel: {
@@ -387,6 +397,7 @@ export async function startBridgeEngine(
     }),
     plan: buildPlanHandler({
       sessions,
+      tasks,
       scopeDirectory,
       plans,
       permissionPolicies,
@@ -402,10 +413,11 @@ export async function startBridgeEngine(
     }),
     approval: buildApprovalHandler({
       sessions,
+      tasks,
       scopeDirectory,
       approvals,
       permissionPolicies,
-      onApprovalWaiting: (scope, toolName) => notificationDispatcher.scheduleApprovalReminder(scope, toolName),
+      onApprovalWaiting: (scope, toolName, task) => notificationDispatcher.scheduleApprovalReminder(scope, toolName, task),
       channel: {
         sendCard: async (chatId, card, options) => {
           return liveChannel().sendCard(chatId, card, options);
@@ -420,7 +432,7 @@ export async function startBridgeEngine(
       sessions,
       scopeDirectory,
       allowedRoots: async (_sessionId, scope, workspace) => {
-        const executionRoot = (await worktreeManager.ensure(scope, workspace)).cwd;
+        const executionRoot = await directoryOf(scope, workspace);
         return [
           workspace,
           executionRoot,
@@ -436,6 +448,7 @@ export async function startBridgeEngine(
     }),
     secret: buildSecretHandler({
       sessions,
+      tasks,
       scopes: scopeDirectory,
       requests: secretRequests,
       actorForSession: (sessionId) => sessionSpeakers.get(sessionId)?.values().next().value,
@@ -444,17 +457,20 @@ export async function startBridgeEngine(
         return liveChannel().sendCard(chatId, card, options);
       },
     }),
+    startTask: buildStartTaskHandler({
+      sessions,
+      actorForSession,
+      commandContext: (scope, senderId) => commandContextFor(scope, senderId),
+    }),
     configure: buildConfigureHandler({
       sessions,
+      tasks,
       scopeDirectory,
       approvals,
       permissionPolicies,
       activeRuns,
-      onApprovalWaiting: (scope, toolName) => notificationDispatcher.scheduleApprovalReminder(scope, toolName),
-      actorForSession: (sessionId) => {
-        const speakers = [...sessionSpeakers.get(sessionId) ?? []];
-        return speakers.find((speaker) => !accessManager.isAdmin(speaker)) ?? speakers[0];
-      },
+      onApprovalWaiting: (scope, toolName, task) => notificationDispatcher.scheduleApprovalReminder(scope, toolName, task),
+      actorForSession,
       commandContext: (scope, senderId) => commandContextFor(scope, senderId),
       applyModel: async (scope, sessionId) => {
         const model = models.get(scope) ?? await defaultModelFor(scope);
@@ -548,15 +564,15 @@ export async function startBridgeEngine(
       sessions,
       workspaces,
       workspaceCwd: target.workspaceCwd,
-      workspaceManager: worktreeManager,
+      sessionDirectory: directoryOf,
       activeRuns,
       runPolicies,
       archiver,
       ...(role === undefined ? {} : { role }),
       approvals,
       permissionPolicies,
-      onApprovalWaiting: (approvalScope, toolName) =>
-        notificationDispatcher.scheduleApprovalReminder(approvalScope, toolName),
+      onApprovalWaiting: (approvalScope, toolName, task) =>
+        notificationDispatcher.scheduleApprovalReminder(approvalScope, toolName, task),
       questions,
       plans,
       densityStore,
@@ -582,7 +598,7 @@ export async function startBridgeEngine(
         scope,
         bridgeProfile: profileName,
         adapter: adapter.id,
-        tools: ['lark_notify', 'lark_send_file', 'lark_ask_user', 'lark_request_plan_approval', 'lark_request_secret', 'lark_settings', 'lark_configure'],
+        tools: ['lark_notify', 'lark_send_file', 'lark_ask_user', 'lark_request_plan_approval', 'lark_request_secret', 'lark_settings', 'lark_configure', 'lark_start_task'],
         language: languagePolicies.get(),
         secretCollection: 'available',
       },
@@ -599,6 +615,7 @@ export async function startBridgeEngine(
       let ledgerState: 'completed' | 'failed' | 'interrupted' = 'failed';
       let ledgerError: string | undefined;
       let ledgerClaimed = false;
+      let run: ActiveRunHandle | undefined;
       const task = steering.prepareTask(scope, first.workspaceCwd);
       try {
         // Merge only messages captured for the same workspace. Messages for a
@@ -631,9 +648,17 @@ export async function startBridgeEngine(
           ...(collaborationPeers.length > 0 ? { collaborationPeers } : {}),
           ...modelRoute,
           speakers,
-          onStarted: task.started,
+          handedOver: selected.every((message) => message.handedOver === true),
+          onStarted: (started) => {
+            run = started;
+            task.started();
+          },
           onCheckpoint: (checkpoint) => {
-            if (checkpoint.nativeSessionId) sessionSpeakers.set(checkpoint.nativeSessionId, speakers);
+            if (checkpoint.nativeSessionId) {
+              sessionSpeakers.set(checkpoint.nativeSessionId, speakers);
+              if (run?.handedOver) handedOverSessions.add(checkpoint.nativeSessionId);
+              else handedOverSessions.delete(checkpoint.nativeSessionId);
+            }
             return jobs.checkpoint(
               ledgerMessageIds,
               {
@@ -674,7 +699,11 @@ export async function startBridgeEngine(
             first,
             channel: streaming,
             scope,
-            notify: (notificationScope, event) => notificationDispatcher.notify(notificationScope, event),
+            notify: (notificationScope, event) => notificationDispatcher.notify(
+              notificationScope,
+              event,
+              run ? taskOf(run) : { cwd: first.workspaceCwd, request: first.content },
+            ),
           });
         }
       }
@@ -703,6 +732,7 @@ export async function startBridgeEngine(
     void presentFollowUp({
       ...runInputFor(scope, { ...target, workspaceCwd }),
       ...(speakers ? { speakers } : {}),
+      handedOver: handedOverSessions.has(followUp.sessionId),
       provider: followUp.provider,
       model: followUp.model,
     }, { run: followUp.run, sessionId: followUp.sessionId, workspaceCwd })
@@ -724,6 +754,7 @@ export async function startBridgeEngine(
     roleStore,
     isolationStore,
     scopeDirectory,
+    overviewFile: paths.profilePath(profileName, 'overview.json'),
     quickCommandsFile: paths.profilePath(profileName, 'quick-commands.json'),
     archiver,
     defaultRetention: env.retentionMsgs,
@@ -738,7 +769,7 @@ export async function startBridgeEngine(
     notificationPreferences,
     notificationChannels,
     notificationSinks,
-    faultNotifier: (scope, title, detail) => notificationDispatcher.notifyUrgent(scope, title, detail),
+    faultNotifier: (scope, title) => notificationDispatcher.notifyUrgent(scope, title),
     ...(defaultNotificationPreference
       ? { defaultNotificationPreference: { ...defaultNotificationPreference, events: [...defaultNotificationPreference.events] } }
       : {}),
@@ -771,7 +802,6 @@ export async function startBridgeEngine(
     accessDefaultDeny: env.accessDefaultDeny,
     eventFreshnessMs: env.eventFreshnessMs,
     groupNoAt: env.groupNoAt,
-    groupPollMs: env.groupPollMs,
     isTrustedBot: (openId) => fleet.isTrustedPeer(openId, profileName),
     botHandoffMax: env.botHandoffMax,
     handoffGuard,
@@ -791,6 +821,12 @@ export async function startBridgeEngine(
         (sessionId) => {
           const speakers = sessionSpeakers.get(sessionId) ?? new Set();
           sessionSpeakers.set(sessionId, speakers.add(target.senderId ?? ''));
+          handedOverSessions.delete(sessionId);
+          // A goal goes on in turns of dsh's own; this line is all a person said about it.
+          if (!create) return;
+          const run = activeRuns.list(target.scope).find((candidate) => candidate.sessionId?.() === sessionId);
+          if (run) run.addition = line;
+          else activeRuns.rememberTask(sessionId, { request: line });
         },
       );
     },
@@ -915,7 +951,7 @@ export async function startBridgeEngine(
     });
   };
   void deliverUpdateResult().catch((error) => log.fail('upgrade', error, { step: 'deliver-result' }));
-  await recoverDurableJobs(jobRecovery, jobs, pending, streaming);
+  await recoverDurableJobs(jobRecovery, jobs, pending, streaming, sessions);
   await notifyServer.start();
   process.env.DSH_LARK_NOTIFY_URL = notifyServer.url ?? '';
   process.env.DSH_LARK_ASK_URL = notifyServer.askUrl ?? '';

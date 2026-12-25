@@ -84,8 +84,18 @@ export function apply(ctx: Context, config: Config = {}) {
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['plan'],
+      required: ['task', 'summary', 'plan'],
       properties: {
+        task: {
+          type: 'string',
+          minLength: 1,
+          description: 'What you are working on, in one short line in the user’s language, e.g. "Fix the login page that logs people out".',
+        },
+        summary: {
+          type: 'string',
+          minLength: 1,
+          description: 'What will change and the main risk, in one to three plain sentences. The approval card shows only this, so someone who forgot the conversation can decide from it.',
+        },
         plan: { type: 'string', minLength: 1, description: 'Complete readable plan in Markdown.' },
       },
     },
@@ -118,6 +128,8 @@ export function apply(ctx: Context, config: Config = {}) {
     },
     async execute(rawArgs, exec: RawToolExecution | undefined) {
       const args = objectArgs(rawArgs, 'lark_request_plan_approval');
+      const task = requiredString(args, 'task', 'lark_request_plan_approval');
+      const summary = requiredString(args, 'summary', 'lark_request_plan_approval');
       const plan = requiredString(args, 'plan', 'lark_request_plan_approval');
       const endpoint = config.endpoint ?? process.env.DSH_LARK_PLAN_URL;
       const token = config.token ?? process.env.DSH_LARK_NOTIFY_TOKEN;
@@ -133,7 +145,7 @@ export function apply(ctx: Context, config: Config = {}) {
         response = await fetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ token, sessionId, plan }),
+          body: JSON.stringify({ token, sessionId, task, summary, plan }),
           ...(exec?.signal === undefined ? {} : { signal: exec.signal }),
         });
       } catch (error) {

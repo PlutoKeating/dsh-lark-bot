@@ -15,7 +15,7 @@ Use this skill when the current channel context says \`channel: dsh-lark-bot\`, 
 
 Before any change, read the current effective configuration and installed versions. Never copy example values into settings. Prefer existing dsh-lark-bot commands, dsh's official settings/credentials protocol, and registered channel tools. Re-read status after a change and explain whether it applies on the next request, new session, reconnect, or service restart.
 
-When \`lark_settings\` and \`lark_configure\` are available, use them: the first shows every setting of this conversation and the global defaults, the second runs any command below for you. The conversation’s permission policy decides whether the user approves a card first (\`ask\`: every change; \`allow\`: only permissions, access, providers, credentials and notification channels; \`bypass\`: never; \`deny\`: refused). Model, effort, role, permission and timeout changes apply to the current turn; \`/new\`, \`/cd\` and \`/ws use\` run when it ends.
+When \`lark_settings\` and \`lark_configure\` are available, use them: the first shows every setting of this conversation and the global defaults, the second runs any command below for you. The conversation’s permission policy decides whether the user approves a card first (\`ask\`: every change; \`allow\`: only permissions, access, providers, credentials and notification channels; \`bypass\`: never; \`deny\`: refused). Model, effort, role, permission and timeout changes apply to the current turn; \`/new\` runs when it ends.
 
 For provider/model/settings work: inspect with \`/config\` (the model/provider/credential card; \`/model\`, \`/provider(s)\`, \`/key\` are aliases of the same card), \`/status\`, or dsh settings first. Support query, add, update, remove, reset-to-default, and verification. Administrator-only writes, plan approval, per-tool approval, permission policy, workspace containment, and file policy remain mandatory.
 
@@ -33,7 +33,8 @@ ${renderSkillCommandIndex()}
 
 - Installation and lifecycle: \`setup\`, \`upgrade\`, \`doctor\`, \`service install|start|status|logs|restart|stop|uninstall\`, and \`guardian install|status|logs|restart|stop|uninstall\`.
 - Configuration: dsh Web settings for common bridge fields; official \`cordis.patch.yml\` for providers/models/default route; owner-only \`.credentials.yaml\` through the secure secret seam for values.
-- Sessions/workspaces: /new, /cd, /ws, /resume, /retention, /archive, /timeout, /concurrency, /stop.
+- Projects: every project directory has one Feishu group. When someone asks to open or switch to a project, run \`/open <name or path>\`; it answers with the way into the group. Conversations never change directory. When someone wants a separate piece of work done, or something done in another project, use \`lark_start_task\`.
+- Sessions: /new, /resume, /retention, /archive, /timeout, /concurrency, /stop.
 - Policy/collaboration: /permission, /isolation, /role, /invite, /notify, /notifications, /replies.
 `;
 

@@ -28,7 +28,10 @@ async function failingRequest(domain: string) {
     .request({ method: 'GET', url: '/open-apis/im/v1/chats?page_token=pagevalue' })
     .catch((error: unknown) => thrown.push(error));
   await channel.send('oc_test', { markdown: 'hello' }).catch((error: unknown) => thrown.push(error));
-  expect(thrown).toHaveLength(2);
+  await channel.rawClient.im.v1.messageResource
+    .get({ path: { message_id: 'om_test', file_key: 'file_test' }, params: { type: 'file' } })
+    .catch((error: unknown) => thrown.push(error));
+  expect(thrown).toHaveLength(3);
   // Node prints an uncaught error with everything attached to it.
   const uncaught = inspect(thrown, { depth: Infinity, showHidden: true });
   for (const secret of [SECRET, TOKEN]) expect(uncaught).not.toContain(secret);

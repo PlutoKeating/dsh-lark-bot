@@ -8,6 +8,7 @@ import { PermissionControl } from '../../src/bot/permission-control.js';
 import { PermissionPolicyStore, type PermissionPolicy } from '../../src/bot/permission-policy-store.js';
 import { PlanApprovalRegistry } from '../../src/bot/plan-approvals.js';
 import { RoleStore } from '../../src/bot/role-store.js';
+import { RunningTasks } from '../../src/bot/running-tasks.js';
 import { RunPolicyStore } from '../../src/bot/run-policy.js';
 import { ScopeDirectory } from '../../src/bridge/scope-directory.js';
 import type { CommandContext } from '../../src/commands/index.js';
@@ -41,9 +42,8 @@ async function setup(policy: PermissionPolicy) {
   const applyModel = vi.fn(async (): Promise<string | undefined> => undefined);
   const senders: Array<string | undefined> = [];
   const workspaces = new WorkspaceStore(':memory:');
-  workspaces.setCwd(SCOPE, '/tmp/project');
   const handler = buildConfigureHandler({
-    sessions, scopeDirectory, approvals, permissionPolicies: store, activeRuns, channel, applyModel,
+    sessions, tasks: new RunningTasks(activeRuns, sessions), scopeDirectory, approvals, permissionPolicies: store, activeRuns, channel, applyModel,
     actorForSession: () => 'starter',
     commandContext: (scope, senderId) => {
       senders.push(senderId);
@@ -216,9 +216,11 @@ describe('configure tools', () => {
 
   it('carry a request from the runtime to the bridge under the conversation it belongs to', async () => {
     const payloads: ConfigurePayload[] = [];
+    const started: unknown[] = [];
     server = new NotifyServer({
       token: 'secret', resolve: () => undefined, send: async () => {}, rootSessionId: () => 'root',
       configure: async (payload) => { payloads.push(payload); return { ok: true, result: 'done' }; },
+      startTask: async ({ task }) => { started.push(task); return { ok: true }; },
     });
     await server.start();
     const tools = new Map<string, RawToolDefinition>();
@@ -235,6 +237,8 @@ describe('configure tools', () => {
       { token: 'secret', sessionId: 'root', commands: ['/mode deep'], description: 'why' },
     ]);
     expect(() => tools.get('lark_configure')!.execute({ commands: [], description: 'why' }, exec)).toThrow(/empty/u);
+    await tools.get('lark_start_task')!.execute({ title: 'T', request: 'R' }, exec);
+    expect(started).toEqual([{ title: 'T', request: 'R' }]);
     mount('wrong');
     expect(await tools.get('lark_settings')!.execute({}, exec)).toMatchObject({ ok: false });
     expect(payloads).toHaveLength(2);

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startBridgeEngine, type BridgeEngine } from '../../src/cli/commands/run.js';
 import { DshProviderManager } from '../../src/config/dsh-config.js';
 import { loadRuntimeEnv } from '../../src/config/env.js';
+import { APP_ADDONS } from '../../src/onboard/permissions.js';
 
 /**
  * A real dsh process behind the real engine, with a scripted local model and an
@@ -32,10 +33,15 @@ describe.skipIf(!enabled)('real dsh behind the bridge (DSH_LARK_E2E=1)', () => {
   const handlers: Record<string, (event: never) => unknown> = {};
   const cards: Array<{ messageId: string; json: string }> = [];
   const texts: string[] = [];
+  const sent: Array<{ chat: string; replyTo: string | undefined; text: string | undefined }> = [];
+  /** First messages of the threads that the agent opened. */
+  const threads: string[] = [];
 
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'dsh-lark-e2e-'));
     model = createServer((request, response) => {
+      // dsh lists the models of a provider first.
+      if (request.method === 'GET') { response.end('{"data":[]}'); return; }
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString(); });
       request.on('end', () => {
@@ -64,21 +70,34 @@ describe.skipIf(!enabled)('real dsh behind the bridge (DSH_LARK_E2E=1)', () => {
       baseURL: `http://127.0.0.1:${String((model.address() as AddressInfo).port)}/v1`,
       models: ['small', 'large'].map((id) => ({ id, name: id, contextWindow: 100_000, maxTokens: 1_000 })),
     });
-    let sent = 0;
-    const next = () => ({ messageId: `out-${String(++sent)}` });
+    let count = 0;
+    const next = () => ({ messageId: `out-${String(++count)}` });
     const channel = {
       on: (more: typeof handlers) => { Object.assign(handlers, more); },
       connect: async () => {}, disconnect: async () => {}, updatePolicy: () => {},
       getBotIdentity: () => ({ openId: 'ou_bot', name: 'Bot' }),
       getConnectionStatus: () => ({ state: 'connected' }),
-      send: async (_chat: string, content: { card?: object; markdown?: string }) => {
+      send: async (chat: string, content: { card?: object; markdown?: string }, options?: { replyTo?: string }) => {
         const message = next();
+        sent.push({ chat, replyTo: options?.replyTo, text: content.markdown });
         if (content.card) cards.push({ ...message, json: JSON.stringify(content.card) });
         else texts.push(content.markdown ?? JSON.stringify(content));
         return message;
       },
       updateCard: async (messageId: string, card: object) => { cards.push({ messageId, json: JSON.stringify(card) }); },
       addReaction: async () => 'reaction', removeReaction: async () => {},
+      createChat: async () => ({ chatId: 'oc_project' }),
+      rawClient: {
+        request: async () => ({ data: { scopes: APP_ADDONS.scopes.tenant.map((scope_name) => ({ scope_name, grant_status: 1 })) } }),
+        im: { v1: {
+          chat: { get: async () => ({ data: { chat_status: 'normal', user_count: '1' } }) },
+          chatMembers: { get: async () => ({ data: { items: [{ member_id: 'ou_user' }] } }) },
+          message: { reply: async ({ data }: { data: { content: string } }) => {
+            threads.push(data.content);
+            return { data: { message_id: 'om_task', thread_id: 'omt_task' } };
+          } },
+        } },
+      },
     };
     engine = await startBridgeEngine({
       env: loadRuntimeEnv({
@@ -144,6 +163,27 @@ describe.skipIf(!enabled)('real dsh behind the bridge (DSH_LARK_E2E=1)', () => {
     await vi.waitFor(() => expect(requests.length).toBeGreaterThan(before), { timeout: 25_000 });
     expect(JSON.stringify(requests.at(-1)!.messages)).not.toContain('use the large model');
   }, 60_000);
+
+  it('hands a task to a project group, where nobody has to mention the bot', async () => {
+    const before = requests.length;
+    calls = [{ name: 'lark_start_task', arguments: { title: '查登录', request: '查一下登录报错', project: root } }];
+    void say('in-task', 'have the project look into the login error');
+    // Two turns here, before and after the tool, and one in the new thread.
+    await vi.waitFor(() => expect(requests, JSON.stringify(texts)).toHaveLength(before + 3), { timeout: 30_000 });
+    expect(threads.join()).toContain('查一下登录报错');
+    const inThread = requests.slice(before).filter(({ messages }) => !JSON.stringify(messages).includes('have the project look into'));
+    expect(inThread).toHaveLength(1);
+    expect(JSON.stringify(inThread[0]!.messages)).toContain('查一下登录报错');
+    await vi.waitFor(() => expect(sent).toContainEqual({ chat: 'oc_project', replyTo: 'om_task', text: expect.stringContaining('finished') }), { timeout: 10_000 });
+
+    void handlers.message!({
+      messageId: 'in-group', chatId: 'oc_project', chatType: 'group', chatMode: 'group', senderId: 'ou_user', senderType: 'user',
+      content: 'plain words in the group', rawContentType: 'text', resources: [], mentions: [], mentionAll: false, mentionedBot: false,
+      createTime: Date.now(),
+    } as never);
+    await vi.waitFor(() => expect(sent).toContainEqual({ chat: 'oc_project', replyTo: 'in-group', text: expect.stringContaining('finished') }), { timeout: 25_000 });
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+  }, 80_000);
 
   it('works on a goal turn after turn until someone stops it', async () => {
     void say('in-5', '/new');

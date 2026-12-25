@@ -70,6 +70,11 @@ export class RunPresenter {
     this.scheduleCard();
   }
 
+  /** The latest message of the agent, also while it is still waiting to be sent. */
+  get lastSaid(): string | undefined {
+    return this.held ?? this.messages.at(-1);
+  }
+
   handle(event: AgentEvent): void {
     this.lastActivityMs = Date.now();
     if (event.type === 'text' || event.type === 'tool_use' || event.type === 'final_text') {

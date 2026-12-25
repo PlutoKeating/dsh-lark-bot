@@ -2,7 +2,21 @@ import type { SteerInput, SteerReceipt } from '../adapters/types.js';
 
 export interface ActiveRunHandle {
   runId: string;
-  workspaceCwd?: string;
+  workspaceCwd: string;
+  /** Name of the project, where its directory name alone would be ambiguous. */
+  project?: string;
+  /** The message that started this run. */
+  request?: string;
+  /** An agent in another conversation wrote the latest message. */
+  handedOver?: boolean;
+  /** What a person last added while this run was going on. */
+  addition?: string;
+  /** What the agent last said it is working on. */
+  doing?: string;
+  /** The last message the agent wrote in this run. */
+  lastSaid?(): string | undefined;
+  /** How it ended; unset while it runs and when somebody stopped it. */
+  outcome?: 'completed' | 'failed';
   /** Native session once the runtime reported it. */
   sessionId?(): string | undefined;
   /** Everyone whose messages this run is working on; '' for an unknown sender. */
@@ -20,13 +34,31 @@ export interface ActiveRunHandle {
 export class ActiveRuns {
   private readonly runs = new Map<string, Map<string, ActiveRunHandle>>();
   private readonly waiting = new Set<() => void>();
+  /** Told whenever a run starts, or ends and is handed over. */
+  onChange: (scope: string, ended?: ActiveRunHandle) => void = () => {};
   /** Runs somebody stopped instead of letting them finish. */
   private readonly interrupted = new WeakSet<ActiveRunHandle>();
+
+  /** What a session was last asked to do, for the turns dsh starts there by itself. */
+  private readonly lastTasks = new Map<string, Pick<ActiveRunHandle, 'request' | 'addition' | 'doing'>>();
+
+  rememberTask(sessionId: string, { request, addition, doing }: Pick<ActiveRunHandle, 'request' | 'addition' | 'doing'>): void {
+    this.lastTasks.set(sessionId, {
+      ...(request === undefined ? {} : { request }),
+      ...(addition === undefined ? {} : { addition }),
+      ...(doing === undefined ? {} : { doing }),
+    });
+  }
+
+  lastTask(sessionId: string): Pick<ActiveRunHandle, 'request' | 'addition' | 'doing'> | undefined {
+    return this.lastTasks.get(sessionId);
+  }
 
   set(scope: string, handle: ActiveRunHandle): void {
     const scoped = this.runs.get(scope) ?? new Map<string, ActiveRunHandle>();
     scoped.set(handle.runId, handle);
     this.runs.set(scope, scoped);
+    this.onChange(scope);
   }
 
   entries(): Array<[scope: string, run: ActiveRunHandle]> {
@@ -53,9 +85,11 @@ export class ActiveRuns {
   delete(scope: string, runId: string): boolean {
     const scoped = this.runs.get(scope);
     if (!scoped) return false;
+    const run = scoped.get(runId);
     const removed = scoped.delete(runId);
     if (scoped.size === 0) this.runs.delete(scope);
     this.wake();
+    this.onChange(scope, run);
     return removed;
   }
 
@@ -91,6 +125,7 @@ export class ActiveRuns {
     for (const handle of handles) this.interrupted.add(handle);
     await Promise.allSettled(handles.map((handle) => handle.stop()));
     this.wake();
+    this.onChange(scope);
     return handles.length;
   }
 
@@ -106,6 +141,7 @@ export class ActiveRuns {
     if (scoped.size === 0) this.runs.delete(scope);
     await Promise.allSettled(handles.map((handle) => handle.stop()));
     this.wake();
+    this.onChange(scope);
     return handles.length;
   }
 
@@ -119,6 +155,7 @@ export class ActiveRuns {
     if (scoped?.size === 0) this.runs.delete(scope);
     await handle.stop();
     this.wake();
+    this.onChange(scope);
     return true;
   }
 }
