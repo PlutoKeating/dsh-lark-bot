@@ -39,10 +39,9 @@ class DshProviderManager extends RuntimeDshProviderManager {
       ...options,
       catalog: {
         listProviders: async () => [{
-          id: 'deepseek-official',
+          id: 'deepseek',
           name: 'Test provider',
           api: undefined,
-          env: [],
           models: [{
             id: 'deepseek-v4-flash',
             name: 'Test model',

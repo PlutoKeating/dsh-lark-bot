@@ -55,41 +55,10 @@ function cardVersion(): string {
 /** More options than this scroll off a phone screen as buttons. */
 const MAX_OPTION_BUTTONS = 6;
 
-function providersWithDefault(input: ConfigHubInput): DshProviderSummary[] {
-  if (!input.defaultSelection) return input.providers;
-  const existing = input.providers.find(
-    (provider) => provider.id === input.defaultSelection?.provider,
-  );
-  if (existing?.models.some((model) => model.id === input.defaultSelection?.model)) {
-    return input.providers;
-  }
-  const defaultModel = {
-    id: input.defaultSelection.model,
-    name: undefined,
-    contextWindow: undefined,
-    maxTokens: undefined,
-  };
-  if (existing) {
-    return input.providers.map((provider) => provider.id === existing.id
-      ? { ...provider, models: [...provider.models, defaultModel] }
-      : provider);
-  }
-  return [...input.providers, {
-    id: input.defaultSelection.provider,
-    displayName: input.defaultSelection.provider,
-    namespace: 'agent-default-model',
-    configured: true,
-    credentialRef: undefined,
-    credentialReady: false,
-    models: [defaultModel],
-    managed: false,
-  }];
-}
-
 /** Pick a model with one tap; everything rarer is in the second dropdown. */
 export function renderConfigHubCard(input: ConfigHubInput): object {
   const version = cardVersion();
-  const providers = providersWithDefault(input);
+  const { providers } = input;
   const defaultModel = input.defaultSelection && `${input.defaultSelection.provider}/${input.defaultSelection.model}`;
   const models = providers.flatMap((provider) => provider.models.map(({ id }) => ({ provider, id })));
   const missing = providers.filter((provider) => provider.credentialRef !== undefined && !provider.credentialReady);

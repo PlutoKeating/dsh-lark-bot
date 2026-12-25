@@ -9,19 +9,16 @@ import {
   DEEPSEEK_PROVIDER,
   PIAI_NAMESPACE,
   DshProviderManager,
-  isVisionModelId,
   normalizeBaseUrl,
   normalizeDeepseekBaseUrl,
-  normalizeVisionModelInputModalities,
 } from '../../src/config/dsh-config.js';
-import type { ModelCatalog } from '../../src/config/model-catalog.js';
+import type { CatalogProvider, ModelCatalog } from '../../src/config/model-catalog.js';
 
 const catalog: ModelCatalog = {
   listProviders: async () => [{
-    id: 'catalog-provider',
+    id: 'deepseek',
     name: 'Catalog Provider',
     api: 'https://api.catalog.example',
-    env: ['DEEPSEEK_API_KEY'],
     models: [
       { id: 'catalog-text', name: 'Catalog Text', contextWindow: 1000, maxTokens: 100 },
       {
@@ -30,7 +27,6 @@ const catalog: ModelCatalog = {
         contextWindow: 2000,
         maxTokens: 200,
         inputModalities: ['text', 'image'],
-        reasoningEfforts: ['small', 'large'],
       },
     ],
   }],
@@ -81,7 +77,7 @@ describe('DshProviderManager', () => {
     }
   });
 
-  it('discovers provider names, models, modalities, and efforts from the runtime catalog', async () => {
+  it('discovers provider names, models, and modalities from the runtime catalog', async () => {
     await withHome(async (_root, manager) => {
       const providers = await manager.listProviders();
       expect(providers.length).toBe(1);
@@ -89,14 +85,13 @@ describe('DshProviderManager', () => {
       expect(deepseek?.id).toBe(DEEPSEEK_PROVIDER);
       expect(deepseek?.displayName).toBe('Catalog Provider');
       expect(deepseek?.models.map((model) => model.id)).toEqual([
-        'catalog-text',
-        'catalog-vision',
-        // Models dsh ships are always selectable, whatever the catalog lists.
+        // Models dsh ships come first, whatever the catalog lists.
         'deepseek-flash',
         'deepseek-v4-pro',
+        'catalog-text',
+        'catalog-vision',
       ]);
-      expect(deepseek?.models[1]?.inputModalities).toEqual(['text', 'image']);
-      expect(deepseek?.models[1]?.reasoningEfforts).toEqual(['small', 'large']);
+      expect(deepseek?.models[3]?.inputModalities).toEqual(['text', 'image']);
       expect(deepseek?.credentialRef).toBe('DEEPSEEK_API_KEY');
       expect(deepseek?.credentialReady).toBe(false);
     });
@@ -272,31 +267,144 @@ describe('DshProviderManager', () => {
     });
   });
 
-  it('declares image input in the field each provider reads, and repairs a misplaced one', async () => {
-    await withHome(async (root, manager) => {
-      await manager.upsertPiAiProvider({
-        id: 'acme-gateway',
-        api: 'openai-completions',
-        baseURL: 'https://gateway.example/v1',
-        models: [{ id: 'acme-vision', name: undefined, contextWindow: undefined, maxTokens: undefined }],
-      });
-      const models = async (): Promise<Array<Record<string, unknown>>> => ((await manager.readSettings())[PIAI_NAMESPACE] as {
-        providers: Record<string, { models: Array<Record<string, unknown>> }>;
-      }).providers['acme-gateway']!.models;
-      expect(await models()).toEqual([{ id: 'acme-vision', input: ['text', 'image'] }]);
+  describe('model capabilities (issue #209)', () => {
+    const gateway = { id: 'kimi', api: 'openai-responses', baseURL: 'https://api.kimi.example/coding/v1' };
+    const provider = (id: string, api: string | undefined, ...models: CatalogProvider['models']): CatalogProvider =>
+      ({ id, name: id, api, models });
+    const model = (id: string, input: Array<'text' | 'image'>, contextWindow?: number): CatalogProvider['models'][number] =>
+      ({ id, name: undefined, contextWindow, maxTokens: undefined, inputModalities: input });
+    const published = [
+      provider('kimi-code-plan', 'https://api.kimi.example/coding/v1',
+        model('k3.2-flash', ['text', 'image'], 262_144), model('k3-text', ['text']), model('k3.1-pro', ['text', 'image'])),
+      provider('vendor-a', undefined, model('agreed', ['text', 'image']), model('disputed', ['text', 'image'])),
+      provider('vendor-b', undefined, model('agreed', ['text', 'image'], 1_000), model('disputed', ['text'])),
+      provider('vendor-c', undefined, model('agreed', ['text'])),
+      provider('togetherai', undefined, model('together-model', ['text'])),
+      provider('plan-a', 'https://shared.example/v1', model('both', ['text'], 1_000)),
+      provider('plan-b', 'https://shared.example/coding/v1', model('both', ['text', 'image'], 2_000)),
+      provider('plan-c', 'https://shared.example/other/v1', model('only-c', ['text', 'image'])),
+      provider('deepseek', 'https://api.deepseek.com', model('deepseek-new', ['text', 'image'])),
+    ];
 
-      await writeFile(join(root, '.dsh', 'cordis.patch.yml'), stringify([{
-        id: PIAI_NAMESPACE,
-        config: { providers: { 'acme-gateway': {
-          api: 'openai-completions',
-          baseURL: 'https://gateway.example/v1',
-          models: [{ id: 'acme-vision', inputModalities: ['text', 'image'] }],
-        } } },
-      }]));
-      const route = { provider: 'acme-gateway', model: 'acme-vision' };
-      expect(await manager.ensureRuntimeModelModalities(route)).toBe(true);
-      expect(await models()).toEqual([{ id: 'acme-vision', input: ['text', 'image'] }]);
-      expect(await manager.ensureRuntimeModelModalities(route)).toBe(false);
+    async function withSettings(
+      rows: Array<{ id: string; config: Record<string, unknown> }>,
+      run: (manager: DshProviderManager) => Promise<void>,
+      listProviders = async () => published,
+    ): Promise<void> {
+      await withHome(async (root) => {
+        await mkdir(join(root, '.dsh'), { recursive: true });
+        await writeFile(join(root, '.dsh', 'cordis.patch.yml'), stringify(rows));
+        await run(new DshProviderManager({ home: root, env: {}, catalog: { listProviders } }));
+      });
+    }
+
+    async function withModels(
+      models: Array<Record<string, unknown>>,
+      run: (manager: DshProviderManager, stored: () => Promise<unknown>) => Promise<void>,
+      listProviders = async () => published,
+    ): Promise<void> {
+      await withHome(async (root) => {
+        const manager = new DshProviderManager({ home: root, env: {}, catalog: { listProviders } });
+        await mkdir(join(root, '.dsh'), { recursive: true });
+        const { id, ...section } = gateway;
+        await writeFile(join(root, '.dsh', 'cordis.patch.yml'), stringify([
+          { id: PIAI_NAMESPACE, config: { providers: { [id]: { ...section, models } } } },
+        ]));
+        await run(manager, async () => ((await manager.readSettings())[PIAI_NAMESPACE] as {
+          providers: Record<string, { models: unknown }>;
+        }).providers.kimi!.models);
+      });
+    }
+
+    it('tells dsh what the catalog knows about the model behind the same endpoint', async () => {
+      await withModels([{ id: 'k3.2-flash' }, { id: 'k3-text' }], async (manager, stored) => {
+        const shown = (await manager.listProviders()).find(({ id }) => id === 'kimi');
+        expect(shown?.models.map(({ id, inputModalities }) => [id, inputModalities])).toEqual([
+          ['k3.2-flash', ['text', 'image']], ['k3-text', ['text']],
+        ]);
+        await manager.resolveRuntimeModelRoute('kimi/k3.2-flash');
+        await manager.resolveRuntimeModelRoute('kimi/k3-text');
+        expect(await stored()).toEqual([
+          { id: 'k3.2-flash', input: ['text', 'image'] }, { id: 'k3-text' },
+        ]);
+      });
+    });
+
+    it('offers only the models dsh would accept', async () => {
+      await withModels([{ id: 'k3.2-flash' }], async (manager) => {
+        expect(await manager.resolveModelRoute('kimi/k3.1-pro')).toBeUndefined();
+      });
+    });
+
+    it('never overrides what the configuration declares', async () => {
+      const declared = [{ id: 'k3.2-flash', input: ['text'], contextWindow: 5_000 }];
+      await withModels(declared, async (manager, stored) => {
+        const shown = (await manager.listProviders()).find(({ id }) => id === 'kimi');
+        expect(shown?.models[0]).toMatchObject({ inputModalities: ['text'], contextWindow: 5_000 });
+        await manager.resolveRuntimeModelRoute('kimi/k3.2-flash');
+        expect(await stored()).toEqual(declared);
+      });
+    });
+
+    it('takes image input from other providers when most of them say so, and never from the name', async () => {
+      const models = [{ id: 'agreed' }, { id: 'disputed' }, { id: 'acme-vision-4o' }];
+      await withModels(models, async (manager, stored) => {
+        for (const { id } of models) await manager.resolveRuntimeModelRoute(`kimi/${id}`);
+        expect(await stored()).toEqual([{ id: 'agreed', input: ['text', 'image'] }, { id: 'disputed' }, { id: 'acme-vision-4o' }]);
+      });
+    });
+
+    it('tells plans that share a host apart by their path, and finds a model in any of them', async () => {
+      const shared = { api: 'openai-responses', baseURL: 'https://shared.example/coding/v1', models: [{ id: 'both' }, { id: 'only-c' }] };
+      await withSettings([{ id: PIAI_NAMESPACE, config: { providers: { mine: shared } } }], async (manager) => {
+        const mine = (await manager.listProviders()).find(({ id }) => id === 'mine');
+        expect(mine).toMatchObject({ displayName: 'plan-b' });
+        expect(mine?.models.map(({ contextWindow, inputModalities }) => [contextWindow, inputModalities])).toEqual([
+          [2_000, ['text', 'image']], [undefined, ['text', 'image']],
+        ]);
+      });
+    });
+
+    it('serves a provider dsh ships without a model list of its own', async () => {
+      const row = { id: PIAI_NAMESPACE, config: { providers: { together: { apiKeyEnv: 'TOGETHER_API_KEY' } } } };
+      await withSettings([row], async (manager) => {
+        expect((await manager.listProviders()).find(({ id }) => id === 'together')?.models.map(({ id }) => id)).toEqual(['together-model']);
+      });
+      // Without the catalog only dsh can tell which models exist.
+      await withSettings([row], async (manager) => {
+        expect(await manager.resolveRuntimeModelRoute('together/any/model')).toEqual({ provider: 'together', model: 'any/model' });
+      }, async () => { throw new Error('offline'); });
+    });
+
+    it('leaves the model list to dsh on the official DeepSeek endpoint', async () => {
+      await withSettings([{ id: 'llm-deepseek', config: { apiKeyEnv: 'KEY' } }], async (manager) => {
+        expect(await manager.resolveRuntimeModelRoute('deepseek-new')).toEqual({ provider: DEEPSEEK_PROVIDER, model: 'deepseek-new' });
+        expect((await manager.readSettings())['llm-deepseek']).toEqual({ apiKeyEnv: 'KEY' });
+      });
+    });
+
+    it('loses nothing when several changes arrive at once', async () => {
+      await withModels([{ id: 'k3.2-flash' }, { id: 'k3.1-pro' }], async (manager, stored) => {
+        await Promise.all([
+          manager.resolveRuntimeModelRoute('kimi/k3.2-flash'),
+          manager.resolveRuntimeModelRoute('kimi/k3.1-pro'),
+          manager.addPiAiModel('kimi', { id: 'added' }),
+        ]);
+        expect(await stored()).toEqual([
+          { id: 'k3.2-flash', input: ['text', 'image'] }, { id: 'k3.1-pro', input: ['text', 'image'] }, { id: 'added' },
+        ]);
+      });
+    });
+
+    it('keeps what is stored about a model when the list is edited, and lets image input be declared later', async () => {
+      const kept = { id: 'private', input: ['text', 'image'], contextWindow: 32_000, maxTokens: 4_000, compat: { store: false } };
+      await withModels([kept, { id: 'dropped' }, { id: 'plain' }], async (manager, stored) => {
+        await manager.upsertPiAiProvider({ id: 'kimi', models: [{ id: 'plain' }, { id: 'private' }, { id: 'new' }] });
+        expect(await stored()).toEqual([{ id: 'plain' }, kept, { id: 'new' }]);
+        await expect(manager.addPiAiModel('kimi', { id: 'plain' })).rejects.toThrow('--input-modalities');
+        await manager.addPiAiModel('kimi', { id: 'plain', inputModalities: ['text', 'image'] });
+        expect(await stored()).toEqual([{ id: 'plain', input: ['text', 'image'] }, kept, { id: 'new' }]);
+      }, async () => { throw new Error('offline'); });
     });
   });
 
@@ -319,28 +427,6 @@ describe('DshProviderManager', () => {
     });
   });
 
-  it('defaults vision model modalities to text+image even when unset (issue #96)', async () => {
-    await withHome(async (root, manager) => {
-      // A vision model added through /model add WITHOUT --input-modalities must
-      // still be persisted with ['text','image'] so the harness accepts images.
-      await manager.addDeepseekModel({
-        id: 'deepseek-v4-flash-vision-exp',
-        name: 'Vision Flash',
-        contextWindow: undefined,
-        maxTokens: undefined,
-        inputModalities: undefined,
-      });
-
-      const settings = await readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8');
-      expect(settings).toContain('- image');
-      const provider = (await manager.listProviders())[0];
-      expect(
-        provider?.models.find((model) => model.id === 'deepseek-v4-flash-vision-exp')
-          ?.inputModalities,
-      ).toEqual(['text', 'image']);
-    });
-  });
-
   it('persists the selected DeepSeek vision model in the runtime catalog idempotently', async () => {
     await withHome(async (root, manager) => {
       const patchFile = join(root, '.dsh', 'cordis.patch.yml');
@@ -356,20 +442,20 @@ describe('DshProviderManager', () => {
         '    models:',
         '      - id: deepseek-chat',
         '        description: keep this exotic field',
-        '      - id: deepseek-v4-flash-vision-exp',
+        '      - id: catalog-vision',
         '        name: Vision Preview',
         '- id: agent-default-model',
         '  config:',
         '    provider: deepseek-official',
-        '    model: deepseek-v4-flash-vision-exp',
+        '    model: catalog-vision',
         '',
       ].join('\n'));
 
       expect(await manager.resolveRuntimeModelRoute(
-        `${DEEPSEEK_PROVIDER}/deepseek-v4-flash-vision-exp`,
+        `${DEEPSEEK_PROVIDER}/catalog-vision`,
       )).toEqual({
         provider: DEEPSEEK_PROVIDER,
-        model: 'deepseek-v4-flash-vision-exp',
+        model: 'catalog-vision',
       });
       const first = await readFile(patchFile, 'utf8');
       expect(first).toContain('# keep this deployment comment');
@@ -380,38 +466,33 @@ describe('DshProviderManager', () => {
       const models = (settings['llm-deepseek'] as {
         models: Array<Record<string, unknown>>;
       }).models;
-      expect(models.find((model) => model.id === 'deepseek-v4-flash-vision-exp'))
+      expect(models.find((model) => model.id === 'catalog-vision'))
         .toMatchObject({
-          id: 'deepseek-v4-flash-vision-exp',
+          id: 'catalog-vision',
           name: 'Vision Preview',
           inputModalities: ['text', 'image'],
         });
 
       expect(await manager.resolveRuntimeModelRoute(
-        `${DEEPSEEK_PROVIDER}/deepseek-v4-flash-vision-exp`,
+        `${DEEPSEEK_PROVIDER}/catalog-vision`,
       )).toEqual({
         provider: DEEPSEEK_PROVIDER,
-        model: 'deepseek-v4-flash-vision-exp',
+        model: 'catalog-vision',
       });
       expect(await readFile(patchFile, 'utf8')).toBe(first);
     });
   });
 
-  it('does not rewrite runtime catalogs for text models or other providers', async () => {
+  it('does not rewrite runtime catalogs for text models or unknown providers', async () => {
     await withHome(async (root, manager) => {
-      expect(await manager.ensureRuntimeModelModalities({
-        provider: DEEPSEEK_PROVIDER,
-        model: 'deepseek-chat',
-      })).toBe(false);
-      expect(await manager.ensureRuntimeModelModalities({
-        provider: 'custom-provider',
-        model: 'custom-vision',
-      })).toBe(false);
+      await manager.resolveRuntimeModelRoute('catalog-text');
+      await manager.resolveRuntimeModelRoute('deepseek-flash');
+      expect(await manager.resolveRuntimeModelRoute('custom-provider/custom-vision')).toBeUndefined();
       await expect(readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8')).rejects.toThrow();
     });
   });
 
-  it('leaves non-vision model modalities unset (issue #96)', async () => {
+  it('leaves unknown model modalities unset', async () => {
     await withHome(async (_root, manager) => {
       await manager.addDeepseekModel({
         id: 'deepseek-chat',
@@ -562,38 +643,5 @@ describe('DshProviderManager', () => {
       });
       expect(await envManager.hasCredential('DEEPSEEK_API_KEY')).toBe(true);
     });
-  });
-});
-
-describe('vision model modality normalization (issue #96)', () => {
-  it('identifies vision-capable model ids', () => {
-    expect(isVisionModelId('deepseek-v4-flash-vision-exp')).toBe(true);
-    expect(isVisionModelId('qwen2-vl')).toBe(true);
-    expect(isVisionModelId('gpt-4o')).toBe(true);
-    expect(isVisionModelId('gpt-image-1')).toBe(true);
-    expect(isVisionModelId('glm-4v')).toBe(true);
-    expect(isVisionModelId('deepseek-chat')).toBe(false);
-    expect(isVisionModelId('gpt-4')).toBe(false);
-    expect(isVisionModelId('claude-3-5-sonnet')).toBe(false);
-  });
-
-  it('defaults a vision model with no configured modality to text+image', () => {
-    expect(normalizeVisionModelInputModalities('deepseek-v4-flash-vision-exp', undefined, false))
-      .toEqual(['text', 'image']);
-    expect(normalizeVisionModelInputModalities('gpt-4o', ['text'], false))
-      .toEqual(['text', 'image']);
-    // A catalog that already declares image also upgrades the modality.
-    expect(normalizeVisionModelInputModalities('some-model', undefined, true))
-      .toEqual(['text', 'image']);
-  });
-
-  it('leaves non-vision models and explicitly image-capable models unchanged', () => {
-    expect(normalizeVisionModelInputModalities('deepseek-chat', undefined, false))
-      .toBeUndefined();
-    expect(normalizeVisionModelInputModalities('deepseek-chat', ['text'], false))
-      .toEqual(['text']);
-    // An explicitly image-capable vision model keeps its declaration as-is.
-    expect(normalizeVisionModelInputModalities('deepseek-v4-flash-vision-exp', ['text', 'image'], false))
-      .toEqual(['text', 'image']);
   });
 });

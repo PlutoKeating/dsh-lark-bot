@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ModelsDevCatalog } from '../../src/config/model-catalog.js';
 
 describe('ModelsDevCatalog', () => {
-  it('loads provider/model metadata without hardcoded names or effort levels and caches it', async () => {
+  it('loads provider/model metadata and caches it', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
       vendor: {
         name: 'Vendor Display',
@@ -13,7 +13,6 @@ describe('ModelsDevCatalog', () => {
             name: 'Vision Current',
             modalities: { input: ['text', 'image'], output: ['text'] },
             limit: { context: 123_000, output: 8_000 },
-            reasoning_options: [{ type: 'effort', values: ['tiny', 'large'] }],
           },
         },
       },
@@ -29,14 +28,12 @@ describe('ModelsDevCatalog', () => {
       id: 'vendor',
       name: 'Vendor Display',
       api: 'https://api.vendor.example/v1',
-      env: ['VENDOR_KEY'],
       models: [{
         id: 'vision-current',
         name: 'Vision Current',
         contextWindow: 123_000,
         maxTokens: 8_000,
         inputModalities: ['text', 'image'],
-        reasoningEfforts: ['tiny', 'large'],
       }],
     }]);
   });
@@ -51,5 +48,23 @@ describe('ModelsDevCatalog', () => {
     expect(await catalog.listProviders()).toHaveLength(1);
     fail = true;
     expect(await catalog.listProviders()).toHaveLength(1);
+  });
+
+  it('does not hold up every reader while the catalog is unreachable', async () => {
+    let now = 0;
+    const fetcher = vi.fn().mockRejectedValue(new Error('offline'));
+    const catalog = new ModelsDevCatalog({ fetcher, now: () => now });
+    await expect(catalog.listProviders()).rejects.toThrow('offline');
+    await expect(catalog.listProviders()).rejects.toThrow('offline');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    now = 60_000;
+    await expect(catalog.listProviders()).rejects.toThrow('offline');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats a limit of zero as unknown', async () => {
+    const body = { poe: { name: 'Poe', models: { m: { limit: { context: 0, output: 0 } } } } };
+    const catalog = new ModelsDevCatalog({ fetcher: vi.fn().mockResolvedValue(new Response(JSON.stringify(body))) });
+    expect((await catalog.listProviders())[0]?.models[0]).toMatchObject({ contextWindow: undefined, maxTokens: undefined });
   });
 });

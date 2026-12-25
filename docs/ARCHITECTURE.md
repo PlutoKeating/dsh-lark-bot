@@ -127,7 +127,7 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
    覆盖，由弱到强为各用户 profile 的 `cordis.patch.yml`、home 级 `$DSH_HOME/cordis.patch.yml`；bridge 只写 home 级，
    使用文件锁与原子写。凭据在 `$DSH_HOME/.credentials.yaml`（version 1，`refs` 存密钥值，`records` 存账号登录，
    0600）。桥接在每轮运行前调用 `DshProviderManager.resolveRuntimeModelRoute()` 把模型解析为「provider + model」，
-   并把选中的 DeepSeek 视觉模型以 `text,image` 幂等写入 `llm-deepseek` 配置，dsh 据此接受图片。SDK 适配器在
+   并把选中模型缺少的图片能力幂等写入它的 dsh 配置，dsh 据此接受图片。SDK 适配器在
    路由变化时为下一轮启动新进程（`/model use` 下一轮生效）；`agent-default-model`
    按 `{ provider, model }` 双字段写入。管理入口的主卡直接列出模型并以
    `provider/model` 路由执行 per-scope 热切换、标记按「scope > role > profile > dsh > env」
@@ -318,14 +318,11 @@ DeepSeek Harness (dsh) ──▶ 用户在 dsh 中配置的模型
     提醒热更新，只影响后续任务；其余字段（含默认权限）保存后串行重连，旧实例完整停止后才启动新的。只读时禁用保存。
     飞书侧的 scope 设置优先于这里的默认值。
 
-14. **模型目录能力保真与卡片自洽（issue #80）**：bridge 仍以 provider/settings 的目录为权威，
-    models.dev 运行时目录只负责发现 provider 展示名、模型能力与供应商声明的推理档位；短 TTL
-    缓存与 stale-on-error 避免目录抖动阻断聊天；首次离线时只投影 settings，并将对象形式
-    `agent-default-model` 作为其已配置 provider 的最小可解析条目，不存在代码内置模型或展示名兜底，
-    其他未知模型仍拒绝。bot 写回模型时只保存用户显式增量并保留 `inputModalities` 与图像预算字段；
-    选中的 DeepSeek 视觉模型会在运行准入时把该能力最小持久化到官方 runtime 目录；持久化在 YAML AST
-    上定点更新目标模型，不替换 `models` 序列，以保留部署者写在模型条目和字段上的注释。
-    卡片把 `agent-default-model` 的缺席条目合并进本次投影与点击路由，不反向篡改 provider 配置；
+14. **模型能力只有一个来源（issue #80、#209）**：`DshProviderManager.listProviders()` 给出模型与能力，卡片、命令和运行时都读它。
+    dsh 配置里声明的值优先；缺少的由 models.dev 补上；仍然没有就是未知，不按名称猜测。运行前把补上的图片能力写入
+    dsh 配置，dsh 才会把图片交给模型。自定义 provider 只列出 dsh 会接受的模型。修改在文件锁内
+    先读后写，按模型 id 合并并保留其他字段；被修改的配置行整行重写，行内注释不保留。
+    目录短 TTL 缓存、stale-on-error，失败后 1 分钟内不重试，避免目录抖动阻断聊天；离线时 `agent-default-model` 仍可解析。
     按钮按 provider 去除公共前缀、每行最多两个，以保证移动端可辨认。
 
 15. **dsh-TUI 兼容**：保持单仓库单包。唯一根 `dsh-plugin.json` 声明 v0.15 host facet 与 optional fallback；公开可选

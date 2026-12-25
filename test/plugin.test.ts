@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -204,6 +206,11 @@ describe('dsh-lark-bot bundle plugin', () => {
       '',
     ].join('\n'));
     vi.stubEnv('DSH_HOME', dshHome);
+    const catalog = createServer((_request, response) => response.end(JSON.stringify({ deepseek: {
+      name: 'DeepSeek', models: { 'deepseek-v4-flash-vision-exp': { modalities: { input: ['text', 'image'] } } },
+    } })));
+    await new Promise<void>((resolve) => { catalog.listen(0, '127.0.0.1', resolve); });
+    vi.stubEnv('DSH_LARK_MODEL_CATALOG_URL', `http://127.0.0.1:${String((catalog.address() as AddressInfo).port)}/`);
 
     const { ctx, provided } = makeCtx();
     const adapter = fakeAdapter();
@@ -252,6 +259,7 @@ describe('dsh-lark-bot bundle plugin', () => {
       await vi.waitFor(() => expect(JSON.stringify(channel.send.mock.calls)).toContain('已完成'));
     } finally {
       await dispose();
+      catalog.close();
     }
   }, 15_000);
 

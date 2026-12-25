@@ -163,26 +163,41 @@ export class DshSettingsStore {
     return JSON.stringify(this.effective());
   }
 
-  async write(id: ModelRow, config: Record<string, unknown>): Promise<void> {
+  /**
+   * Change a row based on its effective configuration, both under one lock so
+   * that no concurrent change is lost. `change` returns the new configuration,
+   * `undefined` to leave the row alone, or `null` to remove it.
+   */
+  async update(
+    id: ModelRow,
+    change: (current: Record<string, unknown>) => Record<string, unknown> | null | undefined,
+  ): Promise<void> {
+    if (change(this.effective()[id] ?? {}) === undefined) return;
     await this.edit((document) => {
-      const row = overrides(document).get(id);
-      if (row) row.set('config', document.createNode(config));
-      else document.add(document.createNode({ id, config }));
-    });
-  }
-
-  /** Remove a row's configuration, hiding values that a weaker layer still supplies. */
-  async clear(id: ModelRow): Promise<void> {
-    if (this.effective()[id] === undefined) return;
-    if (this.inherited()[id] !== undefined) return this.write(id, {});
-    await this.edit((document) => {
+      const effective = this.effective()[id];
+      let config = change(effective ?? {});
+      if (config === undefined || (config === null && effective === undefined)) return false;
+      // An empty row hides the values a weaker layer still supplies.
+      if (config === null && this.inherited()[id] !== undefined) config = {};
       const row = overrides(document).get(id);
       const list = document.contents;
-      if (row && isSeq(list)) list.items = list.items.filter((item) => item !== row);
+      if (config === null) {
+        if (isSeq(list)) list.items = list.items.filter((item) => item !== row);
+      } else if (row) row.set('config', document.createNode(config));
+      else document.add(document.createNode({ id, config }));
+      return true;
     });
   }
 
-  private async edit(change: (document: Document) => void): Promise<void> {
+  async write(id: ModelRow, config: Record<string, unknown>): Promise<void> {
+    await this.update(id, () => config);
+  }
+
+  async clear(id: ModelRow): Promise<void> {
+    await this.update(id, () => null);
+  }
+
+  private async edit(change: (document: Document) => boolean): Promise<void> {
     await mkdir(dirname(this.homePatch), { recursive: true });
     await withFileLock(this.homePatch, async () => {
       const text = await readFile(this.homePatch, 'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -191,7 +206,7 @@ export class DshSettingsStore {
       });
       const document = parse(text, this.homePatch) ?? new Document([], YAML_OPTIONS);
       if (!isSeq(document.contents)) throw new Error(`${this.homePatch} must be a YAML list`);
-      change(document);
+      if (!change(document)) return;
       await writeFileAtomic(this.homePatch, document.toString(), {});
     });
   }

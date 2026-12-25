@@ -197,8 +197,8 @@ bot 会为每个飞书 scope 默认保存最近 40 条对话（`/retention` 可�
 可手动导出）；`/new` 只清空当前 `scope + workspace` 的会话记忆，其他工作区可切回续接。
 
 发送图片时，bot 会先下载到本地 media 目录，按内容识别 PNG/JPEG/WebP/GIF 并补全扩展名，
-作为原生图片内容发送并由 dsh 附件库入库。每轮运行前还会把选中的 `deepseek-official` 视觉模型登记到
-`llm-deepseek` 配置并声明 `inputModalities: [text, image]`，dsh 据此接受图片。发送文本类文件时，会把文件内容注入给
+作为原生图片内容发送并由 dsh 附件库入库。每轮运行前还会把选中模型的图片能力写入它的
+dsh 配置，dsh 据此接受图片；识别不了的模型用 `/model add <provider> <modelId> --input-modalities text,image` 声明一次。发送文本类文件时，会把文件内容注入给
 dsh 处理。
 
 **agent 向你提问**：需要你拍板、确认或补充信息时，agent 弹一张问答卡。可以提交卡片，也可以直接打字作答。等待期间

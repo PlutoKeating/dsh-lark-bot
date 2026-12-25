@@ -279,12 +279,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
       const id = asString(data.id)!;
       const displayName = stringField(data, 'display-name');
       const apiKeyEnv = stringField(data, 'api-key-env');
-      const models = asStringList(data.models).map((modelId) => ({
-        id: modelId,
-        name: undefined,
-        contextWindow: undefined,
-        maxTokens: undefined,
-      }));
+      const models = asStringList(data.models).map((modelId) => ({ id: modelId }));
       await ctx.dshConfig.upsertPiAiProvider({
         id,
         ...(displayName === undefined ? {} : { displayName }),
@@ -399,14 +394,7 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
           ...(field === 'base-url' && baseURL ? { baseURL } : {}),
           ...(field === 'api-key-env' && apiKeyEnv ? { apiKeyEnv } : {}),
           ...(field === 'models'
-            ? {
-                models: asStringList(data.value).map((modelId) => ({
-                  id: modelId,
-                  name: undefined,
-                  contextWindow: undefined,
-                  maxTokens: undefined,
-                })),
-              }
+            ? { models: asStringList(data.value).map((modelId) => ({ id: modelId })) }
             : {}),
         });
       }
@@ -500,8 +488,6 @@ const FLOWS: Record<ConfigWizardFlowId, WizardFlow> = {
         const entry: DshModelEntry = {
           id: modelId,
           name,
-          contextWindow: undefined,
-          maxTokens: undefined,
           inputModalities: inputModalities.length > 0 ? inputModalities : undefined,
         };
         if (providerId === DEEPSEEK_PROVIDER) {
@@ -888,11 +874,7 @@ export async function handleConfigHubAction(
       return;
     case 'model-use-direct': {
       const selection = String(value.option);
-      let route = await ctx.dshConfig.resolveModelRoute(selection);
-      if (!route) {
-        const fallback = await ctx.dshConfig.defaultModelSelection();
-        if (fallback && `${fallback.provider}/${fallback.model}` === selection) route = fallback;
-      }
+      const route = await ctx.dshConfig.resolveModelRoute(selection);
       if (!route) return changed(ctx, '⚠️ 该模型已不可用，请刷新后重试。');
       const qualified = `${route.provider}/${route.model}`;
       ctx.models.set(ctx.scope, qualified);
