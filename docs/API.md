@@ -1153,11 +1153,18 @@ dsh 重新在线时（用户手动启动或退出安全模式后），守护立�
 - `installGuardian({ env, dshProfile?, bridgeProfile?, dryRun?, run?, rootOverride? })`：
   写入 `~/.dsh-lark/guardian.json`，并按平台写 systemd user unit / LaunchAgent plist /
   Windows 启动项，尝试激活（`systemctl --user enable --now` / `launchctl bootstrap`），失败时
-  打印手动命令；Linux systemd unit 的 PATH 必须先经 `stableGuardianServicePath` 过滤。
+  打印手动命令。
 - `uninstallGuardian({ env, run?, rootOverride? })`：停用并删除服务文件，保留状态文件。
-- `stableGuardianServicePath(nodeBin, inheritedPath?)`：把 Node 可执行文件目录置于首位，过滤
-  `_npx`、Guardian update-worker npm cache 与所有 `node_modules/.bin`，并对剩余稳定 PATH 去重。
 - `systemdUnit` / `launchdPlist` / `windowsStartupCmd`：纯函数生成单元文件内容（可测试）。
+
+守护与引擎服务的启动项都按 `PATH` 查找 `node`，安装时所用 Node 的目录排在首位；该版本被版本管理器或
+Homebrew 删除后，启动项改用 `PATH` 上的下一个 `node`。`src/platform/path.ts`：
+
+- `sanitizeServicePath(nodeBin, inheritedPath?)`：把 Node 可执行文件目录置于首位，过滤
+  `_npx`、Guardian update-worker npm cache 与所有 `node_modules/.bin`，并对剩余稳定 PATH 去重。
+- `nodeLaunchCommand(nodeBin, inheritedPath?)`：systemd / launchd / XDG 自启动共用的
+  `/usr/bin/env PATH=… node`。
+- `windowsNodePathPrefix(nodeDir)`：Windows 启动项与计划任务共用，在用户登录时的 `%PATH%` 前加该目录。
 
 CLI：`dsh-lark-bot setup`（默认安装守护，`--no-guardian` 跳过）、
 `dsh-lark-bot guardian run|install|uninstall|status`。

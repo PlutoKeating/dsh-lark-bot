@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { runCommand } from './command.js';
+import { join, win32 } from 'node:path';
+import { windowsNodePathPrefix } from '../platform/path.js';
+import { runCommand, serviceCliArgs } from './command.js';
 import type {
   CommandRunner,
   ServiceController,
@@ -27,15 +28,15 @@ export function buildScheduledTaskScript(
 ): string {
   const vars = [
     `$taskName = ${psQuote(spec.serviceName)}`,
-    `$command = ${psQuote(spec.commandPath)}`,
-    `$arguments = ${psQuote(spec.commandArgs.map((arg) => `"${arg.replace(/"/g, '\\"')}"`).join(' '))}`,
+    `$nodePath = ${psQuote(windowsNodePathPrefix(win32.dirname(spec.nodePath)))}`,
+    `$arguments = ${psQuote(serviceCliArgs(spec).map((arg) => `"${arg.replace(/"/g, '\\"')}"`).join(' '))}`,
     `$log = ${psQuote(spec.logFile)}`,
     `$profile = ${psQuote(spec.profile)}`,
-    `$workDir = ${psQuote(dirname(spec.commandPath))}`,
+    `$workDir = ${psQuote(win32.dirname(spec.cliJsPath))}`,
   ].join('\n');
 
   const install = [
-    `$inner = '"' + $command + '" ' + $arguments + ' >> "' + $log + '" 2>&1'`,
+    `$inner = $nodePath + '&& node ' + $arguments + ' >> "' + $log + '" 2>&1'`,
     `$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/d /s /c "' + $inner + '"') -WorkingDirectory $workDir`,
     `$trigger = New-ScheduledTaskTrigger -AtLogOn`,
     `$settings = New-ScheduledTaskSettingsSet -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`,

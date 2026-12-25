@@ -267,12 +267,14 @@ export async function findGuardianProcess(
   const run = options.run ?? captureOutput;
   const isAlive = options.isAlive ?? isProcessAlive;
   const currentPid = options.currentPid ?? process.pid;
-  const candidates = (await listProcesses(platform, run)).filter(
+  const matches = (await listProcesses(platform, run)).filter(
     (entry) =>
       entry.pid !== currentPid &&
       matchGuardianProcess(entry.cmdline) &&
       isAlive(entry.pid),
   );
+  // A version manager's node shim stays alive as the parent of the real node.
+  const candidates = matches.filter((entry) => !matches.some((other) => other.ppid === entry.pid));
   if (candidates.length !== 1) return undefined;
   const candidate = candidates[0];
   if (candidate === undefined) return undefined;

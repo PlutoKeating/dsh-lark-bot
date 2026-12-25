@@ -2,7 +2,7 @@ import { mkdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../platform/atomic-write.js';
-import { runCommand } from './command.js';
+import { posixServiceCommand, runCommand } from './command.js';
 import type {
   CommandRunner,
   ServiceController,
@@ -22,14 +22,13 @@ export function defaultSystemdUnitDir(): string {
 }
 
 export function quoteSystemdArg(arg: string): string {
-  if (!/[\s"\\]/.test(arg)) return arg;
-  return `"${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  const escaped = arg.replace(/%/g, '%%');
+  if (!/[\s"\\]/.test(arg)) return escaped;
+  return `"${escaped.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 export function buildSystemdUnit(spec: ServiceSpec): string {
-  const exec = [spec.commandPath, ...spec.commandArgs]
-    .map(quoteSystemdArg)
-    .join(' ');
+  const exec = posixServiceCommand(spec).map(quoteSystemdArg).join(' ');
   return [
     '[Unit]',
     `Description=dsh-lark-bot managed dsh profile (${spec.profile})`,

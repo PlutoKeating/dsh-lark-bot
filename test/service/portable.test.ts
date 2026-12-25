@@ -19,11 +19,9 @@ function makeSpec(overrides: Partial<ServiceSpec> = {}): ServiceSpec {
     nodePath: '/usr/bin/node',
     cliJsPath: '/home/user/lib/node_modules/dsh-lark-bot/dist/cli.js',
     dshBin: '/opt/dsh.js',
-    commandPath: '/usr/bin/node',
-    commandArgs: ['/opt/dsh.js', '--profile', 'default'],
     envFile: '/home/user/.dsh-lark/service/service.env',
     logFile: '/home/user/.dsh-lark/profiles/default/logs/bot.log',
-    env: {},
+    env: { PATH: '/usr/bin' },
     ...overrides,
   };
 }
@@ -34,7 +32,7 @@ describe('buildDesktopEntry', () => {
     expect(entry).toContain('[Desktop Entry]');
     expect(entry).toContain('X-GNOME-Autostart-enabled=true');
     expect(entry).toContain(
-      'Exec=/usr/bin/node /home/user/lib/node_modules/dsh-lark-bot/dist/cli.js service-supervise --profile default --env-file /home/user/.dsh-lark/service/service.env',
+      'Exec=/usr/bin/env PATH=/usr/bin node /home/user/lib/node_modules/dsh-lark-bot/dist/cli.js service-supervise --profile default --env-file /home/user/.dsh-lark/service/service.env',
     );
   });
 });
@@ -66,12 +64,12 @@ describe('PortableServiceController', () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-lark-portable-'));
     const autostart = join(dir, 'autostart');
     const serviceDir = join(dir, 'service');
-    const spawned: Array<{ nodePath: string; args: string[] }> = [];
+    const spawned: Array<{ command: string; args: string[] }> = [];
     const controller = new PortableServiceController({
       autostartDir: autostart,
       serviceDir,
-      spawnDetached: (nodePath, args) => {
-        spawned.push({ nodePath, args: [...args] });
+      spawnDetached: (command, args) => {
+        spawned.push({ command, args: [...args] });
         return { pid: 123, kill: vi.fn(), unref: () => undefined } as never;
       },
       processIdentity: async () => ({
@@ -84,8 +82,10 @@ describe('PortableServiceController', () => {
       await controller.installAndStart(makeSpec());
       expect(spawned).toEqual([
         {
-          nodePath: '/usr/bin/node',
+          command: '/usr/bin/env',
           args: [
+            'PATH=/usr/bin',
+            'node',
             '/home/user/lib/node_modules/dsh-lark-bot/dist/cli.js',
             'service-supervise',
             '--profile',

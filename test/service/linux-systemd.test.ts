@@ -16,8 +16,6 @@ function makeSpec(overrides: Partial<ServiceSpec> = {}): ServiceSpec {
     nodePath: '/usr/bin/node',
     cliJsPath: '/home/user/lib/node_modules/dsh-lark-bot/dist/cli.js',
     dshBin: '/opt/dsh.js',
-    commandPath: '/usr/bin/node',
-    commandArgs: ['/opt/dsh.js', '--profile', 'default'],
     envFile: '/home/user/.dsh-lark/service/service.env',
     logFile: '/home/user/.dsh-lark/profiles/default/logs/bot.log',
     env: { PATH: '/usr/bin' },
@@ -49,7 +47,7 @@ describe('buildSystemdUnit', () => {
     expect(unit).toContain('Restart=always');
     expect(unit).toContain('RestartSec=5');
     expect(unit).toContain(
-      'ExecStart=/usr/bin/node /opt/dsh.js --profile default',
+      'ExecStart=/usr/bin/env PATH=/usr/bin node /home/user/lib/node_modules/dsh-lark-bot/dist/cli.js service-run --profile default --env-file /home/user/.dsh-lark/service/service.env',
     );
     expect(unit).toContain('EnvironmentFile=/home/user/.dsh-lark/service/service.env');
     expect(unit).toContain(
@@ -60,13 +58,13 @@ describe('buildSystemdUnit', () => {
   it('quotes executable arguments containing spaces', () => {
     const unit = buildSystemdUnit(
       makeSpec({
-        commandPath: '/opt/node 22/bin/node',
-        commandArgs: ['/home/user/my packages/dsh.js', '--profile', 'work bot'],
+        nodePath: '/opt/node 22/bin/node',
+        cliJsPath: '/home/user/my packages/cli.js',
         profile: 'work bot',
       }),
     );
     expect(unit).toContain(
-      'ExecStart="/opt/node 22/bin/node" "/home/user/my packages/dsh.js" --profile "work bot"',
+      'ExecStart=/usr/bin/env "PATH=/opt/node 22/bin:/usr/bin" node "/home/user/my packages/cli.js" service-run --profile "work bot"',
     );
   });
 });

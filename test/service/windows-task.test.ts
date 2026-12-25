@@ -14,8 +14,6 @@ function makeSpec(): ServiceSpec {
     nodePath: 'C:\\Program Files\\nodejs\\node.exe',
     cliJsPath: 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\dsh-lark-bot\\dist\\cli.js',
     dshBin: 'C:\\Users\\me\\dsh.js',
-    commandPath: 'C:\\Program Files\\nodejs\\node.exe',
-    commandArgs: ['C:\\Users\\me\\dsh.js', '--profile', 'default'],
     envFile: 'C:\\Users\\me\\.dsh-lark\\service\\service.env',
     logFile: 'C:\\Users\\me\\.dsh-lark\\profiles\\default\\logs\\bot.log',
     env: { DEEPSEEK_API_KEY: 'sk-secret' },
@@ -31,8 +29,11 @@ describe('buildScheduledTaskScript', () => {
     expect(script).toContain('-ExecutionTimeLimit ([TimeSpan]::Zero)');
     // `/s` strips exactly the outer pair of quotes and keeps the ones around paths with spaces.
     expect(script).toContain(`-Argument ('/d /s /c "' + $inner + '"')`);
-    expect(script).toContain('dsh.js');
-    expect(script).toContain('--profile');
+    expect(script).toContain(`$nodePath = 'set "PATH=C:\\Program Files\\nodejs;%PATH%"'`);
+    expect(script).toContain(`$inner = $nodePath + '&& node ' + $arguments`);
+    expect(script).toContain(`dist\\cli.js" "service-run" "--profile" "default"`);
+    // The working directory must outlive the Node version that installed the task.
+    expect(script).toContain(`$workDir = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\dsh-lark-bot\\dist'`);
     expect(script).toContain('Register-ScheduledTask');
     expect(script).toContain('Start-ScheduledTask');
   });

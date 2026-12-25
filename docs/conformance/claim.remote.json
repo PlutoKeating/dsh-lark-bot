@@ -3,7 +3,7 @@
   "subject": "io.github.plutokeating.dsh-lark-bot@0.23.6",
   "specVersion": "community-v0.15",
   "hostDescriptorDigest": "sha256:993dd0fccfcd38c2d7bad2186ed725fa524a58f5572fe9df248d37d4319dbd47",
-  "artifactDigest": "sha256:2f288f4af8b4194e90f1e6293c9d6f1863f5bcefd2dfd0032ac2bad7cd348e73",
+  "artifactDigest": "sha256:0d64205dce3780fb2960d4856a72c9109293b4fb2c474eb3c79b5f768a16698f",
   "suiteVersion": "0.15.0-experimental+e1b902b0",
   "evidenceLevel": "Tested",
   "result": "pass",

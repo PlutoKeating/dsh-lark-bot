@@ -85,6 +85,21 @@ describe('guardian process watch', () => {
     );
   });
 
+  it('takes the real node, not the version-manager shim that started it', async () => {
+    const args = '"C:\\Users\\u\\dsh-lark-bot\\dist\\cli.js" guardian run';
+    const run = vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify([
+        { ProcessId: 6262, ParentProcessId: 1, CommandLine: `node ${args}` },
+        { ProcessId: 6263, ParentProcessId: 6262, CommandLine: `"C:\\node\\24\\node.exe" ${args}` },
+      ]),
+      stderr: '',
+    }));
+
+    await expect(findGuardianProcess({ platform: 'win32', currentPid: 9000, run, isAlive: () => true }))
+      .resolves.toEqual(expect.objectContaining({ pid: 6263 }));
+  });
+
   it('fails closed when multiple resident guardian commands are alive', async () => {
     const run = vi.fn(async (command: string) => command === 'systemctl'
       ? { code: 0, stdout: '7001\n', stderr: '' }
