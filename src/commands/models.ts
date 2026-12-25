@@ -54,7 +54,7 @@ function requireAdmin(ctx: CommandContext): boolean {
   return true;
 }
 
-function formatModel(model: { id: string; name: string | undefined }): string {
+function formatModel(model: DshModelEntry): string {
   return model.name ? `\`${model.id}\` (${model.name})` : `\`${model.id}\``;
 }
 
@@ -79,8 +79,6 @@ function deepseekModelInput(args: {
   return {
     id: args.id,
     name: args.flags.name,
-    contextWindow: undefined,
-    maxTokens: undefined,
     inputModalities: inputModalities as Array<'text' | 'image'> | undefined,
   };
 }
@@ -179,10 +177,10 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
     if (sub === 'add') {
       if (providerId === DEEPSEEK_PROVIDER) {
         await ctx.dshConfig.addDeepseekModel(deepseekModelInput({ id, flags }));
-        await reply(ctx, `已添加模型：\`${providerId}\` → \`${id}\`（dsh 配置已更新，下一请求生效）。`, `Added model \`${providerId}\` → \`${id}\`. The dsh configuration was updated; the next request will use it.`);
+        await reply(ctx, `已保存模型：\`${providerId}\` → \`${id}\`（dsh 配置已更新，下一请求生效）。`, `Saved model \`${providerId}\` → \`${id}\`. The dsh configuration was updated; the next request will use it.`);
       } else {
         await ctx.dshConfig.addPiAiModel(providerId, deepseekModelInput({ id, flags }));
-        await reply(ctx, `已添加模型：\`${providerId}\` → \`${id}\`（dsh 配置已更新，下一请求生效）。`, `Added model \`${providerId}\` → \`${id}\`. The dsh configuration was updated; the next request will use it.`);
+        await reply(ctx, `已保存模型：\`${providerId}\` → \`${id}\`（dsh 配置已更新，下一请求生效）。`, `Saved model \`${providerId}\` → \`${id}\`. The dsh configuration was updated; the next request will use it.`);
       }
     } else if (providerId === DEEPSEEK_PROVIDER) {
       const removed = await ctx.dshConfig.removeDeepseekModel(id);
@@ -248,12 +246,7 @@ export async function handleProvider(args: string, ctx: CommandContext): Promise
       await reply(ctx, '用法：`/provider add|update <id> --api <protocol> --base-url <url> --model <modelId> [--display-name <name>] [--api-key-env <ref>]`', 'Usage: `/provider add|update <id> --api <protocol> --base-url <url> --model <modelId> [--display-name <name>] [--api-key-env <ref>]`');
       return;
     }
-    const models = (repeated.model ?? []).map((modelId) => ({
-      id: modelId,
-      name: undefined,
-      contextWindow: undefined,
-      maxTokens: undefined,
-    }));
+    const models = (repeated.model ?? []).map((modelId) => ({ id: modelId }));
     try {
       await ctx.dshConfig.upsertPiAiProvider({
         id,

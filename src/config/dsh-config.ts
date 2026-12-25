@@ -14,6 +14,8 @@ import {
 
 export const DEEPSEEK_NAMESPACE = 'llm-deepseek' satisfies ModelRow;
 export const DEEPSEEK_PROVIDER = 'deepseek-official';
+/** DeepSeek in the public model catalog. */
+const DEEPSEEK_CATALOG_ID = 'deepseek';
 /** Route that uses the DeepSeek account signed in through dsh instead of an API key. */
 export const DEEPSEEK_ACCOUNT_PROVIDER = 'deepseek-account';
 const DEEPSEEK_ACCOUNT_RECORD = 'deepseek-account-platform/default';
@@ -56,54 +58,10 @@ const CREDENTIAL_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export interface DshModelEntry {
   id: string;
-  name: string | undefined;
-  contextWindow: number | undefined;
-  maxTokens: number | undefined;
+  name?: string | undefined;
+  contextWindow?: number | undefined;
+  maxTokens?: number | undefined;
   inputModalities?: Array<'text' | 'image'> | undefined;
-  imagePixelBudget?: number | undefined;
-  imageMaxBytes?: number | undefined;
-  /** Runtime catalog metadata; not written into the provider settings schema. */
-  reasoningEfforts?: string[] | undefined;
-}
-
-const VISION_MODEL_ID_TOKEN = /(^|[-_.])(vision|vlm|vl|4v)([-_.]|$)/i;
-const VISION_MODEL_ID_GPT4O = /(^|[-_.])4o([-_.]|$)/i;
-const VISION_MODEL_ID_IMAGE = /image/i;
-
-/**
- * Whether a model id signals image (vision) capabilities. The upstream harness
- * rejects image input for a model whose `inputModalities` does not include
- * `'image'`, so a vision model whose modality is left unset silently fails the
- * whole turn. This is a conservative name heuristic, used as a fallback when
- * the models.dev catalog does not declare the modality.
- */
-export function isVisionModelId(modelId: string): boolean {
-  return (
-    VISION_MODEL_ID_TOKEN.test(modelId) ||
-    VISION_MODEL_ID_GPT4O.test(modelId) ||
-    VISION_MODEL_ID_IMAGE.test(modelId)
-  );
-}
-
-/**
- * Default the input modalities for a vision-capable model to `['text','image']`.
- * `current` is the explicitly configured value (undefined when unset); pass
- * `catalogDeclaresImage` when the models.dev catalog marks the model as image
- * capable. Returns `current` unchanged for non-vision models so no model
- * config is rewritten; for vision models it guarantees both `text` and `image`
- * are declared.
- */
-export function normalizeVisionModelInputModalities(
-  id: string,
-  current: Array<'text' | 'image'> | undefined,
-  catalogDeclaresImage: boolean,
-): Array<'text' | 'image'> | undefined {
-  const isVision = catalogDeclaresImage || isVisionModelId(id);
-  if (!isVision) return current;
-  const result = new Set<'text' | 'image'>(current ?? []);
-  result.add('text');
-  result.add('image');
-  return [...result];
 }
 
 export interface DshProviderSummary {
@@ -161,10 +119,6 @@ function defaultModelSelectionFromSettings(
   return undefined;
 }
 
-function deepEqualJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
 /** `llm-deepseek` names a model's input kinds `inputModalities`; `llm-pi-ai` names them `input`. */
 type ModalityField = 'inputModalities' | 'input';
 
@@ -176,31 +130,14 @@ function declaredModalities(raw: Record<string, unknown>): Array<'text' | 'image
   );
 }
 
-function parseModels(value: unknown): DshModelEntry[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const models: DshModelEntry[] = [];
-  for (const raw of value) {
-    if (!isMapLike(raw) || typeof raw.id !== 'string' || raw.id.length === 0) continue;
-    models.push({
-      id: raw.id,
-      name: typeof raw.name === 'string' ? raw.name : undefined,
-      contextWindow:
-        typeof raw.contextWindow === 'number' ? raw.contextWindow : undefined,
-      maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : undefined,
-      // A vision model whose modality is unset must still declare image input
-      // (issue #96): without it the upstream harness rejects the image and the
-      // whole turn fails.
-      inputModalities: normalizeVisionModelInputModalities(
-        raw.id,
-        declaredModalities(raw),
-        false,
-      ),
-      imagePixelBudget:
-        typeof raw.imagePixelBudget === 'number' ? raw.imagePixelBudget : undefined,
-      imageMaxBytes: typeof raw.imageMaxBytes === 'number' ? raw.imageMaxBytes : undefined,
-    });
-  }
-  return models;
+function parseModels(value: unknown): DshModelEntry[] {
+  return rawModels(value).flatMap((raw) => typeof raw.id === 'string' && raw.id.length > 0 ? [{
+    id: raw.id,
+    name: typeof raw.name === 'string' ? raw.name : undefined,
+    contextWindow: typeof raw.contextWindow === 'number' ? raw.contextWindow : undefined,
+    maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : undefined,
+    inputModalities: declaredModalities(raw),
+  }] : []);
 }
 
 /** Raw model entries preserved verbatim so exotic fields survive round-trips. */
@@ -213,80 +150,68 @@ function deepseekModels(section: Record<string, unknown>): Record<string, unknow
   return Array.isArray(section.models) ? rawModels(section.models) : [...DEEPSEEK_CATALOG];
 }
 
-function modelRecord(input: DshModelEntry, field: ModalityField): Record<string, unknown> {
-  const record: Record<string, unknown> = { id: input.id };
-  if (input.name !== undefined) record.name = input.name;
-  if (input.contextWindow !== undefined) record.contextWindow = input.contextWindow;
-  if (input.maxTokens !== undefined) record.maxTokens = input.maxTokens;
-  // Ensure a vision model is persisted with image input declared (issue #96),
-  // even when `/model add` was issued without `--input-modalities`.
-  const modalities = normalizeVisionModelInputModalities(
-    input.id,
-    input.inputModalities,
-    false,
-  );
-  if (modalities !== undefined) record[field] = modalities;
-  if (input.imagePixelBudget !== undefined) record.imagePixelBudget = input.imagePixelBudget;
-  if (input.imageMaxBytes !== undefined) record.imageMaxBytes = input.imageMaxBytes;
-  return record;
+/** A model entry to store: `current` with the fields given in `input` changed and every other one kept. */
+function modelRecord(
+  input: DshModelEntry,
+  field: ModalityField,
+  current: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const { id, inputModalities, ...rest } = input;
+  const given = Object.entries({ ...rest, [field]: inputModalities }).filter(([, value]) => value !== undefined);
+  return { ...current, id, ...Object.fromEntries(given) };
 }
 
-function normalizedOrigin(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  try {
-    return new URL(value).origin.toLowerCase();
-  } catch {
-    return undefined;
+/** `models` with one model added, or changed when it is already there. */
+function withModel(
+  models: Record<string, unknown>[],
+  input: DshModelEntry,
+  field: ModalityField,
+  provider: string,
+): Record<string, unknown>[] {
+  const existing = models.find((model) => model.id === input.id);
+  if (!existing) return [...models, modelRecord(input, field)];
+  if (Object.entries(input).every(([key, value]) => key === 'id' || value === undefined)) {
+    throw new Error(`模型 ${input.id} 已存在于 ${provider}；如需声明它能看图，请加 --input-modalities text,image`);
   }
+  return models.map((model) => model === existing ? modelRecord(input, field, existing) : model);
 }
 
+function origin(value: unknown): string | undefined {
+  return typeof value === 'string' && URL.canParse(value) ? new URL(value).origin : undefined;
+}
+
+/** The public catalog entry of a provider: the one behind the same endpoint, or else of the same id. */
 function catalogProviderFor(
   providers: readonly CatalogProvider[],
-  input: { id: string; baseURL: unknown; credentialRef: string | undefined },
+  id: string,
+  baseURL: unknown,
 ): CatalogProvider | undefined {
-  const byId = providers.find((provider) => provider.id === input.id);
-  if (byId) return byId;
-  const byQualifiedId = providers.find(
-    (provider) => input.id.startsWith(`${provider.id}-`) || input.id.endsWith(`-${provider.id}`),
-  );
-  if (byQualifiedId) return byQualifiedId;
-  const origin = normalizedOrigin(input.baseURL);
-  const byApi = origin === undefined
-    ? undefined
-    : providers.find((provider) => normalizedOrigin(provider.api) === origin);
-  if (byApi) return byApi;
-  return input.credentialRef === undefined || origin !== undefined
-    ? undefined
-    : providers.find((provider) => provider.env.includes(input.credentialRef!));
+  const endpoint = origin(baseURL);
+  return (endpoint === undefined ? undefined : providers.find((provider) => origin(provider.api) === endpoint))
+    ?? providers.find((provider) => provider.id === id);
 }
 
-function mergeCatalogModels(
+/**
+ * Fill what a configured model leaves open with what is publicly known. The
+ * configuration always wins. A model its own provider entry does not list, as
+ * behind a private gateway, takes image input from the other providers that
+ * offer the same model id, provided they all agree.
+ */
+function describeModel(
+  model: DshModelEntry,
   catalog: CatalogProvider | undefined,
-  configured: DshModelEntry[] | undefined,
-): DshModelEntry[] {
-  const models = new Map<string, DshModelEntry>();
-  for (const model of catalog?.models ?? []) models.set(model.id, model);
-  for (const model of configured ?? []) {
-    const discovered = models.get(model.id);
-    models.set(model.id, {
-      id: model.id,
-      name: model.name ?? discovered?.name,
-      contextWindow: model.contextWindow ?? discovered?.contextWindow,
-      maxTokens: model.maxTokens ?? discovered?.maxTokens,
-      // The catalog marks a model image-capable via inputModalities; when the
-      // user configured the model without declaring it, default the modality so
-      // the harness accepts images (issue #96).
-      inputModalities: normalizeVisionModelInputModalities(
-        model.id,
-        model.inputModalities ?? discovered?.inputModalities,
-        discovered?.inputModalities?.includes('image') ?? false,
-      ),
-      imagePixelBudget: model.imagePixelBudget ?? discovered?.imagePixelBudget,
-      imageMaxBytes: model.imageMaxBytes ?? discovered?.imageMaxBytes,
-      reasoningEfforts: model.reasoningEfforts ?? discovered?.reasoningEfforts,
-    });
-  }
-  return [...models.values()];
+  providers: readonly CatalogProvider[],
+): DshModelEntry {
+  const known = catalog?.models.find(({ id }) => id === model.id);
+  const elsewhere = known ? [] : providers.flatMap(({ models }) => models.filter(({ id }) => id === model.id));
+  const image = elsewhere.length > 0 && elsewhere.every(({ inputModalities }) => inputModalities?.includes('image'));
+  return {
+    id: model.id,
+    name: model.name ?? known?.name,
+    contextWindow: model.contextWindow ?? known?.contextWindow,
+    maxTokens: model.maxTokens ?? known?.maxTokens,
+    inputModalities: model.inputModalities ?? known?.inputModalities ?? (image ? ['text', 'image'] : undefined),
+  };
 }
 
 function validateProviderId(id: string): void {
@@ -429,6 +354,16 @@ async function readOptional(file: string): Promise<string | undefined> {
   }
 }
 
+/** A provider the user configured wins over the built-in DeepSeek one. */
+function routeIn(providers: readonly DshProviderSummary[], selection: string): DshModelSelection | undefined {
+  const separator = selection.indexOf('/');
+  const model = separator > 0 ? selection.slice(separator + 1) : selection;
+  const offering = providers.filter((provider) =>
+    (separator <= 0 || provider.id === selection.slice(0, separator)) && provider.models.some(({ id }) => id === model));
+  const provider = offering.find(({ configured }) => configured) ?? offering[0];
+  return provider && { provider: provider.id, model };
+}
+
 export class DshProviderManager {
   private readonly home: string;
   private readonly env: NodeJS.ProcessEnv;
@@ -502,15 +437,7 @@ export class DshProviderManager {
         provider.id !== configuredDefault.provider
         || provider.models.some((model) => model.id === configuredDefault.model)
       ) return provider;
-      return {
-        ...provider,
-        models: [...provider.models, {
-          id: configuredDefault.model,
-          name: undefined,
-          contextWindow: undefined,
-          maxTokens: undefined,
-        }],
-      };
+      return { ...provider, models: [...provider.models, { id: configuredDefault.model }] };
     });
   }
 
@@ -525,11 +452,10 @@ export class DshProviderManager {
       typeof deepseek.apiKeyEnv === 'string' && deepseek.apiKeyEnv.length > 0
         ? deepseek.apiKeyEnv
         : DEEPSEEK_DEFAULT_API_KEY_ENV;
-    const catalog = catalogProviderFor(catalogProviders, {
-      id: DEEPSEEK_PROVIDER,
-      baseURL: deepseek.baseURL,
-      credentialRef,
-    });
+    const catalog = catalogProviderFor(catalogProviders, DEEPSEEK_CATALOG_ID, deepseek.baseURL);
+    const declared = parseModels(deepseekModels(deepseek));
+    // dsh sends any model id to DeepSeek, so what the catalog adds can be used as well.
+    const others = (catalog?.models ?? []).filter(({ id }) => !declared.some((model) => model.id === id));
     return {
       id: DEEPSEEK_PROVIDER,
       displayName: catalog?.name ?? DEEPSEEK_PROVIDER,
@@ -537,7 +463,7 @@ export class DshProviderManager {
       configured: Object.keys(deepseek).length > 0,
       credentialRef,
       credentialReady: await this.hasCredential(credentialRef),
-      models: mergeCatalogModels(catalog, parseModels(deepseekModels(deepseek))),
+      models: [...declared.map((model) => describeModel(model, catalog, catalogProviders)), ...others],
       managed: true,
     };
   }
@@ -556,7 +482,7 @@ export class DshProviderManager {
       configured: true,
       credentialRef: undefined,
       credentialReady: signedIn,
-      models: parseModels([...DEEPSEEK_CATALOG]) ?? [],
+      models: parseModels(DEEPSEEK_CATALOG),
       managed: false,
     }];
   }
@@ -574,11 +500,8 @@ export class DshProviderManager {
         typeof profile.apiKeyEnv === 'string' && profile.apiKeyEnv.length > 0
           ? profile.apiKeyEnv
           : undefined;
-      const catalog = catalogProviderFor(catalogProviders, {
-        id,
-        baseURL: profile.baseURL,
-        credentialRef: ref,
-      });
+      const catalog = catalogProviderFor(catalogProviders, id, profile.baseURL);
+      const declared = parseModels(profile.models);
       summaries.push({
         id,
         displayName: typeof profile.displayName === 'string'
@@ -588,7 +511,10 @@ export class DshProviderManager {
         configured: true,
         credentialRef: ref,
         credentialReady: ref === undefined ? false : await this.hasCredential(ref),
-        models: mergeCatalogModels(catalog, parseModels(profile.models)),
+        // dsh refuses a model missing from the list; without a list it serves its own catalog.
+        models: declared.length > 0
+          ? declared.map((model) => describeModel(model, catalog, catalogProviders))
+          : catalog?.models ?? [],
         managed: true,
       });
     }
@@ -600,42 +526,17 @@ export class DshProviderManager {
     return defaultModelSelectionFromSettings(await this.readSettings()) ?? DSH_DEFAULT_MODEL;
   }
 
-  /**
-   * Resolve the provider that owns a model id across the configured providers.
-   * Explicitly configured models (pi-ai providers / llm-deepseek section) win
-   * over the built-in deepseek default catalog.
-   */
-  async resolveProviderForModel(modelId: string): Promise<DshProviderSummary | undefined> {
-    const providers = await this.listProviders();
-    const explicit = providers.filter((provider) => provider.configured);
-    const owned = explicit.find((provider) =>
-      provider.models.some((model) => model.id === modelId),
-    );
-    if (owned) return owned;
-    return providers.find((provider) => provider.models.some((model) => model.id === modelId));
-  }
-
   /** Resolve a bare model id or an explicit `<provider>/<model>` selection. */
   async resolveModelRoute(selection: string): Promise<DshModelSelection | undefined> {
-    const separator = selection.indexOf('/');
-    if (separator > 0) {
-      const providerId = selection.slice(0, separator);
-      const modelId = selection.slice(separator + 1);
-      const provider = (await this.listProviders()).find(
-        (candidate) => candidate.id === providerId,
-      );
-      if (!provider?.models.some((model) => model.id === modelId)) return undefined;
-      return { provider: provider.id, model: modelId };
-    }
-    const provider = await this.resolveProviderForModel(selection);
-    if (!provider) return undefined;
-    return { provider: provider.id, model: selection };
+    return routeIn(await this.listProviders(), selection);
   }
 
-  /** Resolve a model route and make its managed runtime catalog ready. */
+  /** Resolve a model route and make sure dsh knows what the model can do. */
   async resolveRuntimeModelRoute(selection: string): Promise<DshModelSelection | undefined> {
-    const route = await this.resolveModelRoute(selection);
-    if (route !== undefined) await this.ensureRuntimeModelModalities(route);
+    const providers = await this.listProviders();
+    const route = routeIn(providers, selection);
+    const model = providers.find(({ id }) => id === route?.provider)?.models.find(({ id }) => id === route?.model);
+    if (route && model) await this.declareModel(route.provider, model);
     return route;
   }
 
@@ -689,69 +590,37 @@ export class DshProviderManager {
   async addDeepseekModel(input: DshModelEntry): Promise<void> {
     const current = this.deepseekSection();
     const models = deepseekModels(current);
-    if (models.some((model) => model.id === input.id)) {
-      throw new Error(`模型 ${input.id} 已存在于 ${DEEPSEEK_PROVIDER}`);
-    }
     await this.settings.write(DEEPSEEK_NAMESPACE, {
       ...current,
-      models: [...models, modelRecord(input, 'inputModalities')],
+      models: withModel(models, input, 'inputModalities', DEEPSEEK_PROVIDER),
     });
   }
 
   /**
-   * Declare image input for the selected vision model where the managed runtime
-   * reads it: both providers treat an undeclared model as text-only and refuse
-   * the image. Returns true only when settings were changed.
+   * Write down what is known about a model but missing from its dsh entry. dsh
+   * takes an undeclared model for text-only with a generic context window.
    */
-  async ensureRuntimeModelModalities(route: DshModelSelection): Promise<boolean> {
-    return route.provider === DEEPSEEK_PROVIDER
-      ? this.ensureDeepseekModalities(route.model)
-      : this.ensurePiAiModalities(route);
-  }
-
-  private async ensureDeepseekModalities(modelId: string): Promise<boolean> {
-    if (!isVisionModelId(modelId)) return false;
-    const current = this.deepseekSection();
-    const models = deepseekModels(current);
-    const existing = models.find((model) => model.id === modelId);
-    const inputModalities = normalizeVisionModelInputModalities(
-      modelId,
-      existing && declaredModalities(existing),
-      false,
-    )!;
-    if (existing && deepEqualJson(existing.inputModalities, inputModalities)) return false;
-    await this.settings.write(DEEPSEEK_NAMESPACE, {
-      ...current,
-      models: existing
-        ? models.map((model) => model === existing ? { ...model, inputModalities } : model)
-        : [...models, { id: modelId, inputModalities }],
-    });
-    return true;
-  }
-
-  private async ensurePiAiModalities(route: DshModelSelection): Promise<boolean> {
+  private async declareModel(providerId: string, model: DshModelEntry): Promise<void> {
+    const deepseek = providerId === DEEPSEEK_PROVIDER;
+    const field: ModalityField = deepseek ? 'inputModalities' : 'input';
     const settings = await this.readSettings();
     const piAi = isMapLike(settings[PIAI_NAMESPACE]) ? settings[PIAI_NAMESPACE] : {};
     const providers = isMapLike(piAi.providers) ? piAi.providers : {};
-    const section: unknown = providers[route.provider];
-    if (!isMapLike(section)) return false;
-    const models = rawModels(section.models);
-    const existing = models.find((model) => model.id === route.model);
-    if (existing === undefined || existing.input !== undefined) return false;
-    const input = normalizeVisionModelInputModalities(route.model, declaredModalities(existing), false);
-    if (input === undefined) return false;
-    const { inputModalities: _misplaced, ...rest } = existing;
-    await this.settings.write(PIAI_NAMESPACE, {
-      ...piAi,
-      providers: {
-        ...providers,
-        [route.provider]: {
-          ...section,
-          models: models.map((model) => model === existing ? { ...rest, input } : model),
-        },
-      },
-    });
-    return true;
+    const section = deepseek ? this.deepseekSection() : providers[providerId];
+    if (!isMapLike(section)) return;
+    const models = deepseek ? deepseekModels(section) : rawModels(section.models);
+    const existing = models.find(({ id }) => id === model.id);
+    const image = model.inputModalities?.includes('image') === true;
+    if (!existing && !(deepseek && image)) return;
+    const missing: DshModelEntry = {
+      id: model.id,
+      inputModalities: image && existing?.[field] === undefined ? model.inputModalities : undefined,
+      contextWindow: existing?.contextWindow === undefined ? model.contextWindow : undefined,
+    };
+    if (missing.inputModalities === undefined && missing.contextWindow === undefined) return;
+    const next = { ...section, models: withModel(models, missing, field, providerId) };
+    if (deepseek) await this.settings.write(DEEPSEEK_NAMESPACE, next);
+    else await this.settings.write(PIAI_NAMESPACE, { ...piAi, providers: { ...providers, [providerId]: next } });
   }
 
   async removeDeepseekModel(id: string): Promise<boolean> {
@@ -780,7 +649,11 @@ export class DshProviderManager {
     if (input.baseURL !== undefined) {
       section.baseURL = normalizeBaseUrl(input.baseURL);
     }
-    if (input.models !== undefined) section.models = input.models.map((model) => modelRecord(model, 'input'));
+    if (input.models !== undefined) {
+      const current = rawModels(section.models);
+      section.models = input.models.map((model) =>
+        modelRecord(model, 'input', current.find(({ id }) => id === model.id)));
+    }
 
     if (existing === undefined) {
       if (typeof section.api !== 'string') {
@@ -855,14 +728,11 @@ export class DshProviderManager {
       throw new Error(`provider ${providerId} 不存在，请先用 /provider add 创建`);
     }
     const models = rawModels(section.models);
-    if (models.some((model) => model.id === input.id)) {
-      throw new Error(`模型 ${input.id} 已存在于 ${providerId}`);
-    }
     await this.settings.write(PIAI_NAMESPACE, {
       ...piAi,
       providers: {
         ...providers,
-        [providerId]: { ...section, models: [...models, modelRecord(input, 'input')] },
+        [providerId]: { ...section, models: withModel(models, input, 'input', providerId) },
       },
     });
   }

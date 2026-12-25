@@ -253,7 +253,7 @@ describe('config wizard', () => {
     await withContext(async (ctx, _root, channel) => {
       await beginWizard(ctx, 'model-use');
       await handleWizardCardAction(choose(lastCard(channel), 0), undefined, ctx);
-      expect(ctx.models.get('chat-a')).toBe('deepseek-v4-flash');
+      expect(ctx.models.get('chat-a')).toBe('deepseek-flash');
       expect(channel.markdowns.join('\n')).toContain('已热切换当前会话模型');
     });
   });
@@ -271,7 +271,7 @@ describe('config wizard', () => {
       await handleWizardCardAction(choose(first, 1), undefined, ctx);
       expect(shown()).not.toBe(confirmation);
       expect(confirmValue(shown())).toMatchObject({ step: 1, confirm: true });
-      expect(JSON.stringify(shown())).toContain('deepseek-v4-flash`');
+      expect(JSON.stringify(shown())).toContain('deepseek-flash`');
       expect(ctx.wizards.get('chat-a')).toBeDefined();
       expect(channel.markdowns).toEqual([]);
     });
@@ -299,7 +299,7 @@ describe('config wizard', () => {
       await beginWizard(ctx, 'model-default');
       await handleWizardCardAction(choose(lastCard(channel), 0), undefined, ctx);
       await handleWizardCardAction(confirmValue(lastCard(channel)), undefined, ctx);
-      expect(preferenceSaved).toEqual(['deepseek-v4-flash']);
+      expect(preferenceSaved).toEqual(['deepseek-flash']);
       expect(channel.markdowns.join('\n')).toContain('同时更新 profile 默认模型');
     });
   });

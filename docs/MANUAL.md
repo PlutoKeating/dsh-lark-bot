@@ -222,10 +222,11 @@ profile 实际生效的 App ID、workspace 和模型（包括扫码绑定的结�
   自定义 provider 需要 `--api`（`openai-completions` / `openai-responses` / `anthropic-messages`）、
   `--base-url`（根域名如 `https://www.kingapi.xyz` 自动补全为 `/v1`）与至少一个 `--model`。
   `/provider remove <id>` 删除 provider。
-- `/model add|remove <provider> <modelId> [--input-modalities text,image]`：增删 provider 的模型目录；
-  视觉能力写入 provider 配置（自定义网关为 `input`，DeepSeek 官方为 `inputModalities`），交互向导也提供相同字段。
-- provider 展示名、实时模型目录、模态与推理档位来自 models.dev，并缓存 15 分钟；目录不可用时
-  仅显示 dsh 内置目录、已写入的配置和默认选择。可用 `DSH_LARK_MODEL_CATALOG_URL` 切换兼容镜像。
+- `/model add|remove <provider> <modelId> [--input-modalities text,image]`：增删 provider 的模型目录，交互向导也提供相同字段。
+  模型能否看图通常会自动识别；识别不了的（例如私有网关里的自定义名称），带上 `--input-modalities text,image` 再发一次即可声明，
+  已有模型的其他设置不变。你写在 dsh 配置里的值始终优先。
+- provider 展示名、模型与能力来自 models.dev，并缓存 15 分钟；目录不可用时仅显示 dsh 内置目录、已写入的配置和默认选择。
+  自定义 provider 只列出配置过的模型。可用 `DSH_LARK_MODEL_CATALOG_URL` 切换兼容镜像。
 - `/key set|remove|list`：引用名与状态读自 `$DSH_HOME/.credentials.yaml`；set 只打开安全密码表单，值由
   本地 bridge 直接写入；普通聊天和 `--api-key` 不消费值。provider 配置只保存 `apiKeyEnv` 引用，
   字面密钥不进入配置或聊天记录。

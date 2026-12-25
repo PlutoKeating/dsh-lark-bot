@@ -1,6 +1,8 @@
 const DEFAULT_CATALOG_URL = 'https://models.dev/api.json';
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 5_000;
+/** Every message reads the catalog; one that is unreachable must not hold up each of them. */
+const RETRY_AFTER_MS = 60_000;
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 
 export interface CatalogModel {
@@ -9,14 +11,12 @@ export interface CatalogModel {
   contextWindow: number | undefined;
   maxTokens: number | undefined;
   inputModalities?: Array<'text' | 'image'> | undefined;
-  reasoningEfforts?: string[] | undefined;
 }
 
 export interface CatalogProvider {
   id: string;
   name: string;
   api: string | undefined;
-  env: string[];
   models: CatalogModel[];
 }
 
@@ -46,12 +46,6 @@ function modelFromRecord(id: string, value: unknown): CatalogModel | undefined {
   if (!isRecord(value)) return undefined;
   const modalities = isRecord(value.modalities) ? value.modalities : {};
   const limit = isRecord(value.limit) ? value.limit : {};
-  const reasoningEfforts = Array.isArray(value.reasoning_options)
-    ? value.reasoning_options.flatMap((option) => {
-      if (!isRecord(option) || option.type !== 'effort') return [];
-      return strings(option.values);
-    })
-    : [];
   const inputModalities = strings(modalities.input).filter(
     (modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image',
   );
@@ -61,7 +55,6 @@ function modelFromRecord(id: string, value: unknown): CatalogModel | undefined {
     contextWindow: typeof limit.context === 'number' ? limit.context : undefined,
     maxTokens: typeof limit.output === 'number' ? limit.output : undefined,
     inputModalities: inputModalities.length > 0 ? inputModalities : undefined,
-    reasoningEfforts: reasoningEfforts.length > 0 ? [...new Set(reasoningEfforts)] : undefined,
   };
 }
 
@@ -74,7 +67,6 @@ function parseCatalog(value: unknown): CatalogProvider[] {
       id,
       name: raw.name,
       api: typeof raw.api === 'string' ? raw.api : undefined,
-      env: strings(raw.env),
       models: Object.entries(raw.models).flatMap(([modelId, model]) => {
         const parsed = modelFromRecord(modelId, model);
         return parsed ? [parsed] : [];
@@ -91,6 +83,7 @@ export class ModelsDevCatalog implements ModelCatalog {
   private readonly fetcher: typeof fetch;
   private readonly now: () => number;
   private snapshot: { loadedAt: number; providers: CatalogProvider[] } | undefined;
+  private failure: { at: number; error: unknown } | undefined;
   private inflight: Promise<CatalogProvider[]> | undefined;
 
   constructor(options: ModelsDevCatalogOptions = {}) {
@@ -104,6 +97,10 @@ export class ModelsDevCatalog implements ModelCatalog {
   async listProviders(): Promise<CatalogProvider[]> {
     if (this.snapshot && this.now() - this.snapshot.loadedAt < this.ttlMs) {
       return this.snapshot.providers;
+    }
+    if (this.failure && this.now() - this.failure.at < RETRY_AFTER_MS) {
+      if (this.snapshot) return this.snapshot.providers;
+      throw this.failure.error;
     }
     if (this.inflight) return this.inflight;
     this.inflight = this.refresh().finally(() => {
@@ -129,8 +126,10 @@ export class ModelsDevCatalog implements ModelCatalog {
       }
       const providers = parseCatalog(JSON.parse(text));
       this.snapshot = { loadedAt: this.now(), providers };
+      this.failure = undefined;
       return providers;
     } catch (error) {
+      this.failure = { at: this.now(), error };
       if (this.snapshot) return this.snapshot.providers;
       throw error;
     }

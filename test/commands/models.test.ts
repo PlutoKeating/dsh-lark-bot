@@ -152,7 +152,7 @@ describe('model slash commands', () => {
       await handleModel('add deepseek-official deepseek-r1 --name DeepSeek-R1', ctx);
       const settings = await readFile(join(root, '.dsh', 'cordis.patch.yml'), 'utf8');
       expect(settings).toContain('deepseek-r1');
-      expect(lastReply(ctx)).toContain('已添加模型');
+      expect(lastReply(ctx)).toContain('已保存模型');
 
       await handleModel(
         'add deepseek-official custom-vision --input-modalities text,image',
