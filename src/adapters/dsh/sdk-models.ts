@@ -25,7 +25,7 @@ function reasonOf(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).replaceAll(/\/\/[^/@\s]+@/g, '//');
 }
 
-/** The models an endpoint advertises, in whichever protocol it answers. */
+/** The models an endpoint advertises. Several protocols can answer with different names, so their order decides. */
 async function readEndpoint(
   llm: LlmRuntime,
   { baseURL, api }: LarkEndpoint,
@@ -33,16 +33,20 @@ async function readEndpoint(
 ): Promise<string[]> {
   const protocols = api === undefined ? ['openai-completions', 'anthropic-messages', 'google-generative-ai'] : [api];
   const signal = AbortSignal.timeout(LISTING_TIMEOUT_MS);
-  try {
-    const models = await Promise.any(protocols.map((protocol) => llm.discoverModels(
-      PI_AI, { ...auth, api: protocol, ...(baseURL === undefined ? {} : { baseURL }) }, signal,
-    )));
-    return models.map(({ id }) => id);
-  } catch (error) {
-    // The wrong protocols fail as well; a refused key says more than their "not found".
-    const reasons = (error as AggregateError).errors.map(reasonOf);
-    throw new Error(reasons.find((reason) => reason.includes(KEY_REFUSED)) ?? reasons[0]);
+  // Asked at the same time, so that a slow endpoint costs one timeout.
+  const attempts = protocols.map((protocol) => llm.discoverModels(
+    PI_AI, { ...auth, api: protocol, ...(baseURL === undefined ? {} : { baseURL }) }, signal,
+  ).then((models) => ({ models: models.map(({ id }) => id) }), (error: unknown) => ({ failure: reasonOf(error) })));
+  const failures: string[] = [];
+  for (const attempt of attempts) {
+    const outcome = await attempt;
+    if ('failure' in outcome) failures.push(outcome.failure);
+    else if (outcome.models.length > 0) return outcome.models;
   }
+  if (failures.length < protocols.length) return [];
+  if (signal.aborted) throw new Error(`no answer within ${String(LISTING_TIMEOUT_MS / 1000)} seconds`);
+  // The wrong protocols fail as well; a refused key says more than their "not found".
+  throw new Error(failures.find((reason) => reason.includes(KEY_REFUSED)) ?? failures[0]);
 }
 
 /** Ask dsh itself which providers work and what they offer, so that the bridge keeps no list of its own. */

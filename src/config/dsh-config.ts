@@ -424,6 +424,12 @@ export class DshProviderManager {
       : {};
   }
 
+  private usesDeepseekAddress(): boolean {
+    // The same order in which dsh looks for the address.
+    const address = nonEmpty(this.deepseekSection().baseURL) ?? nonEmpty(this.env.DEEPSEEK_BASE_URL) ?? DEEPSEEK_BASE_URL;
+    return URL.canParse(address) && new URL(address).origin === DEEPSEEK_BASE_URL;
+  }
+
   private deepseekKeyRef(): string {
     return nonEmpty(this.deepseekSection().apiKeyEnv) ?? DEEPSEEK_DEFAULT_API_KEY_ENV;
   }
@@ -498,7 +504,8 @@ export class DshProviderManager {
     const credentials = await stat(this.credentialsFile).catch(() => undefined);
     const key = `${this.settings.revision()}${String(credentials?.mtimeMs)}`;
     const known = this.listing?.key === key ? this.listing : undefined;
-    if (!refresh && known && this.now() - known.at < LISTING_MAX_AGE_MS) return;
+    const maxAge = known && known.stale.size > 0 ? RETRY_AFTER_MS : LISTING_MAX_AGE_MS;
+    if (!refresh && known && this.now() - known.at < maxAge) return;
     if (!refresh && this.failure?.key === key && this.now() - this.failure.at < RETRY_AFTER_MS) return;
     if (this.reading?.key !== key) {
       const reading = { key, done: this.askDsh(key, credentials?.mtimeMs).finally(() => { if (this.reading === reading) this.reading = undefined; }) };
@@ -513,7 +520,9 @@ export class DshProviderManager {
     const before = (id: string) => previous?.result.providers.find((provider) => provider.id === id);
     const since = (id: string) => previous?.stale.has(id) ? previous.stale.get(id)!.since : before(id) && previous?.at;
     const deepseek: Record<string, unknown> = {
-      baseURL: DEEPSEEK_BASE_URL, ...this.deepseekSection(), api: 'openai-completions', apiKeyEnv: this.deepseekKeyRef(),
+      // Only DeepSeek itself is asked about the key: another address may want it in another form.
+      ...(this.usesDeepseekAddress() ? { baseURL: DEEPSEEK_BASE_URL } : {}),
+      api: 'openai-completions', apiKeyEnv: this.deepseekKeyRef(),
     };
     const endpoints = Object.fromEntries(Object.entries({ [DEEPSEEK_PROVIDER]: deepseek, ...this.piAiProviders() }).map(([id, { baseURL, api, apiKeyEnv }]): [string, LarkEndpoint] => [
       id, Object.fromEntries(Object.entries({ baseURL, api, apiKeyEnv }).filter(([, value]) => nonEmpty(value) !== undefined)),
@@ -531,8 +540,9 @@ export class DshProviderManager {
         log.info('models', 'listing-failed', { provider: provider.id, error: provider.error });
         // A provider dsh ships still has the list dsh was built with.
         if (provider.id in endpoints && endpoints[provider.id]?.baseURL === undefined) continue;
-        const old = before(provider.id);
-        if (old && old.models.length > provider.models.length) provider.models = old.models;
+        // What dsh serves is its answer of now; only what the provider adds to it comes from the last list.
+        const added = (before(provider.id)?.models ?? []).filter(({ id }) => !provider.models.some((model) => model.id === id));
+        provider.models = [...provider.models, ...added.map(({ id }) => ({ id, unserved: true as const }))];
         unavailable(provider.id, provider.error);
       }
       this.listing = { key, credentials, at: this.now(), result, stale };
@@ -584,7 +594,6 @@ export class DshProviderManager {
       ...(Object.keys(this.deepseekSection()).length > 0 ? [DEEPSEEK_PROVIDER] : []),
       ...(await this.signedIn() ? [DEEPSEEK_ACCOUNT_PROVIDER] : []),
       ...Object.keys(this.piAiProviders()),
-      DEEPSEEK_PROVIDER,
     ];
   }
 
@@ -615,8 +624,9 @@ export class DshProviderManager {
     });
     await this.listProviders({ refresh: true });
     if (find().some(({ id, unserved }) => id === model && !unserved)) return route;
+    const answered = !this.listing?.stale.has(provider);
     if (written) {
-      if (!this.listing?.stale.has(provider)) this.closed.add(provider);
+      if (answered) this.closed.add(provider);
       await this.updateProviders((providers) => {
         const section = providers[provider];
         if (!isMapLike(section)) return undefined;
@@ -625,7 +635,7 @@ export class DshProviderManager {
         return { ...providers, [provider]: before === undefined ? rest : { ...rest, models: others } };
       });
     }
-    throw new Error(`dsh 还不能使用 ${model}，请选其他模型`);
+    throw new Error(answered ? `dsh 还不能使用 ${model}，请选其他模型` : `暂时没能核实 ${model}，请稍后再试`);
   }
 
   /**

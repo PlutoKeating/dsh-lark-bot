@@ -89,6 +89,7 @@ describe('DshProviderManager', () => {
         mode = 'dsh';
         expect(await shown()).toMatchObject({ models: [{ id: 'a' }, { id: 'b' }], stale: { reason: 'crashed', since } });
         mode = 'ok';
+        now -= 9 * 60_000;
         expect((await shown())?.stale).toBeUndefined();
       }, async () => {
         if (mode === 'dsh') throw new Error('crashed');
@@ -235,6 +236,39 @@ describe('DshProviderManager', () => {
       }, dsh.source);
     });
 
+    it('leaves a bare name to dsh when only a shipped provider is set up', async () => {
+      await withHome(async (_root, manager) => {
+        await manager.connectProvider({ id: 'opencode-go' }, 'KEY');
+        expect(await manager.resolveRuntimeModelRoute('deepseek-v4-pro')).toEqual({ provider: 'opencode-go', model: 'deepseek-v4-pro' });
+      }, async () => answer({ id: DEEPSEEK_PROVIDER, name: 'd', models: [] }, { id: 'opencode-go', name: 'o', models: [{ id: 'deepseek-v4-pro' }] }));
+    });
+
+    it('checks a key with DeepSeek only when dsh talks to DeepSeek', async () => {
+      const source = vi.fn(async (_request: LarkModelsRequest) => answer(DEEPSEEK));
+      const asked = () => source.mock.lastCall?.[0].endpoints[DEEPSEEK_PROVIDER]?.baseURL;
+      await withHome(async (_root, manager) => {
+        await manager.listProviders();
+        expect(asked()).toBe('https://api.deepseek.com');
+        await manager.upsertDeepseekProvider({ baseURL: 'https://proxy.example' });
+        await manager.listProviders();
+        expect(asked()).toBeUndefined();
+      }, source);
+      await withHome(async (_root, manager) => {
+        await manager.listProviders();
+        expect(asked()).toBeUndefined();
+      }, source, { env: { DEEPSEEK_BASE_URL: 'https://proxy.example' } });
+    });
+
+    it('keeps a model dsh accepted although the provider fails at that moment', async () => {
+      await withHome(async (_root, manager) => {
+        await manager.upsertPiAiProvider(gateway('a'));
+        await manager.listProviders();
+        expect(await manager.useModel('gateway/b', true)).toEqual({ provider: 'gateway', model: 'b' });
+      }, vi.fn()
+        .mockResolvedValueOnce(answer({ id: 'gateway', name: 'g', models: [{ id: 'a' }, { id: 'b', unserved: true }, { id: 'c', unserved: true }] }))
+        .mockResolvedValue(answer({ id: 'gateway', name: 'g', models: [{ id: 'a' }, { id: 'b' }], error: 'answered 500' })));
+    });
+
     it('keeps a bare name on the account when the API was never set up on purpose', async () => {
       await withHome(async (root, manager) => {
         await mkdir(join(root, '.dsh'), { recursive: true });
@@ -257,7 +291,6 @@ describe('DshProviderManager', () => {
         expect(await manager.resolveRuntimeModelRoute('gateway/any/model')).toEqual({ provider: 'gateway', model: 'any/model' });
         expect(await manager.resolveRuntimeModelRoute('deepseek-account/new')).toEqual({ provider: 'deepseek-account', model: 'new' });
         expect(await manager.resolveRuntimeModelRoute('written')).toEqual({ provider: 'gateway', model: 'written' });
-        expect(await manager.resolveRuntimeModelRoute('deepseek-flash')).toEqual({ provider: DEEPSEEK_PROVIDER, model: 'deepseek-flash' });
         expect(source).not.toHaveBeenCalled();
         expect(await manager.resolveRuntimeModelRoute('removed/model')).toBeUndefined();
         expect(await manager.resolveRuntimeModelRoute('unlisted')).toEqual({ provider: DEEPSEEK_PROVIDER, model: 'unlisted' });

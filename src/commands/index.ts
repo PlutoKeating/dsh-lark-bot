@@ -1147,7 +1147,7 @@ export function wizardContext(ctx: CommandContext): ConfigWizardContext {
   return {
     scope: ctx.scope,
     chatId: ctx.chatId,
-    ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
+    ...(ctx.threadId ? { thread: { threadId: ctx.threadId, replyTo: ctx.messageId } } : {}),
     senderId: ctx.senderId ?? '',
     channel: ctx.channel,
     dshConfig: ctx.dshConfig,

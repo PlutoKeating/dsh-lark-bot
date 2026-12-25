@@ -97,7 +97,7 @@ describe.skipIf(!enabled)('models as dsh reports them (DSH_LARK_E2E=1)', () => {
     expect((await config.connectProvider({ id: 'fresh' }, 'NEW')).problem).toContain('check the API key');
   }, 120_000);
 
-  it('says when DeepSeek refuses a key, and takes back a model that dsh cannot place', async () => {
+  it('takes back a model that dsh cannot place', async () => {
     const config = new DshProviderManager({
       home: root, catalog: { readsImages: async () => false },
       listModels: (request, fresh) => adapter.listModels(request, fresh),
@@ -111,9 +111,5 @@ describe.skipIf(!enabled)('models as dsh reports them (DSH_LARK_E2E=1)', () => {
     await expect(config.useModel('openrouter/released-today', true)).rejects.toThrow('dsh 还不能使用');
     const { providers } = (await config.readSettings())['llm-pi-ai'] as { providers: Record<string, unknown> };
     expect(providers.openrouter).toEqual(openrouter);
-
-    await config.upsertDeepseekProvider({ baseURL });
-    expect((await config.connectProvider({ id: 'deepseek-official' }, 'BAD')).problem).toContain('check the API key');
-    expect((await config.connectProvider({ id: 'deepseek-official' }, 'GW')).problem).toBeUndefined();
   }, 120_000);
 });

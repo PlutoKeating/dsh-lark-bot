@@ -39,7 +39,8 @@ export type ConfigWizardFlowId =
 export interface ConfigWizardContext {
   scope: string;
   chatId: string;
-  threadId?: string;
+  /** The topic, and a message in it to reply to. */
+  thread?: { threadId: string; replyTo: string };
   senderId: string;
   channel: CommandChannel;
   dshConfig: DshProviderManager;
@@ -61,8 +62,8 @@ export interface ConfigWizardContext {
 type StepAnswer = string | string[] | undefined;
 
 /** A dialog started in a topic stays there; its state belongs to that topic. */
-function inThread({ threadId }: ConfigWizardContext): { threadId?: string } {
-  return threadId === undefined ? {} : { threadId };
+function inThread({ thread }: ConfigWizardContext): { threadId?: string; replyTo?: string } {
+  return thread ?? {};
 }
 
 async function sendWizardMarkdown(ctx: ConfigWizardContext, markdown: string): Promise<void> {

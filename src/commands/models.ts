@@ -5,6 +5,7 @@ import {
 } from '../config/dsh-config.js';
 import type { CommandContext } from './index.js';
 import { bilingualMarkdown } from '../card/i18n.js';
+import { configEnglish } from '../card/config-cards.js';
 
 interface ParsedArgs {
   positionals: string[];
@@ -116,7 +117,14 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
       await reply(ctx, '用法：`/model use <provider/model>`（也兼容唯一模型 ID）', 'Usage: `/model use <provider/model>` (a unique bare model ID also works)');
       return;
     }
-    const route = await ctx.dshConfig.useModel(id, ctx.accessManager.isAdmin(ctx.senderId));
+    let route;
+    try {
+      route = await ctx.dshConfig.useModel(id, ctx.accessManager.isAdmin(ctx.senderId));
+    } catch (error) {
+      const problem = error instanceof Error ? error.message : String(error);
+      await reply(ctx, `⚠️ ${problem}`, `⚠️ ${configEnglish(problem)}`);
+      return;
+    }
     if (!route) {
       await reply(ctx, `未找到模型 \`${id}\`，可用 /model 查看列表。`, `Model \`${id}\` was not found. Use /model to list models.`);
       return;

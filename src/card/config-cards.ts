@@ -284,6 +284,7 @@ const CONFIG_SENTENCES: ReadonlyArray<readonly [RegExp, (first: string, second: 
   [/^✅ 已添加 (\d+) 个模型$/u, (count) => `✅ Added ${count} model(s)`],
   [/^✅ 已添加 (.+)，共 (\d+) 个模型$/u, (name, count) => `✅ Added ${name} with ${count} model(s)`],
   [/^(.+) 是新模型，请管理员先选用一次$/u, (model) => `${model} is new; ask an admin to choose it once`],
+  [/^暂时没能核实 (.+)，请稍后再试$/u, (model) => `Could not check ${model} just now; try again later`],
   [/^dsh 还不能使用 (.+)，请选其他模型$/u, (model) => `dsh cannot use ${model} yet; choose another model`],
   [/^⚠️ 已保存 (.+)，但没有拉取到最新模型：(.+)$/u, (name, reason) => `⚠️ Saved ${name}, but could not read its latest models: ${reason}`],
   [/^⚠️ 没有拉取到模型列表：(.+)$/u, (reason) => `⚠️ Could not read the model list: ${reason}`],

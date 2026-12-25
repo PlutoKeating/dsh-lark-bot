@@ -253,6 +253,14 @@ describe('config wizard', () => {
     });
   });
 
+  it('stays in the topic it was started in', async () => {
+    await withContext(async (ctx, _root, channel) => {
+      ctx.thread = { threadId: 'omt_1', replyTo: 'om_1' };
+      await handleConfigHubAction('refresh', ctx);
+      expect(channel.sendCard).toHaveBeenLastCalledWith('chat-a', expect.anything(), { threadId: 'omt_1', replyTo: 'om_1' });
+    });
+  });
+
   it('cancel clears the wizard state', async () => {
     await withContext(async (ctx, _root, channel) => {
       await beginWizard(ctx, 'model-find');
