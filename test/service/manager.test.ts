@@ -81,7 +81,7 @@ describe('ServiceManager', () => {
       env: { DEEPSEEK_API_KEY: 'sk-secret', DSH_LARK_ADAPTER: 'sdk' },
       controller,
       dshBin: '/opt/dsh.js',
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
 
     try {
@@ -121,7 +121,7 @@ describe('ServiceManager', () => {
       controller: new FakeController(),
       dshBin: '/opt/dsh.js',
       providerManager: {
-        listProviders: async () => [{ credentialRef: 'CUSTOM_GATEWAY_TOKEN' }] as never,
+        referencedCredentials: () => ['CUSTOM_GATEWAY_TOKEN'],
       },
     });
     try {
@@ -145,7 +145,7 @@ describe('ServiceManager', () => {
     const manager = new ServiceManager({
       profile: 'default', paths, env: { DSH_LARK_ADAPTER: 'sdk' },
       controller: new FakeController(), dshBin: '/opt/dsh.js',
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     try {
       await manager.install();
@@ -176,7 +176,7 @@ describe('ServiceManager', () => {
       paths: resolveAppPaths(root),
       controller,
       env: {},
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     try {
       await manager.uninstall();
@@ -195,7 +195,7 @@ describe('ServiceManager', () => {
       paths: resolveAppPaths(root),
       controller: new FakeController(),
       dshBin: '/opt/dsh.js',
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     try {
       await expect(manager.restart()).rejects.toThrow(/service install/);
@@ -211,7 +211,7 @@ describe('ServiceManager', () => {
       paths: resolveAppPaths(root),
       controller,
       dshBin: '/opt/dsh.js',
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     try {
       await manager.install();
@@ -236,7 +236,7 @@ describe('ServiceManager', () => {
       controller: new FakeController(),
       dshBin: '/opt/dsh.js',
       findProcess: async () => ({ pid: 4242, cmdline: 'dsh --profile dsh-lark' }),
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     try {
       await expect(manager.install()).rejects.toThrow(/pid 4242/);
@@ -256,7 +256,7 @@ describe('ServiceManager', () => {
       paths: resolveAppPaths(root),
       controller,
       dshBin: '/opt/dsh.js',
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     try {
       const first = manager.install();
@@ -278,7 +278,7 @@ describe('ServiceManager', () => {
       paths: resolveAppPaths(root),
       controller,
       dshBin: '/opt/dsh.js',
-      providerManager: { listProviders: async () => [] },
+      providerManager: { referencedCredentials: () => [] },
     });
     let entered!: () => void;
     let release!: () => void;

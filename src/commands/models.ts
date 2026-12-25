@@ -5,6 +5,7 @@ import {
 } from '../config/dsh-config.js';
 import type { CommandContext } from './index.js';
 import { bilingualMarkdown } from '../card/i18n.js';
+import { configEnglish } from '../card/config-cards.js';
 
 interface ParsedArgs {
   positionals: string[];
@@ -54,17 +55,6 @@ function requireAdmin(ctx: CommandContext): boolean {
   return true;
 }
 
-function formatModel(model: DshModelEntry): string {
-  return model.name ? `\`${model.id}\` (${model.name})` : `\`${model.id}\``;
-}
-
-async function resolveModelSelection(
-  ctx: CommandContext,
-  selection: string,
-): Promise<{ provider: string; model: string } | undefined> {
-  return ctx.dshConfig.resolveModelRoute(selection);
-}
-
 function deepseekModelInput(args: {
   id: string;
   flags: Record<string, string | undefined>;
@@ -93,7 +83,7 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
     const dshDefault = await ctx.dshConfig.defaultModelSelection();
     const providers = await ctx.dshConfig.listProviders();
     const modelLines = providers.flatMap((provider) =>
-      provider.models.map((model) => `- ${formatModel(model)} ← ${provider.id}`),
+      provider.models.map((model) => `- \`${provider.id}/${model.id}\``),
     );
     await reply(
       ctx,
@@ -102,7 +92,7 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
         `**dsh 默认模型**（agent-default-model）：${dshDefault ? `\`${dshDefault.model}\`（provider \`${dshDefault.provider}\`）` : '(未设置)'}`,
         `**bot 回退默认**（profile / DSH_LARK_MODEL）：\`${ctx.defaultModel}\``,
         '',
-        '**可用模型**（dsh 已配置）：',
+        '**可用模型**：',
         ...(modelLines.length > 0 ? modelLines : ['（暂无）']),
         '',
         '用法：`/model use <provider/model>`（也兼容唯一模型 ID）、`/model default <id>`、`/model reset`、`/model add|remove <provider> <modelId> [--name <name>] [--input-modalities text,image]`',
@@ -112,7 +102,7 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
         `**dsh default model** (agent-default-model): ${dshDefault ? `\`${dshDefault.model}\` (provider \`${dshDefault.provider}\`)` : '(not set)'}`,
         `**Bot fallback default** (profile / DSH_LARK_MODEL): \`${ctx.defaultModel}\``,
         '',
-        '**Available models** (configured in dsh):',
+        '**Available models**:',
         ...(modelLines.length > 0 ? modelLines : ['(none)']),
         '',
         'Usage: `/model use <provider/model>` (a unique bare model ID also works), `/model default <id>`, `/model reset`, or `/model add|remove <provider> <modelId> [--name <name>] [--input-modalities text,image]`',
@@ -127,12 +117,19 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
       await reply(ctx, '用法：`/model use <provider/model>`（也兼容唯一模型 ID）', 'Usage: `/model use <provider/model>` (a unique bare model ID also works)');
       return;
     }
-    const route = await resolveModelSelection(ctx, id);
+    let route;
+    try {
+      route = await ctx.dshConfig.useModel(id, ctx.accessManager.isAdmin(ctx.senderId));
+    } catch (error) {
+      const problem = error instanceof Error ? error.message : String(error);
+      await reply(ctx, `⚠️ ${problem}`, `⚠️ ${configEnglish(problem)}`);
+      return;
+    }
     if (!route) {
       await reply(ctx, `未找到模型 \`${id}\`，可用 /model 查看列表。`, `Model \`${id}\` was not found. Use /model to list models.`);
       return;
     }
-    const selection = id.includes('/') ? `${route.provider}/${route.model}` : route.model;
+    const selection = `${route.provider}/${route.model}`;
     ctx.models.set(ctx.scope, selection);
     await reply(ctx, `已热切换当前会话模型：\`${selection}\`（下一轮消息生效）。这是内存中的会话级覆盖；bot 重启后会回落到 \`${ctx.defaultModel}\`，长期固定请用 \`/model default\`。`, `Switched this session to \`${selection}\` for the next message. This in-memory session override falls back to \`${ctx.defaultModel}\` after a bot restart; use \`/model default\` for a persistent default.`);
     return;
@@ -150,18 +147,19 @@ export async function handleModel(args: string, ctx: CommandContext): Promise<vo
       await reply(ctx, '用法：`/model default <modelId>`', 'Usage: `/model default <modelId>`');
       return;
     }
-    const route = await resolveModelSelection(ctx, id);
+    if (!requireAdmin(ctx)) return;
+    const route = await ctx.dshConfig.resolveModelRoute(id);
     if (!route) {
       await reply(ctx, `未找到模型 \`${id}\`，可用 /model 查看列表。`, `Model \`${id}\` was not found. Use /model to list models.`);
       return;
     }
-    if (!requireAdmin(ctx)) return;
-    await ctx.dshConfig.setDefaultModel(id);
-    await ctx.setDefaultModelPreference?.(id);
+    const selection = `${route.provider}/${route.model}`;
+    await ctx.dshConfig.setDefaultModel(selection);
+    await ctx.setDefaultModelPreference?.(selection);
     await reply(
       ctx,
-      `已写入 dsh 默认模型（agent-default-model）：\`${id}\`（同时更新 profile 默认模型），新会话生效。`,
-      `Set the dsh default model (agent-default-model) to \`${id}\` and updated the profile default. New sessions will use it.`,
+      `已写入 dsh 默认模型（agent-default-model）：\`${selection}\`（同时更新 profile 默认模型），新会话生效。`,
+      `Set the dsh default model (agent-default-model) to \`${selection}\` and updated the profile default. New sessions will use it.`,
     );
     return;
   }

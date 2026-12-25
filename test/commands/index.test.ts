@@ -53,19 +53,7 @@ class DshProviderManager extends RuntimeDshProviderManager {
   constructor(options: DshProviderManagerOptions = {}) {
     super({
       ...options,
-      catalog: {
-        listProviders: async () => [{
-          id: 'deepseek',
-          name: 'Test provider',
-          api: undefined,
-          models: [{
-            id: 'deepseek-v4-flash',
-            name: 'Test model',
-            contextWindow: undefined,
-            maxTokens: undefined,
-          }],
-        }],
-      },
+      catalog: { readsImages: async () => false },
     });
   }
 }
@@ -450,17 +438,8 @@ describe('command router', () => {
     const sendCard = vi.fn().mockResolvedValue('status-message');
     const ctx = makeContext({
       dshConfig: {
-        resolveModelRoute: vi.fn().mockResolvedValue({ provider: 'gateway', model: 'm' }),
-        listProviders: vi.fn().mockResolvedValue([{
-          id: 'gateway',
-          displayName: 'Gateway',
-          namespace: 'pi-ai',
-          configured: true,
-          credentialRef: 'KEY',
-          credentialReady: true,
-          managed: true,
-          models: [{ id: 'm', name: 'M', contextWindow: 65_536, maxTokens: 4_096 }],
-        }]),
+        routeOf: vi.fn().mockResolvedValue({ provider: 'gateway', model: 'm' }),
+        providerName: () => 'Gateway',
       } as unknown as DshProviderManager,
       defaultModel: 'gateway/m',
       channel: { ...channelStubs(),
@@ -516,8 +495,8 @@ describe('command router', () => {
       sessions,
       defaultModel: 'model-a',
       dshConfig: {
-        resolveModelRoute: vi.fn().mockResolvedValue({ provider: 'gateway', model: 'model-a' }),
-        listProviders: vi.fn().mockResolvedValue([]),
+        routeOf: vi.fn().mockResolvedValue({ provider: 'gateway', model: 'model-a' }),
+        providerName: (id: string) => id,
       } as unknown as DshProviderManager,
       channel: { ...channelStubs(),
         sendMarkdown: vi.fn().mockResolvedValue(undefined),

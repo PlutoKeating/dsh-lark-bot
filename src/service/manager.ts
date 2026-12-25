@@ -70,7 +70,7 @@ export interface ServiceManagerDeps {
   controller?: ServiceController;
   dshBin?: string;
   home?: string;
-  providerManager?: Pick<DshProviderManager, 'listProviders'>;
+  providerManager?: Pick<DshProviderManager, 'referencedCredentials'>;
   findProcess?: (profile: string) => Promise<ProfileProcess | undefined>;
 }
 
@@ -86,7 +86,7 @@ export class ServiceManager {
   private readonly controllerOverride: ServiceController | undefined;
   private readonly dshBinOverride: string | undefined;
   private readonly home: string;
-  private readonly providerManager: Pick<DshProviderManager, 'listProviders'>;
+  private readonly providerManager: Pick<DshProviderManager, 'referencedCredentials'>;
   private readonly findProcess: (profile: string) => Promise<ProfileProcess | undefined>;
 
   constructor(deps: ServiceManagerDeps = {}) {
@@ -250,9 +250,7 @@ export class ServiceManager {
     }
     let credentialKeys: string[] = [];
     try {
-      credentialKeys = (await this.providerManager.listProviders())
-        .map((provider) => provider.credentialRef)
-        .filter((value): value is string => Boolean(value));
+      credentialKeys = this.providerManager.referencedCredentials();
     } catch {
       // A malformed dsh settings file is reported by doctor; service install
       // can still proceed with the standard environment keys.

@@ -24,12 +24,15 @@ import {
   LARK_ASSISTANT_STREAM,
   LARK_INTERRUPT,
   LARK_MODEL,
+  LARK_MODELS,
   LARK_PAUSE_GOAL,
   LARK_PERMISSION,
   LARK_STEER,
   LARK_WITHDRAW,
   type LarkInterruptResult,
   type LarkModelResult,
+  type LarkModelsRequest,
+  type LarkModelsResult,
   type LarkPauseGoalResult,
   type LarkSteerResult,
 } from './sdk-extension.js';
@@ -222,6 +225,7 @@ export class SdkRuntime {
   readonly revision: string;
   /** True once the process can no longer serve requests. */
   dead = false;
+  private started = false;
   private readonly client: HarnessClient;
   private readonly opened = new Set<string>();
   private readonly activities = new Map<string, SessionActivity>();
@@ -295,6 +299,15 @@ export class SdkRuntime {
     else this.moved.set(sessionId, route);
     this.activities.get(sessionId)?.events.push({ type: 'model', ...route });
     return true;
+  }
+
+  /** Whether the process finished starting and still runs. */
+  get serving(): boolean {
+    return this.started && !this.dead;
+  }
+
+  async listModels(request: LarkModelsRequest): Promise<LarkModelsResult> {
+    return await this.client.request(LARK_MODELS, { ...request }) as LarkModelsResult;
   }
 
   /** How many of the matching sessions had a goal in progress. */
@@ -388,6 +401,7 @@ export class SdkRuntime {
         capabilities: { userQuestions: true },
         ...(this.options.maxTokens === undefined ? {} : { maxTokens: this.options.maxTokens }),
       });
+      this.started = true;
     })().catch(async (error: unknown) => {
       // Closing ends the notification stream, which would report only the exit.
       for (const activity of this.activities.values()) activity.fail(errorMessage(error));

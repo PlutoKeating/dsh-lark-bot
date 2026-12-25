@@ -323,7 +323,10 @@ export async function startBridgeEngine(
   const chatBubbles = new ChatBubbles();
   const models = new ModelStore();
   const wizardStore = new WizardStore();
-  const dshConfig = new DshProviderManager({ env: process.env });
+  const dshConfig = new DshProviderManager({
+    env: process.env,
+    ...(adapter.listModels ? { listModels: (request, fresh) => adapter.listModels!(request, fresh) } : {}),
+  });
   const secretRequests = new SecretRequestRegistry(new SecretTargetManager({
     dsh: dshConfig, profiles: configStore, profileName,
   }));
@@ -863,6 +866,8 @@ export async function startBridgeEngine(
   });
   streaming = chatBubbles.watch(adaptLarkChannel(bridge.channel));
   larkChannel = bridge.channel;
+  // The first card that lists models should not have to wait for dsh to start.
+  dshConfig.listProviders().catch((error: unknown) => log.warn('models', 'listing-failed', { error }));
   commandContextFor = bridge.commandContextFor;
   if (typeof bridge.channel.getBotIdentity === 'function') {
     const identity = bridge.channel.getBotIdentity();
