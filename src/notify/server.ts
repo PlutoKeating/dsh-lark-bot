@@ -102,7 +102,7 @@ export class NotifyServer {
   secretUrl: string | undefined;
   configureUrl: string | undefined;
 
-  private parseSession<T extends { sessionId: string }>(body: string): T {
+  private parseSession<T extends { sessionId?: string }>(body: string): T {
     const payload = JSON.parse(body) as T;
     return typeof payload.sessionId === 'string' && this.deps.rootSessionId
       ? { ...payload, sessionId: this.deps.rootSessionId(payload.sessionId) }
@@ -353,7 +353,7 @@ export class NotifyServer {
         respond(404, { ok: false, error: 'not found' });
         return;
       }
-      const message = JSON.parse(body) as NotifyMessage;
+      const message = this.parseSession<NotifyMessage>(body);
       if (message.token !== this.token) {
         respond(401, { ok: false, error: 'invalid token' });
         return;
