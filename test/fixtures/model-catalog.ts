@@ -5,7 +5,6 @@ export const TEST_MODEL_CATALOG: ModelCatalog = {
     id: 'deepseek',
     name: 'DeepSeek Test Provider',
     api: 'https://api.deepseek.example',
-    env: ['DEEPSEEK_API_KEY'],
     models: [
       {
         id: 'deepseek-v4-flash',
