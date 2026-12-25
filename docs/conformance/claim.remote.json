@@ -1,9 +1,9 @@
 {
   "claimVersion": "0.15",
-  "subject": "io.github.plutokeating.dsh-lark-bot@0.23.5",
+  "subject": "io.github.plutokeating.dsh-lark-bot@0.23.6",
   "specVersion": "community-v0.15",
   "hostDescriptorDigest": "sha256:993dd0fccfcd38c2d7bad2186ed725fa524a58f5572fe9df248d37d4319dbd47",
-  "artifactDigest": "sha256:35b3c57795656bfa87c9790f6cb96c84692db0223a6d48d992378656a9957b3d",
+  "artifactDigest": "sha256:1ce454ea647d4ca6d2be55f02bf65d69941b3d16df3f5cc76f98a0831d1135ed",
   "suiteVersion": "0.15.0-experimental+e1b902b0",
   "evidenceLevel": "Tested",
   "result": "pass",
