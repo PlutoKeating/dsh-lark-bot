@@ -119,10 +119,10 @@ export interface CommandContext {
   chatMode: 'p2p' | 'group' | 'topic';
   sessions: SessionStore;
   workspaces: WorkspaceStore;
-  projects?: Pick<ProjectGroups, 'open' | 'linkTo'>;
+  projects?: Pick<ProjectGroups, 'open' | 'linkTo' | 'welcome' | 'checkMembers'>;
   activities?: Pick<ProjectActivities, 'of'>;
   startTask?: (project: Project, task: NewTask) => Promise<void>;
-  overview?: Pick<ProjectOverview, 'opened' | 'showing'>;
+  overview?: Pick<ProjectOverview, 'open' | 'leave'>;
   activeRuns: ActiveRuns;
   runPolicies: RunPolicyStore;
   concurrencyStore: ConcurrencyStore;
@@ -1171,6 +1171,10 @@ const handlers: Record<string, Handler> = {
 };
 
 assertCommandCatalogMatches(Object.keys(handlers));
+
+export function isCommand(line: string): boolean {
+  return handlers[line.trim().split(/\s/u, 1)[0]!] !== undefined;
+}
 
 export async function tryHandleCommand(text: string, ctx: CommandContext): Promise<boolean> {
   const trimmed = text.trim();

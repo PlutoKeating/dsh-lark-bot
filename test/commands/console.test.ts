@@ -138,21 +138,32 @@ describe('the first page in a private chat', () => {
   it('leads to every project with news and stays the only overview card', async () => {
     const { context } = makeContext(true);
     const sendCard = vi.fn(async (_chatId: string, _card: object) => 'om_new');
-    const opened = vi.fn(async () => {});
+    const open = vi.fn(async (_chatId: string, _person: string, show: () => Promise<string | undefined>) => { await show(); });
+    const checkMembers = vi.fn(async () => {});
     const project = { chatId: 'oc_shop', name: 'shop', cwd: '/work/shop', members: ['ou_user'], lastOpened: 1 };
     Object.assign(context, {
       chatMode: 'p2p',
       channel: { ...context.channel, sendCard },
-      projects: { open: vi.fn(), linkTo: (chatId: string) => `https://link.test/${chatId}` },
+      projects: { checkMembers, linkTo: (chatId: string) => `https://link.test/${chatId}` },
       activities: { of: () => [{ project, state: 'waiting', waitingFor: 'plan', running: 1, task: { cwd: '/work/shop', doing: '改登录页' } }] },
-      overview: { opened, showing: vi.fn() },
+      overview: { open, leave: vi.fn() },
     });
     await handleMenu('', context);
     const card = JSON.stringify(sendCard.mock.calls[0]![1]);
     for (const text of ['1 个项目等你处理', 'shop · 等你确认计划', '正在做：改登录页', 'https://link.test/oc_shop']) expect(card).toContain(text);
-    expect(opened).toHaveBeenCalledWith('chat-a', 'ou_user', 'om_new');
-    opened.mockClear();
+    expect(open).toHaveBeenCalledWith('chat-a', 'ou_user', expect.any(Function));
+    expect(checkMembers).toHaveBeenCalledWith(['oc_shop']);
+    open.mockClear();
     await handleMenu('permission', context);
-    expect(opened).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    await handleConsoleAction({ page: 'home' }, undefined, context);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when a button of an older card no longer exists', async () => {
+    const { context } = makeContext(true);
+    for (const action of [{ page: 'workspace' }, { line: '/ws use shop', page: 'home' }]) {
+      expect(await handleConsoleAction(action, undefined, context)).toMatchObject({ toast: { content: expect.stringContaining('旧版') } });
+    }
   });
 });

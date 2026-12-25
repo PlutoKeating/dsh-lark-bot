@@ -31,7 +31,7 @@ export interface DoctorOptions extends StartOptions {
   /** Injectable report on the user's dsh plugins (tests). */
   describePluginsFn?: () => Promise<string[]>;
   /** Injectable Feishu group-history probe (tests). */
-  canReadGroupsFn?: (app: { appId: string; appSecret: string; tenant: 'feishu' | 'lark' }) => Promise<boolean>;
+  permissionsCompleteFn?: (app: { appId: string; appSecret: string; tenant: 'feishu' | 'lark' }) => Promise<boolean>;
 }
 
 export interface DoctorResult {
@@ -184,12 +184,12 @@ export async function runDoctorChecks(
     await workspaces.load();
     if (env.groupNoAt || workspaces.hasProjects()) {
       const { appId, appSecret } = profile.accounts;
-      const probe = options.canReadGroupsFn ?? canReadGroups;
+      const probe = options.permissionsCompleteFn ?? permissionsComplete;
       lines.push(await probe({ appId, appSecret, tenant: profile.tenant }).then(
         (granted) => granted
-          ? 'group_messages: ok (群里不用 @ 也能收到消息)'
-          : 'group_messages: missing (群里要 @ 机器人；点项目群第一条消息里的「开启免 @」补上权限)',
-        (error: unknown) => `group_messages: unknown (${error instanceof Error ? error.message : String(error)})`,
+          ? 'app_permissions: ok'
+          : 'app_permissions: missing (项目群里要 @ 机器人，也不会置顶；在项目群里 @ 机器人发 /open 加项目名，点「开启免 @」补上)',
+        (error: unknown) => `app_permissions: unknown (${error instanceof Error ? error.message : String(error)})`,
       ));
     }
   }
@@ -244,14 +244,14 @@ async function describePlugins(): Promise<string[]> {
   });
 }
 
-async function canReadGroups(app: { appId: string; appSecret: string; tenant: 'feishu' | 'lark' }): Promise<boolean> {
+async function permissionsComplete(app: { appId: string; appSecret: string; tenant: 'feishu' | 'lark' }): Promise<boolean> {
   const channel = openLarkChannel({
     appId: app.appId,
     appSecret: app.appSecret,
     domain: app.tenant === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn',
     source: 'dsh-lark-bot-doctor',
   });
-  return new AppPermissions(app.appId, channel).canReadGroups();
+  return new AppPermissions(app.appId, channel).complete();
 }
 
 export async function runDoctor(options: DoctorOptions): Promise<void> {

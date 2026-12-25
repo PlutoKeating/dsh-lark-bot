@@ -534,6 +534,7 @@ npx dsh-lark-bot@latest guardian uninstall
 | `application:app_slash_command:read` / `:write` | 注册 `/` 面板 | 没有 `/` 面板 |
 | `application.bot.menu_v6` 事件 | 机器人菜单 | 菜单点击无响应 |
 | `im:datasync.feed_card.time_sensitive:write` | 等你处理的项目群临时置顶；扫码向导会自动申请 | 不置顶 |
+| `im:chat.members:read` | 核对项目群成员，离群的人不再看到该项目；扫码向导会自动申请 | 按已知成员显示 |
 | `im:message.group_msg` | 项目群里不用 @；扫码向导会自动申请，旧应用点项目群里的「开启免 @」补上 | 群里要 @ 机器人 |
 
 在开发者后台修改权限或事件后，需要创建版本并发布才生效。

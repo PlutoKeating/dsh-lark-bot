@@ -44,7 +44,7 @@ dsh-lark-bot 和 dsh 一起运行在用户自己的电脑上，没有后端服�
 
 ## 常用命令
 
-`/menu` 控制台 · `/new` 新会话 · `/stop` 停止 · `/status` 状态 · `/cd` 切换目录 · `/config` 模型和密钥 · `/permission` 权限 · `/replies busy` 插话方式 · `/jobs` 任务记录 · `/archive` 归档 · `/role` 角色 · `/invite` 白名单 · `/doctor` 诊断包 · `/upgrade` 更新 · `/help` 全部命令
+`/menu` 控制台 · `/new` 新会话 · `/stop` 停止 · `/status` 状态 · `/open` 打开项目 · `/config` 模型和密钥 · `/permission` 权限 · `/replies busy` 插话方式 · `/jobs` 任务记录 · `/archive` 归档 · `/role` 角色 · `/invite` 白名单 · `/doctor` 诊断包 · `/upgrade` 更新 · `/help` 全部命令
 
 ## 页面
 

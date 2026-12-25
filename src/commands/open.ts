@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { bilingualMarkdown } from '../card/i18n.js';
@@ -29,9 +29,15 @@ export async function findProjects(
 }
 
 async function directories(paths: readonly string[], known: readonly KnownProject[]): Promise<KnownProject[]> {
-  const found = await Promise.all([...new Set(paths)].map(async (cwd) =>
-    (await stat(cwd).catch(() => undefined))?.isDirectory() ? [cwd] : []));
-  return found.flat().map((cwd) => known.find((project) => project.cwd === cwd) ?? { name: shortPath(cwd), cwd });
+  const found = new Map<string, KnownProject>();
+  for (const path of paths) {
+    if (!(await stat(path).catch(() => undefined))?.isDirectory()) continue;
+    // One directory is one project, however someone gets there.
+    const cwd = await realpath(path);
+    const name = known.find((project) => project.cwd === cwd || project.cwd === path)?.name ?? shortPath(cwd);
+    if (!found.has(cwd)) found.set(cwd, { name, cwd });
+  }
+  return [...found.values()];
 }
 
 type OpenedProject =
@@ -58,13 +64,14 @@ export async function openProject(query: string, ctx: CommandContext): Promise<O
   }
   // With an allowlist of groups, the bot stays silent in a new one until an administrator adds it.
   const restricted = ctx.accessManager.snapshot().allowedChats.length > 0;
-  if (restricted && !ctx.workspaces.projectIn(cwd) && !ctx.accessManager.isAdmin(ctx.senderId)) {
+  const opened = await ctx.projects.open(cwd, ctx.senderId, !restricted || ctx.accessManager.isAdmin(ctx.senderId));
+  if (!opened) {
     return { problem: {
       zh: '机器人只在指定的群里工作，新项目要请管理员来打开。',
       en: 'The bot only works in approved groups, so an administrator has to open a new project.',
     } };
   }
-  const { project, created } = await ctx.projects.open(cwd, ctx.senderId);
+  const { project, created } = opened;
   if (restricted && created) await ctx.accessManager.addChat(project.chatId);
   return { project, url: ctx.projects.linkTo(project.chatId) };
 }
@@ -82,7 +89,7 @@ export async function handleOpen(args: string, ctx: CommandContext): Promise<voi
     return;
   }
   if (opened.project.chatId === ctx.chatId) {
-    return say({ zh: '这里就是这个项目的群，直接说要做什么。', en: 'This is the group of that project. Just say what you want done.' });
+    return ctx.projects!.welcome(opened.project);
   }
   await ctx.channel.sendCard(
     ctx.chatId,

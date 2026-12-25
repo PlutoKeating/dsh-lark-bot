@@ -40,6 +40,8 @@ describe('WorkspaceStore', () => {
     store.bindProject({ chatId: 'a', name: 'api', cwd: '/work/api', members: ['ou'], lastOpened: 1 });
     store.bindProject({ chatId: 'b', name: 'api', cwd: '/home/api', members: ['ou'], lastOpened: 2 });
     expect(store.knownProjects().map(({ name }) => name)).toEqual(['home/api', 'work/api']);
+    store.bindProject({ chatId: 'c', name: 'api', cwd: '/other/work/api', members: ['ou'], lastOpened: 3 });
+    expect(store.knownProjects().map(({ name }) => name)).toEqual(['other/work/api', 'home/api', '/work/api']);
   });
 });
 

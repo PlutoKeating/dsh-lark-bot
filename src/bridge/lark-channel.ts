@@ -38,6 +38,7 @@ function refusedWith(error: unknown, codes: readonly number[]): boolean {
 /** The card was recalled or replaced and can never be patched again. */
 const MESSAGE_WITHDRAWN = [230011];
 /** No such group, a dissolved one, or one the bot was removed from. */
+const PERMISSION_MISSING = [99991672];
 const GROUP_GONE = [232006, 232009, 232011, 99992356];
 
 /** False once a group was dissolved, everybody left it, or the bot was removed. */
@@ -47,6 +48,37 @@ export async function groupExists(channel: Pick<LarkChannel, 'rawClient'>, chatI
     return data?.chat_status === 'normal' && data.user_count !== '0';
   } catch (error) {
     if (refusedWith(error, GROUP_GONE)) return false;
+    throw error;
+  }
+}
+
+/** Everybody in a group; undefined while the app lacks the permission to ask. */
+export async function groupMembers(channel: Pick<LarkChannel, 'rawClient'>, chatId: string): Promise<string[] | undefined> {
+  const members: string[] = [];
+  let next: string | undefined;
+  try {
+    do {
+      const { data } = await channel.rawClient.im.v1.chatMembers.get({
+        path: { chat_id: chatId },
+        params: { member_id_type: 'open_id', page_size: 100, ...(next ? { page_token: next } : {}) },
+      });
+      members.push(...(data?.items ?? []).flatMap(({ member_id: id }) => id ? [id] : []));
+      next = data?.has_more ? data.page_token : undefined;
+    } while (next);
+  } catch (error) {
+    if (refusedWith(error, PERMISSION_MISSING)) return undefined;
+    throw error;
+  }
+  return members;
+}
+
+/** Update a card; false when somebody removed it. */
+export async function updateIfPresent(channel: Pick<LarkChannel, 'updateCard'>, messageId: string, card: object): Promise<boolean> {
+  try {
+    await channel.updateCard(messageId, card);
+    return true;
+  } catch (error) {
+    if (refusedWith(error, MESSAGE_WITHDRAWN)) return false;
     throw error;
   }
 }

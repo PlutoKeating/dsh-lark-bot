@@ -1,16 +1,22 @@
 import { registerApp, type LarkChannel, type RegisterAppOptions, type RegisterAppResult } from '@larksuite/channel';
 import { log } from '../core/logger.js';
 
-/** Read group messages that do not mention the bot. */
-export const GROUP_MESSAGES = 'im:message.group_msg';
-
 /** What scanning the QR code asks for on top of the PersonalAgent defaults. */
 export const APP_ADDONS = {
   // Card callbacks are a separate application capability in Feishu/Lark.
   // A WebSocket can be healthy and receive messages while silently never
   // receiving card.action.trigger unless this callback is enabled.
   callbacks: { items: ['card.action.trigger'] },
-  scopes: { tenant: [GROUP_MESSAGES, 'im:datasync.feed_card.time_sensitive:write'] },
+  scopes: {
+    tenant: [
+      // Messages in project groups that do not mention the bot.
+      'im:message.group_msg',
+      // Who is in a project group, so that nobody else sees its tasks.
+      'im:chat.members:read',
+      // Move a group that waits for someone to the top of the chat list.
+      'im:datasync.feed_card.time_sensitive:write',
+    ],
+  },
 };
 
 export interface PermissionUpgrade {
@@ -34,11 +40,13 @@ export class AppPermissions {
     private readonly register: (options: RegisterAppOptions) => Promise<RegisterAppResult> = registerApp,
   ) {}
 
-  async canReadGroups(): Promise<boolean> {
+  /** Whether the app has everything a new one gets. */
+  async complete(): Promise<boolean> {
     const response = await this.channel.rawClient.request<{
       data?: { scopes?: Array<{ scope_name?: string; grant_status?: number }> };
     }>({ method: 'GET', url: '/open-apis/application/v6/scopes' });
-    return response.data?.scopes?.some((scope) => scope.scope_name === GROUP_MESSAGES && scope.grant_status === 1) ?? false;
+    const granted = new Set(response.data?.scopes?.filter((scope) => scope.grant_status === 1).map((scope) => scope.scope_name));
+    return APP_ADDONS.scopes.tenant.every((scope) => granted.has(scope));
   }
 
   /** A page where the owner confirms the missing permissions, valid for some minutes. */

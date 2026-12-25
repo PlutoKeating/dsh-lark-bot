@@ -523,9 +523,9 @@ describe('command router', () => {
   });
 
   it('/open leads to the group of a project, which an allowlist of groups lets only administrators create', async () => {
-    const open = vi.fn(async (cwd: string, owner: string) => ({
+    const open = vi.fn(async (cwd: string, owner: string, mayCreate: boolean) => mayCreate ? {
       project: { chatId: 'oc_new', name: 'tmp', cwd, members: [owner], lastOpened: 1 }, created: true,
-    }));
+    } : undefined);
     const attempt = async (senderId: string, allowedChats: string[]) => {
       const accessManager = makeAccessManager({ admins: ['ou_admin'], allowedChats });
       const addChat = vi.spyOn(accessManager, 'addChat').mockResolvedValue();
@@ -533,10 +533,10 @@ describe('command router', () => {
       const sendMarkdown = vi.fn(async () => {});
       open.mockClear();
       await tryHandleCommand('/open /tmp', makeContext({
-        senderId, accessManager, projects: { open, linkTo: (chatId: string) => `https://link.test/${chatId}` },
+        senderId, accessManager, projects: { open, linkTo: (chatId: string) => `https://link.test/${chatId}`, welcome: async () => {}, checkMembers: async () => {} },
         channel: { sendCard, sendMarkdown } as unknown as CommandChannel,
       }));
-      return { opened: open.mock.calls.length === 1, added: addChat.mock.calls.length, card: JSON.stringify(sendCard.mock.calls[0]?.[1]) };
+      return { opened: sendCard.mock.calls.length === 1, added: addChat.mock.calls.length, card: JSON.stringify(sendCard.mock.calls[0]?.[1]) };
     };
     expect(await attempt('ou_member', [])).toMatchObject({ opened: true, added: 0, card: expect.stringContaining('https://link.test/oc_new') });
     expect(await attempt('ou_member', ['oc_known'])).toMatchObject({ opened: false, added: 0 });

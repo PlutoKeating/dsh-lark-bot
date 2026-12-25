@@ -158,3 +158,13 @@ export function shortPath(path: string, parts = 1): string {
   const segments = path.split(/[\\/]/u).filter(Boolean);
   return segments.slice(-parts).join('/') || path;
 }
+
+/** The shortest end of a path, from its last two folders on, that nothing else is called. */
+export function distinctPath(path: string, taken: (name: string) => boolean): string {
+  const depth = path.split(/[\\/]/u).filter(Boolean).length;
+  for (let parts = 2; parts <= depth; parts += 1) {
+    const name = shortPath(path, parts);
+    if (!taken(name)) return name;
+  }
+  return path;
+}

@@ -150,6 +150,8 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
       ],
     });
     const project = input.projects.find(({ cwd }) => cwd === input.cwd)?.name;
+    // The overview is where someone wants to be after choosing a project.
+    const home = input.overview ? { page: 'home' } : {};
     const pages: Record<ConsolePage, { title: string; elements: () => object[] }> = {
       home: input.overview ? {
         title: overviewTitle(input.overview, locale),
@@ -255,10 +257,10 @@ export function renderConsoleCard(input: ConsoleCardInput): object {
             ? [select({
                 placeholder: t('选择项目', 'Choose a project'),
                 options: input.projects.slice(0, 50).map(({ name, cwd }) => [cwd, name] as const),
-                value: run({ line: '/open' }),
+                value: run({ line: '/open', ...home }),
               })]
             : []),
-          entry('project_path', t('或输入目录，如 ~/projects/app', 'Or a directory, e.g. ~/projects/app'), t('打开', 'Open'), { line: '/open' }),
+          entry('project_path', t('或输入目录，如 ~/projects/app', 'Or a directory, e.g. ~/projects/app'), t('打开', 'Open'), { line: '/open', ...home }),
           back,
         ],
       },

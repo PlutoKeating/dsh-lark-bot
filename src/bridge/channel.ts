@@ -52,7 +52,7 @@ import { EXECUTION_MODE_NAMES } from '../card/execution-mode-card.js';
 import { settleCard, type LocalizedText } from '../card/settled-card.js';
 import { updateProgressText } from '../card/update-card.js';
 import type { SendOptions } from './send-options.js';
-import { adaptLarkChannel, groupExists } from './lark-channel.js';
+import { adaptLarkChannel, groupExists, groupMembers, updateIfPresent } from './lark-channel.js';
 import type { ScopeDirectory } from './scope-directory.js';
 import { openLarkChannel } from './sdk-channel.js';
 import { isolatedScope, memberOwnerForScope } from './scope-isolation.js';
@@ -262,6 +262,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     workspaces: deps.workspaces,
     channel: commandChannel,
     groupExists: (chatId) => groupExists(channel, chatId),
+    membersOf: (chatId) => groupMembers(channel, chatId),
     permissions,
     tenant: deps.tenant,
   });
@@ -281,15 +282,20 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       render: (chatId, person) => consoleCard(commandContext({
         scope: chatId, chatId, messageId: '', threadId: undefined, chatMode: 'p2p', isolationMode: isolationStore.get(chatId), senderId: person,
       })),
-      update: (messageId, card) => channel.updateCard(messageId, card),
+      allowed: (chatId, person) => mayUseBot('p2p', chatId, person),
+      update: (messageId, card) => updateIfPresent(channel, messageId, card),
       recall: (messageId) => channel.recallMessage(messageId),
       waitingChats: () => activities.waitingChats(),
       raise: async (chatId, raised) => {
+        await projects.checkMembers([chatId]);
+        const project = deps.workspaces.projectOf(chatId);
+        // Dissolved meanwhile: nothing left to move.
+        if (!project) return;
         await channel.rawClient.request({
           method: 'PATCH',
           url: `/open-apis/im/v2/feed_cards/${encodeURIComponent(chatId)}`,
           params: { user_id_type: 'open_id' },
-          data: { time_sensitive: raised, user_ids: deps.workspaces.projectOf(chatId)?.members ?? [] },
+          data: { time_sensitive: raised, user_ids: project.members },
         });
       },
     });

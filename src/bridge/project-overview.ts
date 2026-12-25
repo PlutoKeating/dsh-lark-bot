@@ -14,13 +14,22 @@ export interface ProjectOverviewDeps {
   /** What the card shows now, to tell whether it has to change. */
   state: (person: string) => unknown;
   render: (chatId: string, person: string) => Promise<object>;
-  update: (messageId: string, card: object) => Promise<void>;
+  /** Whether this person may still use the bot in their private chat. */
+  allowed: (chatId: string, person: string) => boolean;
+  /** False when the card no longer exists. */
+  update: (messageId: string, card: object) => Promise<boolean>;
   recall: (messageId: string) => Promise<void>;
   waitingChats: () => string[];
   /** Move a group to the top of its members' chat lists, or back. */
   raise: (chatId: string, raised: boolean) => Promise<void>;
   delayMs?: number;
+  retryMs?: number;
 }
+
+/** Without another change, a failed update is tried again this many times, waiting longer each time. */
+const MAX_RETRIES = 5;
+/** Nobody reads a settings page longer than this. */
+const AWAY_MS = 10 * 60_000;
 
 /**
  * Keeps the overview in each private chat true, and lifts groups that wait for
@@ -29,9 +38,13 @@ export interface ProjectOverviewDeps {
 export class ProjectOverview {
   private data: OverviewData = { cards: {}, raised: [] };
   private readonly shown = new Map<string, string>();
-  /** Cards on which someone is looking at a settings page. */
-  private readonly elsewhere = new Set<string>();
+  /** Cards showing a settings page, and since when. */
+  private readonly elsewhere = new Map<string, number>();
   private timer: NodeJS.Timeout | undefined;
+  /** A change is waiting to be shown; a retry may be further away. */
+  private soon = false;
+  private failures = 0;
+  private stopped = false;
   private work: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: ProjectOverviewDeps) {}
@@ -44,35 +57,51 @@ export class ProjectOverview {
     }
   }
 
-  /** A new overview was sent; the older one would only show the past. */
-  async opened(chatId: string, person: string, messageId: string): Promise<void> {
+  /**
+   * Show the overview on a card and keep that card true from now on. An older
+   * one in the same chat would only show the past.
+   */
+  async open(chatId: string, person: string, show: () => Promise<string | undefined>): Promise<void> {
+    // Taken first: a change while the card is on its way still has to reach it.
+    const state = this.stateOf(person);
+    const messageId = await show();
+    if (messageId === undefined) return;
     const previous = this.data.cards[chatId]?.messageId;
     this.data.cards[chatId] = { messageId, person };
-    this.shown.set(messageId, this.stateOf(person));
+    this.shown.set(messageId, state);
+    this.elsewhere.delete(messageId);
+    this.changed();
     await this.save();
-    if (previous !== undefined) {
-      await this.deps.recall(previous).catch((error: unknown) => log.warn('overview', 'recall-failed', { error }));
-    }
+    if (previous !== undefined && previous !== messageId) await this.withdraw(previous);
   }
 
-  /** Leave a card alone while it shows another page. */
-  showing(messageId: string, home: boolean): void {
-    if (!home) this.elsewhere.add(messageId);
-    else if (this.elsewhere.delete(messageId)) this.changed();
+  /** The card shows another page; leave it alone while someone may be reading that. */
+  leave(messageId: string): void {
+    this.elsewhere.set(messageId, Date.now());
   }
 
   changed(): void {
-    this.timer ??= setTimeout(() => {
-      this.timer = undefined;
-      this.work = this.work.then(() => this.refresh())
-        .catch((error: unknown) => log.fail('overview', error));
-    }, this.deps.delayMs ?? 1_000);
-    this.timer.unref();
+    this.failures = 0;
+    if (this.soon) return;
+    this.soon = true;
+    this.schedule(this.deps.delayMs ?? 1_000);
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     clearTimeout(this.timer);
     await this.work;
+  }
+
+  private schedule(delayMs: number): void {
+    if (this.stopped) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.soon = false;
+      this.work = this.work.then(() => this.refresh())
+        .catch((error: unknown) => log.fail('overview', error));
+    }, delayMs);
+    this.timer.unref();
   }
 
   private stateOf(person: string): string {
@@ -80,24 +109,37 @@ export class ProjectOverview {
   }
 
   private async refresh(): Promise<void> {
-    await Promise.all([this.refreshCards(), this.refreshRaised()]);
+    const done = await Promise.all([this.refreshCards(), this.refreshRaised()]);
     await this.save();
+    if (done.every(Boolean)) this.failures = 0;
+    else if (!this.soon && this.failures < MAX_RETRIES) this.schedule((this.deps.retryMs ?? 5_000) * 3 ** this.failures++);
   }
 
-  private async refreshCards(): Promise<void> {
+  /** False when something has to be tried again. */
+  private async refreshCards(): Promise<boolean> {
+    let done = true;
     for (const [chatId, { messageId, person }] of Object.entries(this.data.cards)) {
+      if (!this.deps.allowed(chatId, person)) {
+        delete this.data.cards[chatId];
+        await this.withdraw(messageId);
+        continue;
+      }
       const state = this.stateOf(person);
-      if (this.elsewhere.has(messageId) || this.shown.get(messageId) === state) continue;
+      const away = Date.now() - (this.elsewhere.get(messageId) ?? 0) < AWAY_MS;
+      if (away || this.shown.get(messageId) === state) continue;
       try {
-        await this.deps.update(messageId, await this.deps.render(chatId, person));
-        this.shown.set(messageId, state);
+        if (await this.deps.update(messageId, await this.deps.render(chatId, person))) this.shown.set(messageId, state);
+        else if (this.data.cards[chatId]?.messageId === messageId) delete this.data.cards[chatId];
       } catch (error) {
+        done = false;
         log.warn('overview', 'update-failed', { error });
       }
     }
+    return done;
   }
 
-  private async refreshRaised(): Promise<void> {
+  private async refreshRaised(): Promise<boolean> {
+    let done = true;
     const waiting = new Set(this.deps.waitingChats());
     const raised = new Set(this.data.raised);
     for (const chatId of new Set([...waiting, ...raised])) {
@@ -107,10 +149,16 @@ export class ProjectOverview {
         if (waiting.has(chatId)) raised.add(chatId);
         else raised.delete(chatId);
       } catch (error) {
+        done = false;
         log.warn('overview', 'raise-failed', { error });
       }
     }
     this.data.raised = [...raised];
+    return done;
+  }
+
+  private withdraw(messageId: string): Promise<void> {
+    return this.deps.recall(messageId).catch((error: unknown) => log.warn('overview', 'recall-failed', { error }));
   }
 
   private save(): Promise<void> {

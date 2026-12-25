@@ -21,9 +21,8 @@ export interface RuntimeEnv {
   maxTokens: number | undefined;
   runTimeoutMs: number;
   stopGraceMs: number;
-  /** Opt-in group history polling to receive messages that do not mention the bot. */
+  /** Also answer allowlisted users who do not mention the bot in groups that belong to no project. */
   groupNoAt: boolean;
-  /** Poll interval for group no-at history reads (minimum 1000ms). */
   /** Maximum consecutive bot @ handoffs observed by one instance before it stops. */
   botHandoffMax: number;
   /** Max agent runs allowed concurrently per scope (default 2). */

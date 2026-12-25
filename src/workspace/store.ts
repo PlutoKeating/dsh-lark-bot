@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { writeFileAtomic } from '../platform/atomic-write.js';
 import { log } from '../core/logger.js';
-import { shortPath } from '../card/kit.js';
+import { distinctPath, shortPath } from '../card/kit.js';
 
 /** A project owns one group; the group never moves to another directory. */
 export interface Project {
@@ -85,6 +85,14 @@ export class WorkspaceStore {
     this.bindProject({ ...project, members: [...project.members, person] });
   }
 
+  setMembers(chatId: string, people: readonly string[]): void {
+    const project = this.data.projects[chatId];
+    if (!project) return;
+    // Known people keep their place: the first one is asked to let others in.
+    const members = [...new Set([...project.members.filter((person) => people.includes(person)), ...people])];
+    if (members.join() !== project.members.join()) this.bindProject({ ...project, members });
+  }
+
   projectsOf(person: string): Project[] {
     return Object.values(this.data.projects).filter(({ members }) => members.includes(person));
   }
@@ -108,7 +116,10 @@ export class WorkspaceStore {
     const names = [...seen].map(([cwd, { name }]) => name ?? shortPath(cwd));
     return [...seen]
       .map(([cwd, { name, used }], index) => ({
-        name: names.filter((other) => other === names[index]).length > 1 ? shortPath(cwd, 2) : name ?? shortPath(cwd),
+        name: names.filter((other) => other === names[index]).length > 1
+          ? distinctPath(cwd, (candidate) => [...seen.keys()].some((other) =>
+              other !== cwd && shortPath(other, candidate.split('/').length) === candidate))
+          : name ?? shortPath(cwd),
         cwd,
         used,
       }))

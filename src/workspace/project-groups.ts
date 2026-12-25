@@ -1,5 +1,5 @@
 import { renderProjectWelcomeCard, type GroupReading } from '../card/project-card.js';
-import { shortPath } from '../card/kit.js';
+import { distinctPath, shortPath } from '../card/kit.js';
 import { log } from '../core/logger.js';
 import type { AppPermissions } from '../onboard/permissions.js';
 import type { CommandChannel } from '../commands/index.js';
@@ -14,21 +14,31 @@ export interface ProjectGroupsDeps {
   channel: Pick<CommandChannel, 'createChat' | 'sendCard' | 'updateCard'>;
   /** False once a group was dissolved or everybody left it. */
   groupExists: (chatId: string) => Promise<boolean>;
-  permissions: Pick<AppPermissions, 'canReadGroups' | 'upgrade'>;
+  /** Everybody in a group; undefined while the app may not read that. */
+  membersOf: (chatId: string) => Promise<string[] | undefined>;
+  permissions: Pick<AppPermissions, 'complete' | 'upgrade'>;
   tenant: LarkTenant;
+}
+
+interface Opened {
+  project: Project;
+  created: boolean;
 }
 
 /** One group per project directory, created the first time someone opens it. */
 export class ProjectGroups {
-  private readonly opening = new Map<string, Promise<{ project: Project; created: boolean }>>();
+  private readonly opening = new Map<string, Promise<Opened | undefined>>();
 
   constructor(private readonly deps: ProjectGroupsDeps) {}
 
-  /** Two people opening the same directory at once get the same group. */
-  open(cwd: string, person: string): Promise<{ project: Project; created: boolean }> {
+  /**
+   * Two people opening the same directory at once get the same group.
+   * Undefined when it has none and this person may not create one.
+   */
+  open(cwd: string, person: string, mayCreate: boolean): Promise<Opened | undefined> {
     const running = this.opening.get(cwd);
     if (running) return running;
-    const opening = this.findOrCreate(cwd, person).finally(() => this.opening.delete(cwd));
+    const opening = this.findOrCreate(cwd, person, mayCreate).finally(() => this.opening.delete(cwd));
     this.opening.set(cwd, opening);
     return opening;
   }
@@ -39,6 +49,18 @@ export class ProjectGroups {
     return `https://${host}/client/chat/open?openChatId=${encodeURIComponent(chatId)}`;
   }
 
+  /** Learn who is in these groups now: people come and go without telling the bot. */
+  async checkMembers(chatIds: readonly string[]): Promise<void> {
+    await Promise.all(chatIds.map(async (chatId) => {
+      try {
+        const members = await this.deps.membersOf(chatId);
+        if (members) this.deps.workspaces.setMembers(chatId, members);
+      } catch (error) {
+        log.warn('project', 'members-unavailable', { error });
+      }
+    }));
+  }
+
   /** Greet a new group, or bring the greeting of an older one up to date. */
   async welcome(project: Project, messageId?: string): Promise<void> {
     let card = messageId;
@@ -47,15 +69,18 @@ export class ProjectGroups {
       if (card === undefined) card = await this.deps.channel.sendCard(project.chatId, content);
       else await this.deps.channel.updateCard(card, content);
     };
-    if (await this.deps.permissions.canReadGroups()) return show({ state: 'on' });
-    const { url, granted } = await this.deps.permissions.upgrade();
-    await show({ state: 'off', url });
-    void granted
+    const failed = (error: unknown): undefined => { log.warn('project', 'permissions-unavailable', { error }); };
+    if (await this.deps.permissions.complete().catch(failed)) return show({ state: 'on' });
+    const page = await this.deps.permissions.upgrade().catch(failed);
+    // Without a page the card keeps a button that asks for one again.
+    if (!page) return show({ state: 'off' });
+    await show({ state: 'off', url: page.url });
+    void page.granted
       .then((done) => show(done ? { state: 'on' } : { state: 'off' }))
       .catch((error: unknown) => log.fail('project', error, { step: 'welcome-update' }));
   }
 
-  private async findOrCreate(cwd: string, person: string): Promise<{ project: Project; created: boolean }> {
+  private async findOrCreate(cwd: string, person: string, mayCreate: boolean): Promise<Opened | undefined> {
     const { workspaces, channel } = this.deps;
     const known = workspaces.projectIn(cwd);
     if (known) {
@@ -66,6 +91,7 @@ export class ProjectGroups {
       }
       workspaces.unbindProject(known.chatId);
     }
+    if (!mayCreate) return undefined;
     const name = this.nameFor(cwd);
     const { chatId } = await channel.createChat({
       name,
@@ -83,6 +109,7 @@ export class ProjectGroups {
 
   private nameFor(cwd: string): string {
     const saved = this.deps.workspaces.knownProjects().find((project) => project.cwd === cwd)?.name ?? shortPath(cwd);
-    return (this.deps.workspaces.nameTaken(saved) ? shortPath(cwd, 2) : saved).slice(0, MAX_GROUP_NAME);
+    const { workspaces } = this.deps;
+    return (workspaces.nameTaken(saved) ? distinctPath(cwd, (name) => workspaces.nameTaken(name)) : saved).slice(0, MAX_GROUP_NAME);
   }
 }

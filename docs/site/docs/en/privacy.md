@@ -26,7 +26,7 @@ Commands the agent runs for a task may also use the network, depending on the ta
 
 ## Other people in group chats
 
-When you add the bot to a group, it processes the messages members send to it. In a project group that includes messages that do not mention it, which go to the model service you configured. It may also read recent group messages for context. Please let members know the bot is there, and follow your organization’s rules.
+When you add the bot to a group, it processes the messages members send to it. In a project group that includes messages that do not mention it, which go to the model service you configured. It reads the member list of project groups so that only people in the group see what happens there. It may also read recent group messages for context. Please let members know the bot is there, and follow your organization’s rules.
 
 ## Visiting this website
 

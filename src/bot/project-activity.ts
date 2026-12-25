@@ -24,6 +24,7 @@ const ORDER = ['waiting', 'running', 'failed', 'completed'] as const;
 
 /** What is going on in the groups of all projects. */
 export class ProjectActivities {
+  /** The last result of each conversation. */
   private readonly ended = new Map<string, { state: 'failed' | 'completed'; task: TaskContext; at: number }>();
 
   constructor(
@@ -38,10 +39,10 @@ export class ProjectActivities {
     private readonly now: () => number = Date.now,
   ) {
     deps.activeRuns.onChange = (scope, run) => {
-      const chatId = deps.workspaces.projectOf(scope)?.chatId;
-      if (chatId !== undefined) {
-        if (run?.outcome) this.ended.set(chatId, { state: run.outcome, task: taskOf(run), at: this.now() });
-        else if (deps.activeRuns.count(scope) > 0) this.ended.delete(chatId);
+      if (this.chatOf(scope) !== undefined) {
+        for (const [old, { at }] of this.ended) if (this.now() - at >= NEWS_MS) this.ended.delete(old);
+        if (run?.outcome) this.ended.set(scope, { state: run.outcome, task: taskOf(run), at: this.now() });
+        else if (deps.activeRuns.count(scope) > 0) this.ended.delete(scope);
       }
       onChange();
     };
@@ -64,10 +65,13 @@ export class ProjectActivities {
         }
         const latest = runs.at(-1)?.[1];
         if (latest) return [{ project, state: 'running', running, task: taskOf(latest) }];
-        const ended = this.ended.get(project.chatId);
-        return ended && this.now() - ended.at < NEWS_MS
-          ? [{ project, state: ended.state, running, task: ended.task }]
-          : [];
+        const results = [...this.ended]
+          .filter(([scope, { at }]) => this.chatOf(scope) === project.chatId && this.now() - at < NEWS_MS)
+          .map(([, result]) => result)
+          .sort((a, b) => b.at - a.at);
+        // A success elsewhere in the project must not hide a failure.
+        const ended = results.find(({ state }) => state === 'failed') ?? results[0];
+        return ended ? [{ project, state: ended.state, running, task: ended.task }] : [];
       })
       .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   }
