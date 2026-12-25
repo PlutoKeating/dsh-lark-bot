@@ -22,13 +22,11 @@ export interface ServiceSpec {
   serviceName: string;
   label: string;
   profile: string;
+  /** Node that installs the service; tried first when the service starts. */
   nodePath: string;
   cliJsPath: string;
   /** Resolved dsh CLI entry launched by the private service runner. */
   dshBin: string;
-  /** Executable and argv registered with the OS service manager. */
-  commandPath: string;
-  commandArgs: string[];
   envFile: string;
   logFile: string;
   env: Record<string, string>;

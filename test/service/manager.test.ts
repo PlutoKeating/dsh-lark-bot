@@ -88,14 +88,11 @@ describe('ServiceManager', () => {
       const status = await manager.install();
       expect(status.state).toBe('running');
       expect(controller.calls).toContain('install:default');
-      expect(controller.lastSpec?.commandArgs).toEqual([
-        expect.stringContaining('dist/cli.js'),
-        'service-run',
-        '--profile',
-        'default',
-        '--env-file',
-        join(root, 'service', 'default.env'),
-      ]);
+      expect(controller.lastSpec).toMatchObject({
+        nodePath: process.execPath,
+        cliJsPath: expect.stringContaining('dist/cli.js') as string,
+        envFile: join(root, 'service', 'default.env'),
+      });
       const envFile = await readFile(join(root, 'service', 'default.env'), 'utf8');
       expect(envFile).toContain('DEEPSEEK_API_KEY="sk-secret"');
       const metadata = JSON.parse(

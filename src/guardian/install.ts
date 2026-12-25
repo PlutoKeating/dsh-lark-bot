@@ -1,8 +1,10 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { sanitizeServicePath } from '../platform/path.js';
+import { join, win32 } from 'node:path';
+import { nodeLaunchCommand } from '../platform/path.js';
+import { quoteSystemdArg } from '../service/linux-systemd.js';
+import { xmlEscape } from '../service/macos-launchd.js';
 import { ownPackageInfo } from '../adapters/dsh/own-package.js';
 import { resolveDshHome } from '../config/dsh-runtime.js';
 import type { RuntimeEnv } from '../config/env.js';
@@ -111,18 +113,7 @@ export function guardianServiceFilePath(
   }
 }
 
-export function systemdUnit(
-  nodeBin: string,
-  cliEntry: string,
-  env: Record<string, string> = {},
-): string {
-  const renderedEnv = {
-    PATH: env.PATH ?? dirname(nodeBin),
-    ...env,
-  };
-  const envLines = Object.entries(renderedEnv)
-    .map(([key, value]) => `Environment=${key}=${value}`)
-    .join('\n');
+export function systemdUnit(command: readonly string[]): string {
   return [
     '[Unit]',
     'Description=dsh-lark-bot safety-net guardian (Feishu rescue when dsh is down)',
@@ -131,10 +122,10 @@ export function systemdUnit(
     '',
     '[Service]',
     'Type=simple',
-    `ExecStart=${nodeBin} ${cliEntry} guardian run`,
+    `ExecStart=${command.map(quoteSystemdArg).join(' ')}`,
     'Restart=on-failure',
     'RestartSec=5',
-    ...(envLines ? [envLines] : []),
+    'Environment=DSH_LARK_GUARDIAN_DISABLED=0',
     '',
     '[Install]',
     'WantedBy=default.target',
@@ -142,22 +133,8 @@ export function systemdUnit(
   ].join('\n');
 }
 
-/**
- * Keep the guardian service independent from the short-lived environment of
- * an npm/npx worker. Package-manager script bins are useful while launching
- * the worker, but they disappear with its cache or checkout and must not be
- * persisted into a resident system service.
- */
-export function stableGuardianServicePath(
-  nodeBin: string,
-  inheritedPath: string | undefined = process.env.PATH,
-): string {
-  return sanitizeServicePath(nodeBin, inheritedPath);
-}
-
 export function launchdPlist(
-  nodeBin: string,
-  cliEntry: string,
+  command: readonly string[],
   label: string = `io.dsh-lark.${GUARDIAN_LABEL}`,
   logPath: string = '/tmp/dsh-lark-guardian.log',
 ): string {
@@ -169,10 +146,7 @@ export function launchdPlist(
     `  <key>Label</key><string>${label}</string>`,
     '  <key>ProgramArguments</key>',
     '  <array>',
-    `    <string>${nodeBin}</string>`,
-    `    <string>${cliEntry}</string>`,
-    '    <string>guardian</string>',
-    '    <string>run</string>',
+    ...command.map((argument) => `    <string>${xmlEscape(argument)}</string>`),
     '  </array>',
     '  <key>RunAtLoad</key><true/>',
     '  <key>KeepAlive</key><true/>',
@@ -196,7 +170,9 @@ export function windowsStartupCmd(
   return [
     '@echo off',
     'REM dsh-lark-bot safety-net guardian - keep the Feishu rescue entrance alive.',
-    `start "" /b "${portable(nodeBin)}" "${portable(cliEntry)}" guardian run`,
+    // The same PATH lookup as `nodeLaunchCommand`, over the user's PATH at logon.
+    `set "PATH=${portable(win32.dirname(nodeBin))};%PATH%"`,
+    `start "" /b node "${portable(cliEntry)}" guardian run`,
     '',
   ].join('\r\n');
 }
@@ -232,21 +208,14 @@ export async function installGuardian(
     return { ok: true, messages };
   }
 
-  const nodeBin = process.execPath;
   const cliEntry = resolveGuardianCliEntry(dshProfile, root);
+  const command = [...nodeLaunchCommand(process.execPath), cliEntry, 'guardian', 'run'];
   const directory = serviceDirectory(process.platform, root);
   await mkdir(directory, { recursive: true });
 
   if (process.platform === 'linux') {
     const unitPath = guardianServiceFilePath(process.platform, root);
-    await writeFile(
-      unitPath,
-      systemdUnit(nodeBin, cliEntry, {
-        PATH: stableGuardianServicePath(nodeBin),
-        DSH_LARK_GUARDIAN_DISABLED: '0',
-      }),
-      'utf8',
-    );
+    await writeFile(unitPath, systemdUnit(command), 'utf8');
     messages.push(`systemd user unit 已写入 ${unitPath}`);
     const run = options.run ?? defaultRun;
     const reload = await run('systemctl', ['--user', 'daemon-reload']);
@@ -262,7 +231,7 @@ export async function installGuardian(
     }
   } else if (process.platform === 'darwin') {
     const plistPath = guardianServiceFilePath(process.platform, root);
-    await writeFile(plistPath, launchdPlist(nodeBin, cliEntry), 'utf8');
+    await writeFile(plistPath, launchdPlist(command), 'utf8');
     messages.push(`launchd LaunchAgent 已写入 ${plistPath}`);
     const run = options.run ?? defaultRun;
     const uid = typeof options.userOverride === 'string' ? options.userOverride : String(process.getuid?.() ?? 501);
@@ -278,13 +247,13 @@ export async function installGuardian(
     }
   } else if (process.platform === 'win32') {
     const cmdPath = guardianServiceFilePath(process.platform, root);
-    await writeFile(cmdPath, windowsStartupCmd(nodeBin, cliEntry), 'utf8');
+    await writeFile(cmdPath, windowsStartupCmd(process.execPath, cliEntry), 'utf8');
     messages.push(`Windows 启动项已写入 ${cmdPath}（登录后自动常驻）。`);
   } else {
     const fallbackPath = guardianServiceFilePath(process.platform, root);
     await writeFile(
       fallbackPath,
-      `#!/bin/sh\nexec "${nodeBin}" "${cliEntry}" guardian run\n`,
+      `#!/bin/sh\nexec ${command.map((argument) => `"${argument}"`).join(' ')}\n`,
       'utf8',
     );
     messages.push(
@@ -300,35 +269,24 @@ export async function uninstallGuardian(
 ): Promise<InstallResult> {
   const messages: string[] = [];
   const root = options.rootOverride ?? homedir();
+  const serviceFile = guardianServiceFilePath(process.platform, root);
   const run = options.run ?? defaultRun;
 
   if (process.platform === 'linux') {
     await run('systemctl', ['--user', 'disable', '--now', `${GUARDIAN_LABEL}.service`]);
-    const unitPath = join(root, '.config', 'systemd', 'user', `${GUARDIAN_LABEL}.service`);
-    await rm(unitPath, { force: true });
+    await rm(serviceFile, { force: true });
     await run('systemctl', ['--user', 'daemon-reload']);
     messages.push('systemd user unit 已移除并停止。');
   } else if (process.platform === 'darwin') {
-    const label = `io.dsh-lark.${GUARDIAN_LABEL}`;
-    const plistPath = join(root, 'Library', 'LaunchAgents', `${label}.plist`);
     const uid = typeof options.userOverride === 'string' ? options.userOverride : String(process.getuid?.() ?? 501);
-    await run('launchctl', ['bootout', `gui/${uid}`, plistPath]);
-    await rm(plistPath, { force: true });
+    await run('launchctl', ['bootout', `gui/${uid}`, serviceFile]);
+    await rm(serviceFile, { force: true });
     messages.push('launchd LaunchAgent 已移除。');
   } else if (process.platform === 'win32') {
-    const startupDir = join(
-      process.env.APPDATA ?? join(root, 'AppData', 'Roaming'),
-      'Microsoft',
-      'Windows',
-      'Start Menu',
-      'Programs',
-      'Startup',
-    );
-    await rm(join(startupDir, `${GUARDIAN_LABEL}.cmd`), { force: true });
+    await rm(serviceFile, { force: true });
     messages.push('Windows 启动项已移除。');
   } else {
-    const fallbackPath = join(root, '.dsh-lark', 'guardian', `${GUARDIAN_LABEL}.sh`);
-    await rm(fallbackPath, { force: true });
+    await rm(serviceFile, { force: true });
     messages.push('启动脚本已移除。');
   }
 
@@ -337,15 +295,8 @@ export async function uninstallGuardian(
 }
 
 export async function readGuardianUnit(platform: NodeJS.Platform, root: string): Promise<string | undefined> {
-  if (platform === 'linux') {
-    const path = join(root, '.config', 'systemd', 'user', `${GUARDIAN_LABEL}.service`);
-    return existsSync(path) ? readFile(path, 'utf8') : undefined;
-  }
-  if (platform === 'darwin') {
-    const path = join(root, 'Library', 'LaunchAgents', `io.dsh-lark.${GUARDIAN_LABEL}.plist`);
-    return existsSync(path) ? readFile(path, 'utf8') : undefined;
-  }
-  return undefined;
+  const path = guardianServiceFilePath(platform, root);
+  return existsSync(path) ? readFile(path, 'utf8') : undefined;
 }
 
 export function guardianStatePath(root: string): string {

@@ -13,6 +13,7 @@ import {
   type SupervisorStatus,
 } from '../../service/portable.js';
 import { writeFileAtomic } from '../../platform/atomic-write.js';
+import { nodeLaunchCommand } from '../../platform/path.js';
 
 const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 30_000;
@@ -102,11 +103,12 @@ export async function runSupervise(
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
 
+  const [command = '', ...nodeArgs] = nodeLaunchCommand(process.execPath, childEnv.PATH);
   let restarts = 0;
   try {
     while (!stopping) {
       await writeStatus('running', undefined, restarts);
-      const spawned = (deps.spawn ?? spawn)(process.execPath, [dshBin, '--profile', profile], {
+      const spawned = (deps.spawn ?? spawn)(command, [...nodeArgs, dshBin, '--profile', profile], {
         env: childEnv,
         stdio: ['ignore', logFd, logFd],
       });

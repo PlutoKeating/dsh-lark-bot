@@ -13,8 +13,6 @@ function makeSpec(): ServiceSpec {
     nodePath: '/usr/local/bin/node',
     cliJsPath: '/usr/local/lib/node_modules/dsh-lark-bot/dist/cli.js',
     dshBin: '/usr/local/lib/node_modules/@deepseek-ai/dsh/dist/cli.js',
-    commandPath: '/usr/local/bin/node',
-    commandArgs: ['/usr/local/lib/node_modules/@deepseek-ai/dsh/dist/cli.js', '--profile', 'default'],
     envFile: '/Users/me/.dsh-lark/service/service.env',
     logFile: '/Users/me/.dsh-lark/profiles/default/logs/bot.log',
     env: { DEEPSEEK_API_KEY: 'sk-secret', PATH: '/usr/local/bin' },
@@ -44,7 +42,8 @@ describe('buildLaunchdPlist', () => {
     expect(plist).not.toContain('<key>EnvironmentVariables</key>');
     expect(plist).not.toContain('sk-secret');
     expect(plist).toContain('<key>StandardOutPath</key>');
-    expect(plist).toContain('@deepseek-ai/dsh/dist/cli.js');
+    expect(plist).toContain('<string>PATH=/usr/local/bin</string>\n    <string>node</string>');
+    expect(plist).toContain('dsh-lark-bot/dist/cli.js');
     expect(plist).toContain('/Users/me/.dsh-lark/profiles/default/logs/bot.log');
   });
 
