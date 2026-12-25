@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -110,6 +110,20 @@ describe('SystemdServiceController', () => {
     expect(calls.map((call) => call.args.join(' '))).toContain(
       '--user restart dsh-lark-bot.service',
     );
+  });
+
+  it('rewrites the unit of an older install on restart', async () => {
+    const unitDir = await mkdtemp(join(tmpdir(), 'dsh-lark-units-'));
+    const unit = join(unitDir, 'dsh-lark-bot.service');
+    await writeFile(unit, '[Service]\nExecStart=/opt/node/22/bin/node cli.js\n');
+    const { run, calls } = fakeRunner(() => ({ code: 0 }));
+    try {
+      await new SystemdServiceController({ runCommand: run, userUnitDir: unitDir }).restart(makeSpec());
+      expect(await readFile(unit, 'utf8')).toBe(buildSystemdUnit(makeSpec()));
+      expect(calls.map((call) => call.args.at(1))).toEqual(['daemon-reload', 'restart']);
+    } finally {
+      await rm(unitDir, { recursive: true, force: true });
+    }
   });
 
   it('reports running status with pid and restart count', async () => {

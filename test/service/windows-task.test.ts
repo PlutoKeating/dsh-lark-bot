@@ -37,6 +37,26 @@ describe('buildScheduledTaskScript', () => {
     expect(script).toContain('Start-ScheduledTask');
   });
 
+  it('rewrites the action of an older task before restarting it', () => {
+    const lines = buildScheduledTaskScript('restart', makeSpec()).split('\n');
+    const at = (text: string): number => lines.findIndex((line) => line.startsWith(text));
+    expect(at('Set-ScheduledTask -TaskName $taskName -Action $action')).toBeGreaterThan(at('$action = '));
+    expect(at('Stop-ScheduledTask')).toBeGreaterThan(at('Set-ScheduledTask'));
+    expect(at('Start-ScheduledTask')).toBeGreaterThan(at('Stop-ScheduledTask'));
+  });
+
+  it('ends the bot below the task before the task starts again', () => {
+    for (const action of ['install', 'restart'] as const) {
+      const script = buildScheduledTaskScript(action, makeSpec());
+      expect(script).toContain(`$envFile = 'C:\\Users\\me\\.dsh-lark\\service\\service.env'`);
+      expect(script.indexOf('Stop-Process')).toBeGreaterThan(script.indexOf('Stop-ScheduledTask'));
+      expect(script.lastIndexOf('Start-ScheduledTask')).toBeGreaterThan(script.indexOf('Wait-Process'));
+    }
+    for (const action of ['stop', 'uninstall'] as const) {
+      expect(buildScheduledTaskScript(action, makeSpec())).toContain('Stop-Process');
+    }
+  });
+
   it('stops without disabling the installed task', () => {
     const script = buildScheduledTaskScript('stop', makeSpec());
     expect(script).toContain('Stop-ScheduledTask');
@@ -86,7 +106,7 @@ describe('WindowsTaskServiceController', () => {
     await controller.installAndStart(makeSpec());
     const status = await controller.status(makeSpec());
 
-    expect(calls.every((call) => call.command === 'powershell.exe')).toBe(true);
+    expect(calls.every((call) => call.command === 'cmd.exe' && call.args[2] === 'powershell.exe')).toBe(true);
     expect(calls[0]?.args).toEqual(
       expect.arrayContaining(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']),
     );

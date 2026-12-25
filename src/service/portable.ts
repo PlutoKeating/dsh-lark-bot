@@ -250,6 +250,7 @@ export class PortableServiceController implements ServiceController {
   }
 
   async restart(spec: ServiceSpec): Promise<void> {
+    await writeFile(this.desktopPath(spec), buildDesktopEntry(spec), { encoding: 'utf8', mode: 0o644 });
     await this.stop(spec);
     await this.start(spec);
   }

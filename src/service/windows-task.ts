@@ -26,8 +26,34 @@ function cmdQuote(value: string): string {
   return `"${value.replace(/!/g, '^!')}"`;
 }
 
+/** The processes of this service, whether or not the task still knows them. */
+const FIND_SERVICE = [
+  `$all = @(Get-CimInstance Win32_Process)`,
+  `$service = @($all | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.Contains('service-run') -and $_.CommandLine.Contains($envFile) })`,
+].join('\n');
+
+/**
+ * Stopping a task ends only its `cmd.exe`; the bot below it would keep running
+ * and hold the log, and the next start would fail. So everything below the
+ * service goes, except this script when the bot itself asked for a restart.
+ */
+const END_SERVICE = [
+  `Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue`,
+  FIND_SERVICE,
+  `$ending = @($service)`,
+  `for ($i = 0; $i -lt $ending.Count; $i++) {`,
+  `  $parent = $ending[$i]`,
+  `  $ending += @($all | Where-Object { $_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate -and $_.ProcessId -ne $PID -and $service -notcontains $_ })`,
+  `}`,
+  `if ($ending) {`,
+  `  $endingIds = @($ending | ForEach-Object { $_.ProcessId })`,
+  `  Stop-Process -Id $endingIds -Force -ErrorAction SilentlyContinue`,
+  `  Wait-Process -Id $endingIds -Timeout 10 -ErrorAction SilentlyContinue`,
+  `}`,
+].join('\n');
+
 export function buildScheduledTaskScript(
-  action: WindowsTaskAction,
+  taskAction: WindowsTaskAction,
   spec: ServiceSpec,
 ): string {
   // Node is looked up on the user's PATH at logon, the installing one first.
@@ -40,21 +66,21 @@ export function buildScheduledTaskScript(
   const vars = [
     `$taskName = ${psQuote(spec.serviceName)}`,
     `$command = ${psQuote(command)}`,
+    `$envFile = ${psQuote(spec.envFile)}`,
     `$workDir = ${psQuote(win32.dirname(spec.cliJsPath))}`,
   ].join('\n');
 
+  const action = `$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/d /v:on /s /c "' + $command + '"') -WorkingDirectory $workDir`;
+
   const install = [
-    `$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/d /v:on /s /c "' + $command + '"') -WorkingDirectory $workDir`,
+    action,
     `$trigger = New-ScheduledTaskTrigger -AtLogOn`,
     `$settings = New-ScheduledTaskSettingsSet -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`,
+    END_SERVICE,
     `Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue`,
     `Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force`,
     `Enable-ScheduledTask -TaskName $taskName`,
     `Start-ScheduledTask -TaskName $taskName`,
-  ].join('\n');
-
-  const stop = [
-    `Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue`,
   ].join('\n');
 
   const start = [
@@ -63,12 +89,16 @@ export function buildScheduledTaskScript(
   ].join('\n');
 
   const uninstall = [
-    `Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue`,
+    END_SERVICE,
     `Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue`,
   ].join('\n');
 
   const restart = [
-    `Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue`,
+    action,
+    // A task registered from an elevated shell can be started but not changed by
+    // the bot itself; it then keeps its entry and still has to restart.
+    `Set-ScheduledTask -TaskName $taskName -Action $action -ErrorAction SilentlyContinue | Out-Null`,
+    END_SERVICE,
     `Start-ScheduledTask -TaskName $taskName`,
   ].join('\n');
 
@@ -76,7 +106,8 @@ export function buildScheduledTaskScript(
     `$task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue`,
     `if ($null -eq $task) { Write-Output 'STATE:missing'; Write-Output 'ENABLED:false'; exit 2 }`,
     `$info = Get-ScheduledTaskInfo -TaskName $taskName`,
-    `Write-Output ('STATE:' + $task.State)`,
+    FIND_SERVICE,
+    `Write-Output ('STATE:' + $(if ($service) { 'Running' } else { $task.State }))`,
     `Write-Output ('ENABLED:' + $task.Settings.Enabled)`,
     `Write-Output ('LAST_RESULT:' + $info.LastTaskResult)`,
     `Write-Output ('LAST_RUN:' + $info.LastRunTime)`,
@@ -85,7 +116,7 @@ export function buildScheduledTaskScript(
   const body: Record<WindowsTaskAction, string> = {
     install,
     start,
-    stop,
+    stop: END_SERVICE,
     restart,
     uninstall,
     status,
@@ -94,7 +125,7 @@ export function buildScheduledTaskScript(
   return [
     `$ErrorActionPreference = 'Stop'`,
     vars,
-    body[action],
+    body[taskAction],
     '',
   ].join('\n');
 }
@@ -153,28 +184,28 @@ export class WindowsTaskServiceController implements ServiceController {
     this.scriptDir = options.scriptDir ?? '';
   }
 
-  private scriptPath(spec: ServiceSpec, action: WindowsTaskAction): string {
-    return join(this.scriptDir, `${action}-${spec.serviceName}.ps1`);
-  }
-
   private async runScript(spec: ServiceSpec, action: WindowsTaskAction) {
-    const script = this.scriptPath(spec, action);
+    const script = `${action}-${spec.serviceName}.ps1`;
     if (this.scriptDir) await mkdir(this.scriptDir, { recursive: true });
     // Windows PowerShell 5.1 reads a script without a BOM in the ANSI code page.
-    await writeFile(script, `\ufeff${buildScheduledTaskScript(action, spec)}`, { encoding: 'utf8' });
-    const result = await this.run('powershell.exe', [
+    await writeFile(join(this.scriptDir, script), `\ufeff${buildScheduledTaskScript(action, spec)}`, { encoding: 'utf8' });
+    // Node on Windows ends its children with itself, but not theirs. Below cmd.exe
+    // the script completes a restart that ends the bot, and with it this process.
+    return this.run('cmd.exe', [
+      '/d',
+      '/c',
+      'powershell.exe',
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
       '-File',
       script,
-    ]);
-    return { result, script };
+    ], this.scriptDir ? { cwd: this.scriptDir } : {});
   }
 
   async installAndStart(spec: ServiceSpec): Promise<void> {
-    const { result } = await this.runScript(spec, 'install');
+    const result = await this.runScript(spec, 'install');
     if (result.code !== 0) {
       throw new Error(
         `无法注册 Windows 计划任务（exit ${result.code}）：${result.stderr.trim() || result.stdout.trim() || '未知错误'}`,
@@ -183,12 +214,12 @@ export class WindowsTaskServiceController implements ServiceController {
   }
 
   async start(spec: ServiceSpec): Promise<void> {
-    const { result } = await this.runScript(spec, 'start');
+    const result = await this.runScript(spec, 'start');
     if (result.code !== 0) throw new Error(result.stderr.trim() || 'Windows task start failed');
   }
 
   async stop(spec: ServiceSpec): Promise<void> {
-    const { result } = await this.runScript(spec, 'stop');
+    const result = await this.runScript(spec, 'stop');
     if (result.code !== 0) {
       throw new Error(
         `无法停止 Windows 计划任务（exit ${result.code}）：${result.stderr.trim() || result.stdout.trim() || '未知错误'}`,
@@ -197,7 +228,7 @@ export class WindowsTaskServiceController implements ServiceController {
   }
 
   async restart(spec: ServiceSpec): Promise<void> {
-    const { result } = await this.runScript(spec, 'restart');
+    const result = await this.runScript(spec, 'restart');
     if (result.code !== 0) {
       throw new Error(
         `无法重启 Windows 计划任务（exit ${result.code}）：${result.stderr.trim() || result.stdout.trim() || '未知错误'}`,
@@ -206,12 +237,12 @@ export class WindowsTaskServiceController implements ServiceController {
   }
 
   async uninstall(spec: ServiceSpec): Promise<void> {
-    const { result } = await this.runScript(spec, 'uninstall');
+    const result = await this.runScript(spec, 'uninstall');
     if (result.code !== 0) throw new Error(result.stderr.trim() || 'Windows task uninstall failed');
   }
 
   async status(spec: ServiceSpec): Promise<ServiceStatus> {
-    const { result } = await this.runScript(spec, 'status');
+    const result = await this.runScript(spec, 'status');
     const parsed = parseTaskStatusOutput(result.stdout);
     if (result.code !== 0 && result.code !== 2) {
       throw new Error(
