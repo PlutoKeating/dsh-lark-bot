@@ -2,7 +2,7 @@ import { mkdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../platform/atomic-write.js';
-import { runCommand } from './command.js';
+import { posixServiceCommand, runCommand } from './command.js';
 import type {
   CommandRunner,
   ServiceController,
@@ -22,7 +22,7 @@ export function defaultLaunchAgentDir(): string {
   return join(homedir(), 'Library', 'LaunchAgents');
 }
 
-function xmlEscape(value: string): string {
+export function xmlEscape(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -31,7 +31,7 @@ function xmlEscape(value: string): string {
 }
 
 export function buildLaunchdPlist(spec: ServiceSpec): string {
-  const programArguments = [spec.commandPath, ...spec.commandArgs]
+  const programArguments = posixServiceCommand(spec)
     .map((argument) => `    <string>${xmlEscape(argument)}</string>`)
     .join('\n');
 

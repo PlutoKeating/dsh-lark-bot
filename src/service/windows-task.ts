@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { runCommand } from './command.js';
+import { join, win32 } from 'node:path';
+import { runCommand, serviceCliArgs } from './command.js';
 import type {
   CommandRunner,
   ServiceController,
@@ -21,22 +21,30 @@ export function psQuote(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+/** Quote for a `cmd /v:on` line, where a bare `!` starts a variable. */
+function cmdQuote(value: string): string {
+  return `"${value.replace(/!/g, '^!')}"`;
+}
+
 export function buildScheduledTaskScript(
   action: WindowsTaskAction,
   spec: ServiceSpec,
 ): string {
+  // Node is looked up on the user's PATH at logon, the installing one first.
+  // `!PATH!` expands after cmd has split the line, so quotes inside PATH cannot
+  // swallow the command that follows.
+  const command = [
+    `set ${cmdQuote(`PATH=${win32.dirname(spec.nodePath)};`).slice(0, -1)}!PATH!"`,
+    `node ${serviceCliArgs(spec).map(cmdQuote).join(' ')} >> ${cmdQuote(spec.logFile)} 2>&1`,
+  ].join('&& ');
   const vars = [
     `$taskName = ${psQuote(spec.serviceName)}`,
-    `$command = ${psQuote(spec.commandPath)}`,
-    `$arguments = ${psQuote(spec.commandArgs.map((arg) => `"${arg.replace(/"/g, '\\"')}"`).join(' '))}`,
-    `$log = ${psQuote(spec.logFile)}`,
-    `$profile = ${psQuote(spec.profile)}`,
-    `$workDir = ${psQuote(dirname(spec.commandPath))}`,
+    `$command = ${psQuote(command)}`,
+    `$workDir = ${psQuote(win32.dirname(spec.cliJsPath))}`,
   ].join('\n');
 
   const install = [
-    `$inner = '"' + $command + '" ' + $arguments + ' >> "' + $log + '" 2>&1'`,
-    `$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/d /s /c "' + $inner + '"') -WorkingDirectory $workDir`,
+    `$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/d /v:on /s /c "' + $command + '"') -WorkingDirectory $workDir`,
     `$trigger = New-ScheduledTaskTrigger -AtLogOn`,
     `$settings = New-ScheduledTaskSettingsSet -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`,
     `Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue`,

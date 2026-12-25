@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { posixServiceCommand } from './command.js';
 import type {
   ServiceController,
   ServicePlatform,
@@ -12,7 +13,7 @@ import type {
 export interface PortableControllerOptions {
   autostartDir?: string;
   serviceDir?: string;
-  spawnDetached?: (nodePath: string, args: readonly string[]) => ChildProcess;
+  spawnDetached?: (command: string, args: readonly string[]) => ChildProcess;
   processIdentity?: (pid: number) => Promise<ProcessIdentity | undefined>;
   stopPollMs?: number;
   stopPollAttempts?: number;
@@ -23,22 +24,12 @@ export function defaultAutostartDir(): string {
 }
 
 export function quoteDesktopArg(arg: string): string {
-  const escaped = arg.replace(/%/g, '%%').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  return /[\s"\\]/.test(arg) ? `"${escaped}"` : escaped;
+  const escaped = arg.replace(/%/g, '%%').replace(/["`$\\]/g, '\\$&');
+  return /[^\w%+,./:=@-]/.test(arg) ? `"${escaped}"` : escaped;
 }
 
 export function buildDesktopEntry(spec: ServiceSpec): string {
-  const exec = [
-    spec.nodePath,
-    spec.cliJsPath,
-    'service-supervise',
-    '--profile',
-    spec.profile,
-    '--env-file',
-    spec.envFile,
-  ]
-    .map(quoteDesktopArg)
-    .join(' ');
+  const exec = posixServiceCommand(spec, 'service-supervise').map(quoteDesktopArg).join(' ');
   return [
     '[Desktop Entry]',
     'Type=Application',
@@ -117,8 +108,8 @@ export async function readSupervisorStatus(
   }
 }
 
-function defaultSpawnDetached(nodePath: string, args: readonly string[]): ChildProcess {
-  const child = spawn(nodePath, [...args], {
+function defaultSpawnDetached(command: string, args: readonly string[]): ChildProcess {
+  const child = spawn(command, [...args], {
     detached: true,
     stdio: 'ignore',
     env: process.env,
@@ -132,7 +123,7 @@ export class PortableServiceController implements ServiceController {
 
   private readonly autostartDir: string;
   private readonly serviceDir: string;
-  private readonly spawnDetached: (nodePath: string, args: readonly string[]) => ChildProcess;
+  private readonly spawnDetached: (command: string, args: readonly string[]) => ChildProcess;
   private readonly processIdentity: (pid: number) => Promise<ProcessIdentity | undefined>;
   private readonly stopPollMs: number;
   private readonly stopPollAttempts: number;
@@ -211,14 +202,8 @@ export class PortableServiceController implements ServiceController {
   async start(spec: ServiceSpec): Promise<void> {
     const status = await readSupervisorStatus(this.statusFile(spec));
     if (status && await this.ownsSupervisor(status, spec)) return;
-    const child = this.spawnDetached(spec.nodePath, [
-      spec.cliJsPath,
-      'service-supervise',
-      '--profile',
-      spec.profile,
-      '--env-file',
-      spec.envFile,
-    ]);
+    const [command = '', ...args] = posixServiceCommand(spec, 'service-supervise');
+    const child = this.spawnDetached(command, args);
     if (child.pid === undefined) {
       child.kill('SIGTERM');
       throw new Error('portable supervisor 未返回 PID；已终止且不会启用登录自启动。');
