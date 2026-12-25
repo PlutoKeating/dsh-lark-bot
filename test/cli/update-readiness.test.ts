@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 describe('bridge update readiness ordering', () => {
   it('reconciles a successful update only after callbacks and heartbeat are ready', async () => {
     const source = await readFile(new URL('../../src/cli/commands/run.ts', import.meta.url), 'utf8');
-    const reconcile = source.indexOf('await updateHandoff.reconcile(currentVersion())');
+    const reconcile = source.indexOf('await updateHandoff.reconcile(runningVersion)');
     const notify = source.indexOf('await notifyServer.start()');
     const heartbeat = source.indexOf('const heartbeat = startHeartbeat(');
 

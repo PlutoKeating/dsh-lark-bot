@@ -68,7 +68,7 @@ import type {
 } from '../diagnostics/bundle.js';
 import type { ExecutionMode, ExecutionModeStore } from '../bot/execution-mode-store.js';
 import { renderExecutionModeCard } from '../card/execution-mode-card.js';
-import { renderUpdateCard } from '../card/update-card.js';
+import { renderUpdateCard, updateProgressText } from '../card/update-card.js';
 import type { LanguagePolicyStore } from '../bot/language-policy-store.js';
 import type { SecretTargetType } from '../secret/registry.js';
 import { handleMenu } from './console.js';
@@ -570,6 +570,11 @@ async function handleUpgrade(_args: string, ctx: CommandContext): Promise<void> 
     return;
   }
   const result = await ctx.channelUpdates.check({ scope: ctx.scope, actorId: ctx.senderId });
+  if (result.kind === 'running') {
+    const progress = updateProgressText(result.targetVersion, result.startedAt);
+    await reply(ctx, progress.zh, progress.en);
+    return;
+  }
   if (result.kind === 'unavailable') {
     await reply(ctx, '暂时无法查询 npm 最新版本，请稍后重试。', 'The latest npm version is temporarily unavailable. Try again later.');
     return;
