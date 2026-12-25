@@ -1,16 +1,19 @@
 import type { SecretRequestView } from '../secret/registry.js';
 import { localizedCard, type CardLocale } from './i18n.js';
 import { body, button, form, header, input as textInput, md, note } from './kit.js';
+import { projectName, reminderLine, type TaskContext } from './task-context.js';
 
-export function renderSecretCard(input: SecretRequestView): object {
+/** `task` is left out when the person opened the form themselves. */
+export function renderSecretCard(input: SecretRequestView, task?: TaskContext): object {
   const variant = (locale: CardLocale) => {
     const zh = locale === 'zh_cn';
     const title = zh ? '填写密钥' : 'Enter a secret';
     return {
-      summary: `${title} · ${input.reference}`,
-      header: header(title, 'orange'),
+      summary: `${task ? `${projectName(task)} · ` : ''}${title} · ${input.reference}`,
+      header: header(title, 'orange', task && projectName(task)),
       body: body(
-        md([`**${input.reference}**`, input.purpose].filter(Boolean).join('\n')),
+        ...(task ? reminderLine(task, locale) : []),
+        md([`**${input.reference}**`, input.purpose].join('\n')),
         form(
           `form-${input.id}`,
           textInput('secret', zh ? '粘贴到这里' : 'Paste it here', { input_type: 'password' }),

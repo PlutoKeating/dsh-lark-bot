@@ -151,7 +151,7 @@ async function startCompatServer(outsideFile) {
             ]
           : isApprovalReject
             ? [
-              JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-reject-plan', type: 'function', function: { name: 'lark_request_plan_approval', arguments: '{"plan":"1. request permission\n2. attempt the high-risk command\n3. continue safely if rejected"}' } }] }, index: 0, finish_reason: null }] }),
+              JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-reject-plan', type: 'function', function: { name: 'lark_request_plan_approval', arguments: '{"task":"compat task","summary":"compat summary","plan":"1. request permission\n2. attempt the high-risk command\n3. continue safely if rejected"}' } }] }, index: 0, finish_reason: null }] }),
               JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
               '[DONE]',
             ]
@@ -165,7 +165,7 @@ async function startCompatServer(outsideFile) {
             ]
           : isPlanGate && hasGateDenial
             ? [
-              JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-gate-plan', type: 'function', function: { name: 'lark_request_plan_approval', arguments: '{"plan":"1. verify denial\\n2. run approved command"}' } }] }, index: 0, finish_reason: null }] }),
+              JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-gate-plan', type: 'function', function: { name: 'lark_request_plan_approval', arguments: '{"task":"compat task","summary":"compat summary","plan":"1. verify denial\\n2. run approved command"}' } }] }, index: 0, finish_reason: null }] }),
               JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
               '[DONE]',
             ]
@@ -181,13 +181,13 @@ async function startCompatServer(outsideFile) {
             ? textResponse('plan-ok')
             : isPlan
               ? [
-                JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-plan-call', type: 'function', function: { name: 'lark_request_plan_approval', arguments: '{"plan":"1. inspect\\n2. execute"}' } }] }, index: 0, finish_reason: null }] }),
+                JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-plan-call', type: 'function', function: { name: 'lark_request_plan_approval', arguments: '{"task":"compat task","summary":"compat summary","plan":"1. inspect\\n2. execute"}' } }] }, index: 0, finish_reason: null }] }),
                 JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
                 '[DONE]',
               ]
           : isAsk
             ? [
-              JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-ask-call', type: 'function', function: { name: 'lark_ask_user', arguments: '{"question":"compat question","kind":"text"}' } }] }, index: 0, finish_reason: null }] }),
+              JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'compat-ask-call', type: 'function', function: { name: 'lark_ask_user', arguments: '{"task":"compat task","background":"compat background","question":"compat question","kind":"text"}' } }] }, index: 0, finish_reason: null }] }),
               JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
               '[DONE]',
             ]
@@ -412,7 +412,7 @@ async function main() {
     }
     const approval = compatServer.approvals[0];
     if (
-      approval.toolName !== 'bash' || !approval.reason ||
+      approval.toolName !== 'bash' || !approval.toolInput?.description ||
       approval.toolInput?.command !== 'printf compat-gate-ok'
     ) {
       throw new Error(`incomplete one-shot approval payload: ${JSON.stringify(approval)}`);

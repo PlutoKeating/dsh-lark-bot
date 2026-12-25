@@ -44,13 +44,9 @@ export interface SinkChannel {
 
 /** A rendered notification delivered to sinks, independent of any Feishu routing. */
 export interface SinkMessage {
-  /** Immutable bridge scope that produced the event. */
-  scope: string;
   event: NotificationEvent;
-  /** Localized title (zh_cn / en_us) as the sink content headline. */
+  /** The whole message (zh_cn / en_us). */
   title: { zh: string; en: string };
-  /** Optional free-form detail appended to the headline. */
-  detail?: string;
 }
 
 /** An outbound notification sink (mirrors the `AgentAdapter` pluggable seam). */

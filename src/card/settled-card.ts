@@ -56,15 +56,18 @@ export function configureSettledText(commands: readonly AgentCommand[], outcome:
   };
 }
 
-export function planSettledText(decision: PlanDecision | undefined): LocalizedText {
-  if (!decision) return { zh: '⏹ 计划确认已取消', en: '⏹ Plan approval cancelled' };
+export function planSettledText(decision: PlanDecision | undefined, task: string): LocalizedText {
+  if (!decision) return { zh: `⏹ 计划确认已取消：${task}`, en: `⏹ Plan approval cancelled: ${task}` };
   const [zh, en] = decision.decision === 'revise'
     ? ['📝 按意见改计划', '📝 Changes requested']
     : decision.wholeTurn
       ? ['✅ 按计划开始，这轮不再问', '✅ Started; no more questions this turn']
       : ['✅ 按计划开始', '✅ Started'];
   const { feedback } = decision;
-  return { zh: feedback ? `${zh}：${feedback}` : zh, en: feedback ? `${en}: ${feedback}` : en };
+  return {
+    zh: [`${zh}：${task}`, feedback].filter(Boolean).join('\n'),
+    en: [`${en}: ${task}`, feedback].filter(Boolean).join('\n'),
+  };
 }
 
 export function questionSettledText(question: string, answer: string | string[] | undefined): LocalizedText {

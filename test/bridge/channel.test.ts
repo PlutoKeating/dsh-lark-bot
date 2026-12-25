@@ -1420,7 +1420,6 @@ describe('startChannel', () => {
     );
 
     expect(pending.push).not.toHaveBeenCalled();
-    expect(JSON.stringify(fake.sent.at(-1)?.input)).toContain('未能写入持久任务账本');
-    expect(JSON.stringify(fake.sent.at(-1)?.input)).toContain('not-durable');
+    expect(JSON.stringify(fake.sent.at(-1)?.input)).toContain('这条消息没有收下');
   });
 });

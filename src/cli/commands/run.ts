@@ -5,7 +5,8 @@ import type { AgentAdapter } from '../../adapters/types.js';
 import type { LarkChannel } from '@larksuite/channel';
 import type { RuntimeEnv } from '../../config/env.js';
 import { buildAgentAdapter } from '../../adapters/index.js';
-import { ActiveRuns } from '../../bot/active-runs.js';
+import { ActiveRuns, type ActiveRunHandle } from '../../bot/active-runs.js';
+import { RunningTasks, taskOf } from '../../bot/running-tasks.js';
 import { ApprovalRegistry } from '../../bot/approvals.js';
 import { ConcurrencyStore } from '../../bot/concurrency-store.js';
 import { DensityStore } from '../../bot/density-store.js';
@@ -363,6 +364,7 @@ export async function startBridgeEngine(
       await liveChannel().sendMarkdown(chatId, markdown, options);
     },
   });
+  const tasks = new RunningTasks(activeRuns, sessions);
   const notifyToken = generateNotifyToken();
   const notifyServer = new NotifyServer({
     rootSessionId: (sessionId) => adapter.rootSessionId?.(sessionId) ?? sessionId,
@@ -376,6 +378,7 @@ export async function startBridgeEngine(
     },
     ask: buildAskHandler({
       sessions,
+      tasks,
       scopeDirectory,
       questions,
       channel: {
@@ -387,6 +390,7 @@ export async function startBridgeEngine(
     }),
     plan: buildPlanHandler({
       sessions,
+      tasks,
       scopeDirectory,
       plans,
       permissionPolicies,
@@ -402,10 +406,11 @@ export async function startBridgeEngine(
     }),
     approval: buildApprovalHandler({
       sessions,
+      tasks,
       scopeDirectory,
       approvals,
       permissionPolicies,
-      onApprovalWaiting: (scope, toolName) => notificationDispatcher.scheduleApprovalReminder(scope, toolName),
+      onApprovalWaiting: (scope, toolName, task) => notificationDispatcher.scheduleApprovalReminder(scope, toolName, task),
       channel: {
         sendCard: async (chatId, card, options) => {
           return liveChannel().sendCard(chatId, card, options);
@@ -436,6 +441,7 @@ export async function startBridgeEngine(
     }),
     secret: buildSecretHandler({
       sessions,
+      tasks,
       scopes: scopeDirectory,
       requests: secretRequests,
       actorForSession: (sessionId) => sessionSpeakers.get(sessionId)?.values().next().value,
@@ -446,11 +452,12 @@ export async function startBridgeEngine(
     }),
     configure: buildConfigureHandler({
       sessions,
+      tasks,
       scopeDirectory,
       approvals,
       permissionPolicies,
       activeRuns,
-      onApprovalWaiting: (scope, toolName) => notificationDispatcher.scheduleApprovalReminder(scope, toolName),
+      onApprovalWaiting: (scope, toolName, task) => notificationDispatcher.scheduleApprovalReminder(scope, toolName, task),
       actorForSession: (sessionId) => {
         const speakers = [...sessionSpeakers.get(sessionId) ?? []];
         return speakers.find((speaker) => !accessManager.isAdmin(speaker)) ?? speakers[0];
@@ -555,8 +562,8 @@ export async function startBridgeEngine(
       ...(role === undefined ? {} : { role }),
       approvals,
       permissionPolicies,
-      onApprovalWaiting: (approvalScope, toolName) =>
-        notificationDispatcher.scheduleApprovalReminder(approvalScope, toolName),
+      onApprovalWaiting: (approvalScope, toolName, task) =>
+        notificationDispatcher.scheduleApprovalReminder(approvalScope, toolName, task),
       questions,
       plans,
       densityStore,
@@ -599,6 +606,7 @@ export async function startBridgeEngine(
       let ledgerState: 'completed' | 'failed' | 'interrupted' = 'failed';
       let ledgerError: string | undefined;
       let ledgerClaimed = false;
+      let run: ActiveRunHandle | undefined;
       const task = steering.prepareTask(scope, first.workspaceCwd);
       try {
         // Merge only messages captured for the same workspace. Messages for a
@@ -631,7 +639,10 @@ export async function startBridgeEngine(
           ...(collaborationPeers.length > 0 ? { collaborationPeers } : {}),
           ...modelRoute,
           speakers,
-          onStarted: task.started,
+          onStarted: (started) => {
+            run = started;
+            task.started();
+          },
           onCheckpoint: (checkpoint) => {
             if (checkpoint.nativeSessionId) sessionSpeakers.set(checkpoint.nativeSessionId, speakers);
             return jobs.checkpoint(
@@ -674,7 +685,11 @@ export async function startBridgeEngine(
             first,
             channel: streaming,
             scope,
-            notify: (notificationScope, event) => notificationDispatcher.notify(notificationScope, event),
+            notify: (notificationScope, event) => notificationDispatcher.notify(
+              notificationScope,
+              event,
+              run ? taskOf(run) : { cwd: first.workspaceCwd, request: first.content },
+            ),
           });
         }
       }
@@ -738,7 +753,7 @@ export async function startBridgeEngine(
     notificationPreferences,
     notificationChannels,
     notificationSinks,
-    faultNotifier: (scope, title, detail) => notificationDispatcher.notifyUrgent(scope, title, detail),
+    faultNotifier: (scope, title) => notificationDispatcher.notifyUrgent(scope, title),
     ...(defaultNotificationPreference
       ? { defaultNotificationPreference: { ...defaultNotificationPreference, events: [...defaultNotificationPreference.events] } }
       : {}),

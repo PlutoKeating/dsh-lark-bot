@@ -74,6 +74,7 @@ import type { SecretTargetType } from '../secret/registry.js';
 import { handleMenu } from './console.js';
 import { assertCommandCatalogMatches, renderCommandHelp } from './catalog.js';
 import type { NativeCommandResult } from '../adapters/types.js';
+import { taskOf } from '../bot/running-tasks.js';
 import { renderRestartCard } from '../card/restart-card.js';
 import type { ChannelRestart } from '../service/channel-restart.js';
 import { handleCompact, handleGoal } from './native.js';
@@ -604,7 +605,7 @@ async function handleRestart(args: string, ctx: CommandContext): Promise<void> {
     scope: ctx.scope,
     actorId: ctx.senderId,
     offerId: ctx.restarts.offer(ctx.scope, ctx.senderId),
-    running: ctx.activeRuns.entries().length,
+    running: ctx.activeRuns.entries().map(([, run]) => taskOf(run)),
   }), {
     ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
     replyTo: ctx.messageId,
@@ -1044,6 +1045,7 @@ async function handleAsk(args: string, ctx: CommandContext): Promise<void> {
     },
   })({
     kind: 'text',
+    task: { cwd },
     question,
     id: '',
   });

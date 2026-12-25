@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ActiveRuns } from '../../src/bot/active-runs.js';
+import { RunningTasks } from '../../src/bot/running-tasks.js';
 import { ApprovalRegistry } from '../../src/bot/approvals.js';
 import { ScopeDirectory } from '../../src/bridge/scope-directory.js';
 import { buildApprovalHandler } from '../../src/notify/approval-handler.js';
@@ -16,12 +18,12 @@ describe('buildApprovalHandler', () => {
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
     const payload = { token: 't', sessionId: 'session-1', toolName: 'bash' };
     const allow = buildApprovalHandler({
-      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard },
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions), scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard },
       permissionPolicies: { get: () => 'allow' } as unknown as PermissionPolicyStore,
     });
     await expect(allow(payload)).resolves.toEqual({ ok: true, outcome: 'allowed-once' });
     const deny = buildApprovalHandler({
-      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard, sendMarkdown },
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions), scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard, sendMarkdown },
       permissionPolicies: { get: () => 'deny' } as unknown as PermissionPolicyStore,
     });
     await expect(deny(payload)).resolves.toMatchObject({
@@ -33,7 +35,7 @@ describe('buildApprovalHandler', () => {
     expect(sendCard).not.toHaveBeenCalled();
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringContaining('[policy-denial layer=permission-policy]'),
+      expect.stringMatching(/project[\s\S]*没有执行[\s\S]*一律拒绝/u),
       undefined,
     );
   });
@@ -45,7 +47,7 @@ describe('buildApprovalHandler', () => {
     directory.register('chat-a', 'chat-a', undefined);
     const sendCard = vi.fn();
     const handler = buildApprovalHandler({
-      sessions, scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard },
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions), scopeDirectory: directory, approvals: new ApprovalRegistry(), channel: { ...channelStubs(), sendCard },
       permissionPolicies: { get: () => 'ask' } as unknown as PermissionPolicyStore,
     });
 
@@ -67,7 +69,7 @@ describe('buildApprovalHandler', () => {
     const sendCard = vi.fn(async (_chatId: string, _card: object, _options?: unknown) => 'approval-card');
     const cancelReminder = vi.fn();
     const onApprovalWaiting = vi.fn(() => cancelReminder);
-    const handler = buildApprovalHandler({ sessions, scopeDirectory: directory, approvals, onApprovalWaiting, channel: { ...channelStubs(), sendCard } });
+    const handler = buildApprovalHandler({ sessions, tasks: new RunningTasks(new ActiveRuns(), sessions), scopeDirectory: directory, approvals, onApprovalWaiting, channel: { ...channelStubs(), sendCard } });
 
     const result = handler({
       token: 't', sessionId: 'session-1', toolName: 'bash', callId: 'call-1',
@@ -91,7 +93,7 @@ describe('buildApprovalHandler', () => {
       outcome: 'rejected',
       denial: { layer: 'tool-approval' },
     });
-    expect(onApprovalWaiting).toHaveBeenCalledWith('chat-a:thread-a', 'bash');
+    expect(onApprovalWaiting).toHaveBeenCalledWith('chat-a:thread-a', 'bash', { cwd: '/tmp/project' });
     expect(cancelReminder).toHaveBeenCalledOnce();
   });
 
@@ -106,7 +108,7 @@ describe('buildApprovalHandler', () => {
       id: 'other', sessionId: 'session-b', toolName: 'write', reason: undefined, options: [],
     }, 'session-b');
     const handler = buildApprovalHandler({
-      sessions, scopeDirectory: directory, approvals,
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions), scopeDirectory: directory, approvals,
       channel: { ...channelStubs(), sendCard: vi.fn().mockRejectedValue(new Error('send failed')) },
     });
     await expect(handler({
@@ -125,7 +127,7 @@ describe('buildApprovalHandler', () => {
     const approvals = new ApprovalRegistry();
     const updateCard = vi.fn(async (_messageId: string, _card: object) => undefined);
     const handler = buildApprovalHandler({
-      sessions, scopeDirectory: directory, approvals,
+      sessions, tasks: new RunningTasks(new ActiveRuns(), sessions), scopeDirectory: directory, approvals,
       channel: { ...channelStubs(),
         sendCard: vi.fn(async () => 'approval-card'), updateCard,
       },

@@ -1,7 +1,9 @@
 import type { JobLedger, JobRecord } from '../bot/job-ledger.js';
 import type { PendingQueue } from '../bot/pending-queue.js';
 import { bilingualMarkdown } from '../card/i18n.js';
-import { redactSecrets, truncateUtf8Safe } from '../config/security.js';
+import { clip } from '../card/kit.js';
+import { projectName, type TaskContext } from '../card/task-context.js';
+import { redactSecrets } from '../config/security.js';
 import { log } from '../core/logger.js';
 import { queuedMessageFromDurable, type QueuedMessage } from './channel.js';
 import type { StreamingChannel } from './types.js';
@@ -43,8 +45,8 @@ export async function recoverDurableJobs(
     await channel.sendMarkdown(
       record.message.chatId,
       bilingualMarkdown(
-        `♻️ 已从持久任务账本恢复排队消息：\`${record.message.messageId}\`，即将继续处理。`,
-        `♻️ Restored queued message \`${record.message.messageId}\` from the durable job ledger; processing will resume shortly.`,
+        `♻️ 机器人重启好了，接着处理 **${projectName(taskFor(record))}** 的这条消息：“${quoted(record)}”`,
+        `♻️ The bot is back and now working on your message in **${projectName(taskFor(record))}**: “${quoted(record)}”`,
       ),
       routeFor(record.message),
     ).catch((error) => log.fail('job-ledger', error, {
@@ -65,14 +67,10 @@ export async function recoverDurableJobs(
     interrupted.set(record.message.messageId, record);
   }
   for (const record of interrupted.values()) {
-    const checkpoint = safeInline(record.checkpoint?.detail ?? record.checkpoint?.stage ?? 'unknown');
     try {
       await channel.sendMarkdown(
         record.message.chatId,
-        bilingualMarkdown(
-          `⚠️ 上次任务在 bridge 退出时中断：\`${record.message.messageId}\`（最后 checkpoint：${checkpoint}）。为避免重复外部副作用，未自动重跑；可用 \`/jobs show ${record.message.messageId}\` 对账，确认后执行 \`/jobs retry ${record.message.messageId}\`。`,
-          `⚠️ The previous job was interrupted when the bridge stopped: \`${record.message.messageId}\` (last checkpoint: ${checkpoint}). It was not rerun automatically to avoid duplicate external side effects. Use \`/jobs show ${record.message.messageId}\`, then \`/jobs retry ${record.message.messageId}\` after review.`,
-        ),
+        interruptedNotice(record),
         routeFor(record.message),
       );
       await jobs.markRecoveryNotified(record.message.messageId);
@@ -99,8 +97,8 @@ export async function persistDispatchFailure(input: {
     await input.channel.sendMarkdown(
       input.first.chatId,
       bilingualMarkdown(
-        `⚠️ 任务尚未执行：running receipt 落盘失败，账本已将其标为 failed。请检查本机存储后，用 \`/jobs retry ${input.first.messageId}\` 明确重试。`,
-        `⚠️ The job was not executed because its running receipt could not be persisted. It is marked failed; check local storage, then explicitly retry with \`/jobs retry ${input.first.messageId}\`.`,
+        '⚠️ 这条消息没有执行：电脑上存不了任务记录，可能是磁盘满了。处理好后请再发一次。',
+        '⚠️ This message was not executed: the computer could not save the task record, perhaps because the disk is full. Fix that, then send it again.',
       ),
       routeFor(input.first),
     ).catch((noticeError) => log.fail('job-ledger', noticeError, {
@@ -116,8 +114,8 @@ export async function persistDispatchFailure(input: {
     await input.channel.sendMarkdown(
       input.first.chatId,
       bilingualMarkdown(
-        `⚠️ 任务尚未执行，且账本无法写入 running/failed 状态；原 durable receipt 仍为 queued。请先修复本机存储并重启 bridge，启动恢复会安全重放该消息。不要重复发送原消息。`,
-        `⚠️ The job was not executed, and neither its running nor failed state could be persisted. Its durable receipt remains queued. Fix local storage and restart the bridge so startup recovery can safely replay it; do not resend the original message.`,
+        '⚠️ 这条消息还没有执行：电脑上存不了任务记录，可能是磁盘满了。处理好后重启机器人，它会自动接着做，不用再发一次。',
+        '⚠️ This message has not been executed yet: the computer could not save the task record, perhaps because the disk is full. Fix that and restart the bot; it will pick the message up by itself, so do not send it again.',
       ),
       routeFor(input.first),
     ).catch((noticeError) => log.fail('job-ledger', noticeError, {
@@ -170,8 +168,8 @@ export async function persistJobTerminal(input: {
     await input.channel.sendMarkdown(
       input.first.chatId,
       bilingualMarkdown(
-        `⚠️ 任务已经结束，但任务账本终态落盘失败；当前记录可能仍显示 running。请保留消息 ID \`${input.first.messageId}\` 并用 \`/jobs show ${input.first.messageId}\` 对账；若 bridge 重启，它会安全标记为 interrupted，不会自动重复执行。`,
-        `⚠️ The job ended, but its terminal ledger update could not be persisted, so it may still appear as running. Keep message ID \`${input.first.messageId}\` and reconcile with \`/jobs show ${input.first.messageId}\`. After a bridge restart it will be marked interrupted and will not rerun automatically.`,
+        '⚠️ 这个任务已经结束，但电脑上没能存下结束状态，可能是磁盘满了。机器人下次重启时可能会说它中断了，不用理会。',
+        '⚠️ This task has ended, but the computer could not save that, perhaps because the disk is full. After the next restart the bot may report it as interrupted; ignore that.',
       ),
       routeFor(input.first),
     ).catch((noticeError) => log.fail('job-ledger', noticeError, {
@@ -198,10 +196,31 @@ export async function persistJobTerminalAndNotify(input: {
   return true;
 }
 
-function safeInline(value: string): string {
-  return truncateUtf8Safe(redactSecrets(value), 240)
-    .replaceAll('`', '\\`')
-    .replaceAll(/\s+/gu, ' ');
+function taskFor(record: JobRecord): TaskContext {
+  return { cwd: record.message.workspaceCwd, request: record.message.content };
+}
+
+function quoted(record: JobRecord): string {
+  return clip(redactSecrets(record.message.content).replaceAll(/\s+/gu, ' ').trim(), 80);
+}
+
+/** The work is not repeated by itself: it may already have pushed, sent or deleted something. */
+function interruptedNotice(record: JobRecord): string {
+  const project = projectName(taskFor(record));
+  // Without a session the agent never saw the message, so "continue" would mean nothing to it.
+  const resumable = record.checkpoint?.nativeSessionId !== undefined;
+  return bilingualMarkdown(
+    [
+      `⚠️ **${project}** 有件事做到一半，机器人重启了，现在停着。`,
+      `要求是：“${quoted(record)}”`,
+      resumable ? '要接着做，发「继续」。' : '它还没真正开始，要做的话请再发一次。',
+    ].join('\n'),
+    [
+      `⚠️ The bot restarted in the middle of a task in **${project}**, which is now stopped.`,
+      `The request: “${quoted(record)}”`,
+      resumable ? 'Send “continue” to go on.' : 'It had not really started. Send it again if you still want it.',
+    ].join('\n'),
+  );
 }
 
 function routeFor(message: { messageId: string; threadId?: string }): {

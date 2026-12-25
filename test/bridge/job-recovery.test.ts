@@ -35,7 +35,7 @@ describe('recoverDurableJobs', () => {
     await jobs.enqueue(message('queued', 'thread-a'));
     await jobs.enqueue(message('running'));
     await jobs.markRunning(['running'], 'run-a');
-    await jobs.checkpoint(['running'], { stage: 'tool', detail: 'bash' });
+    await jobs.checkpoint(['running'], { stage: 'tool', detail: 'bash', nativeSessionId: 's' });
     const push = vi.fn();
     const sendMarkdown = vi.fn().mockResolvedValue(undefined);
 
@@ -53,12 +53,12 @@ describe('recoverDurableJobs', () => {
     }));
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringContaining('queued'),
+      expect.stringMatching(/repo-a[\s\S]*message queued/),
       { replyTo: 'queued', threadId: 'thread-a' },
     );
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringMatching(/running[\s\S]*jobs retry running/),
+      expect.stringMatching(/repo-a[\s\S]*message running[\s\S]*「继续」/),
       { replyTo: 'running' },
     );
     expect(jobs.get('running', 'chat-a', '/repo-a')?.state).toBe('interrupted');
@@ -79,7 +79,7 @@ describe('recoverDurableJobs', () => {
 
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringContaining('jobs retry running'),
+      expect.stringMatching(/message running[\s\S]*再发一次/),
       { replyTo: 'running' },
     );
     expect(jobs.pendingRecoveryNotices()).toEqual([]);
@@ -124,7 +124,7 @@ describe('recoverDurableJobs', () => {
     );
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringMatching(/尚未执行[\s\S]*jobs retry m1/),
+      expect.stringMatching(/没有执行[\s\S]*再发一次/),
       { replyTo: 'm1' },
     );
   });
@@ -145,7 +145,7 @@ describe('recoverDurableJobs', () => {
     expect(result).toBe(false);
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringMatching(/仍为 queued[\s\S]*重启 bridge/),
+      expect.stringMatching(/还没有执行[\s\S]*不用再发/),
       { replyTo: 'm1', threadId: 'thread-a' },
     );
   });
@@ -163,7 +163,7 @@ describe('recoverDurableJobs', () => {
     expect(persisted).toBe(false);
     expect(sendMarkdown).toHaveBeenCalledWith(
       'chat-a',
-      expect.stringMatching(/终态落盘失败[\s\S]*jobs show m1/),
+      expect.stringMatching(/已经结束[\s\S]*不用理会/),
       { replyTo: 'm1', threadId: 'thread-a' },
     );
   });

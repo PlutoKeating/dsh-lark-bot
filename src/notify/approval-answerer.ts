@@ -68,7 +68,6 @@ export function apply(ctx: Context, config: Config = {}): void {
         ? {}
         : { agent: execution.agent as NonNullable<RawApprovalRequest['agent']> }),
       toolName: execution.name,
-      reason: approvalReason(execution),
       toolInput: execution.arguments,
       lowRisk: !highRisk,
     };
@@ -143,17 +142,6 @@ async function requestBridgeApproval(
 
 function approvalEndpoint(config: Config): string | undefined {
   return config.endpoint ?? process.env.DSH_LARK_APPROVAL_URL;
-}
-
-function approvalReason(execution: PlanPolicyExecution): string {
-  if (
-    typeof execution.arguments === 'object' && execution.arguments !== null &&
-    'description' in execution.arguments &&
-    typeof (execution.arguments as { description?: unknown }).description === 'string'
-  ) {
-    return (execution.arguments as { description: string }).description;
-  }
-  return `Execute high-risk tool ${execution.name}`;
 }
 
 function isOutcome(value: unknown): value is Outcome {

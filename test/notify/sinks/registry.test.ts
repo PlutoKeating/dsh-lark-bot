@@ -13,7 +13,7 @@ function store(): NotificationChannelStore {
   return { list: () => channels } as unknown as NotificationChannelStore;
 }
 
-const message: SinkMessage = { scope: 'chat-a', event: 'completed', title: { zh: '✅', en: '✅' } };
+const message: SinkMessage = { event: 'completed', title: { zh: '✅', en: '✅' } };
 
 describe('OutboundSinkRegistry', () => {
   it('fans out only to requested, enabled, configured channels with matching sinks', async () => {

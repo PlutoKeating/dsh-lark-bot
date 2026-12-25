@@ -14,9 +14,8 @@ export class ReconnectNotifier {
     private readonly channel: CommandChannel,
     private readonly directory: ScopeDirectory | undefined,
     private readonly now: () => number = Date.now,
-    private readonly reconciliation?: (scope: string) => { zhCn: string; enUs: string },
     /** Optional outbound sink fan-out for the reconnect fault class (issue #113). */
-    private readonly onFault?: (scope: string, title: FaultTitle, detail?: string) => Promise<void>,
+    private readonly onFault?: (scope: string, title: FaultTitle) => Promise<void>,
   ) {}
 
   async reconnecting(): Promise<void> {
@@ -33,9 +32,8 @@ export class ReconnectNotifier {
     const elapsed = Math.max(0, this.now() - this.startedAt);
     this.startedAt = undefined;
     const target = this.directory?.recentDestination();
-    const summary = target ? this.reconciliation?.(target.scope) : undefined;
-    const zhCn = `✅ 机器人连接已恢复（中断约 ${formatDuration(elapsed)}）。${summary ? `\n${summary.zhCn}` : ''}`;
-    const enUs = `✅ The bot connection recovered after about ${formatDurationEnglish(elapsed)}.${summary ? `\n${summary.enUs}` : ''}`;
+    const zhCn = `✅ 机器人连接已恢复（中断约 ${formatDuration(elapsed)}）。`;
+    const enUs = `✅ The bot connection recovered after about ${formatDurationEnglish(elapsed)}.`;
     await this.send(zhCn, enUs);
     await this.fault(target?.scope, { zh: zhCn, en: enUs });
   }

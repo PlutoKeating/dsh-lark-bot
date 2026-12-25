@@ -230,6 +230,8 @@ describe('NotifyServer', () => {
       body: JSON.stringify({
         token: 'test-token',
         sessionId: 'session-1',
+        task: 'T',
+        background: 'B',
         question: 'Which plan?',
         kind: 'single',
         options: ['A', 'B'],
@@ -257,7 +259,7 @@ describe('NotifyServer', () => {
     const badToken = await fetch(server.askUrl!, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: 'wrong', sessionId: 's', question: 'Q' }),
+      body: JSON.stringify({ token: 'wrong', sessionId: 's', task: 'T', background: 'B', question: 'Q' }),
     });
     expect(badToken.status).toBe(401);
 
@@ -276,7 +278,7 @@ describe('NotifyServer', () => {
     const response = await fetch(`${server.url!.replace('/notify', '')}/ask`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: 'test-token', sessionId: 's', question: 'Q' }),
+      body: JSON.stringify({ token: 'test-token', sessionId: 's', task: 'T', background: 'B', question: 'Q' }),
     });
     expect(response.status).toBe(404);
   });
@@ -301,6 +303,8 @@ describe('NotifyServer', () => {
       body: JSON.stringify({
         token: 'test-token',
         sessionId: 'session-1',
+        task: 'T',
+        summary: 'S',
         plan: '1. inspect\n2. change',
       }),
     });
@@ -332,6 +336,8 @@ describe('NotifyServer', () => {
       body: JSON.stringify({
         token: 'test-token',
         sessionId: 'session-1',
+        task: 'T',
+        summary: 'S',
         plan: 'Wait for approval',
       }),
     });
@@ -368,6 +374,8 @@ describe('NotifyServer', () => {
       body: JSON.stringify({
         token: 'test-token',
         sessionId: 'session-1',
+        task: 'T',
+        background: 'B',
         question: 'Still waiting?',
       }),
     });
@@ -407,6 +415,8 @@ describe('NotifyServer', () => {
       body: JSON.stringify({
         token: 'test-token',
         sessionId: 'session-1',
+        task: 'T',
+        summary: 'S',
         plan: 'Cancelled plan',
       }),
     });
@@ -443,7 +453,7 @@ describe('NotifyServer', () => {
     const request = fetch(server.planUrl!, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: 'test-token', sessionId: 'session-1', plan: 'Plan' }),
+      body: JSON.stringify({ token: 'test-token', sessionId: 'session-1', task: 'T', summary: 'S', plan: 'Plan' }),
       signal: controller.signal,
     });
     await vi.waitFor(() => expect(plan).toHaveBeenCalledOnce());

@@ -1,11 +1,15 @@
 import { localizedCard, type CardLocale } from './i18n.js';
 import { body, button, clip, form, header, input as textInput, md, note, select } from './kit.js';
+import { projectName, reminderLine, type TaskContext } from './task-context.js';
 
 export type QuestionKind = 'single' | 'multi' | 'text';
 
 export interface QuestionCardInput {
   id: string;
   kind: QuestionKind;
+  task: TaskContext;
+  /** What came up that makes the question necessary. */
+  background?: string;
   question: string;
   options?: string[];
   placeholder?: string;
@@ -34,7 +38,7 @@ export function renderQuestionCard(input: QuestionCardInput): object {
   const variant = (locale: CardLocale) => {
     const zh = locale === 'zh_cn';
     const question = [
-      input.question,
+      input.background ? `**${input.question}**` : input.question,
       ...(spellOut ? ['', ...options.map((option, index) => `${index + 1}. ${option}`)] : []),
     ].join('\n');
     const tapToAnswer = input.kind === 'single' && options.length <= MAX_CHOICE_BUTTONS;
@@ -47,14 +51,17 @@ export function renderQuestionCard(input: QuestionCardInput): object {
           options: labels.map((label, index) => [`option-${index}`, label] as const),
         });
     return {
-      summary: clip(`${zh ? '等你回答' : 'Needs an answer'} · ${input.question.replaceAll(/\s+/gu, ' ')}`, 80),
+      summary: clip(`${projectName(input.task)} · ${zh ? '等你回答' : 'Needs an answer'} · ${input.question.replaceAll(/\s+/gu, ' ')}`, 80),
       header: header(
         input.kind === 'text'
           ? zh ? '请你回答' : 'Your answer?'
           : zh ? '请你选择' : 'Your choice?',
         'orange',
+        projectName(input.task),
       ),
       body: body(
+        ...reminderLine(input.task, locale),
+        ...(input.background ? [md(input.background)] : []),
         md(question),
         ...(tapToAnswer
           ? labels.map((label, index) =>

@@ -2,12 +2,14 @@ import type { ApprovalOption } from '../adapters/types.js';
 import { redactSecrets, truncateUtf8Safe } from '../config/security.js';
 import { localizedCard, type CardLocale } from './i18n.js';
 import { body, button, fold, header, inlineCode, md } from './kit.js';
+import { lastRemark, projectName, reminderLine, type TaskContext } from './task-context.js';
 import { toolGlance, toolPurpose, toolVerb } from './tool-text.js';
 
 export interface ApprovalCardInput {
   id: string;
+  task: TaskContext;
   toolName: string;
-  reason: string | undefined;
+  reason?: string | undefined;
   toolInput?: unknown;
   options: readonly ApprovalOption[];
   actionScope?: string;
@@ -35,14 +37,16 @@ export function renderApprovalCard(input: ApprovalCardInput): object {
     const verb = toolVerb(input.toolName, locale);
     const known = verb !== input.toolName;
     return {
-      summary: `${zh ? '等你确认' : 'Needs approval'} · ${toolGlance(input.toolName, input.toolInput, locale)}`,
+      summary: `${projectName(input.task)} · ${zh ? '等你确认' : 'Needs approval'} · ${toolGlance(input.toolName, input.toolInput, locale)}`,
       header: header(
         zh
           ? known ? `允许${verb}？` : `允许使用 ${verb}？`
           : known ? `Allow “${verb}”?` : `Allow ${verb}?`,
         'orange',
+        projectName(input.task),
       ),
       body: body(
+        ...reminderLine(input.task, locale),
         ...details(input, locale),
         ...(allow ? [button(zh ? '允许' : 'Allow', decide('allow'), { type: 'primary' })] : []),
         ...(reject ? [button(zh ? '拒绝' : 'Reject', decide('reject'))] : []),
@@ -70,7 +74,7 @@ export function renderApprovalCard(input: ApprovalCardInput): object {
 function details(input: ApprovalCardInput, locale: CardLocale): object[] {
   const zh = locale === 'zh_cn';
   const purpose = toolPurpose(input.toolInput);
-  const lines = [purpose, input.reason ? safeText(input.reason, 2048, locale) : undefined]
+  const lines = [purpose ?? lastRemark(input.task), input.reason ? safeText(input.reason, 2048, locale) : undefined]
     .filter((line): line is string => Boolean(line));
   if (input.toolInput === undefined) {
     return [md([...lines, zh ? '具体内容见上面的进度卡。' : 'See the progress card above for details.'].join('\n'))];

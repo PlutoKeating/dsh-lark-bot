@@ -2,7 +2,13 @@ import type { SteerInput, SteerReceipt } from '../adapters/types.js';
 
 export interface ActiveRunHandle {
   runId: string;
-  workspaceCwd?: string;
+  workspaceCwd: string;
+  /** The message that started this run. */
+  request?: string;
+  /** What the agent last said it is working on. */
+  doing?: string;
+  /** The last message the agent wrote in this run. */
+  lastSaid?(): string | undefined;
   /** Native session once the runtime reported it. */
   sessionId?(): string | undefined;
   /** Everyone whose messages this run is working on; '' for an unknown sender. */

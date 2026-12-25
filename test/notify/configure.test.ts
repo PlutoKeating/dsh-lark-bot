@@ -8,6 +8,7 @@ import { PermissionControl } from '../../src/bot/permission-control.js';
 import { PermissionPolicyStore, type PermissionPolicy } from '../../src/bot/permission-policy-store.js';
 import { PlanApprovalRegistry } from '../../src/bot/plan-approvals.js';
 import { RoleStore } from '../../src/bot/role-store.js';
+import { RunningTasks } from '../../src/bot/running-tasks.js';
 import { RunPolicyStore } from '../../src/bot/run-policy.js';
 import { ScopeDirectory } from '../../src/bridge/scope-directory.js';
 import type { CommandContext } from '../../src/commands/index.js';
@@ -43,7 +44,7 @@ async function setup(policy: PermissionPolicy) {
   const workspaces = new WorkspaceStore(':memory:');
   workspaces.setCwd(SCOPE, '/tmp/project');
   const handler = buildConfigureHandler({
-    sessions, scopeDirectory, approvals, permissionPolicies: store, activeRuns, channel, applyModel,
+    sessions, tasks: new RunningTasks(activeRuns, sessions), scopeDirectory, approvals, permissionPolicies: store, activeRuns, channel, applyModel,
     actorForSession: () => 'starter',
     commandContext: (scope, senderId) => {
       senders.push(senderId);

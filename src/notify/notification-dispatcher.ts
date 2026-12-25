@@ -1,6 +1,8 @@
 import type { ScopeDirectory } from '../bridge/scope-directory.js';
 import type { SendOptions } from '../bridge/send-options.js';
 import { bilingualMarkdown } from '../card/i18n.js';
+import { lastRemark, projectName, taskReminder, type TaskContext } from '../card/task-context.js';
+import { toolVerb } from '../card/tool-text.js';
 import type { NotificationEvent, NotificationPreference, NotificationPreferenceStore } from '../bot/notification-preference-store.js';
 import type { OutboundSinkRegistry } from './sinks/registry.js';
 import { log } from '../core/logger.js';
@@ -34,7 +36,7 @@ export class NotificationDispatcher {
    * when the scope preference lists extra channels, fan out to those sinks.
    * Returns `false` when the event is disabled or no Feishu destination exists.
    */
-  async notify(scope: string, event: NotificationEvent, detail?: string): Promise<boolean> {
+  async notify(scope: string, event: Exclude<NotificationEvent, 'urgent'>, task: TaskContext, waitingFor?: string): Promise<boolean> {
     const preference = this.deps.preferences.resolve(scope, this.defaultPreference);
     if (!preference?.events.includes(event)) return false;
     const destination = preference.target
@@ -44,9 +46,9 @@ export class NotificationDispatcher {
       log.warn('notification', 'target-unavailable', { scope, target: preference.target });
       return false;
     }
-    const title = titleForEvent(event);
+    const title = titleForEvent(event, task, waitingFor);
     try {
-      await this.deps.send(destination.chatId, renderFeishuBody(title, scope, detail), {
+      await this.deps.send(destination.chatId, bilingualMarkdown(title.zh, title.en), {
         ...(destination.threadId ? { threadId: destination.threadId } : {}),
         ...(destination.messageId ? { replyTo: destination.messageId } : {}),
         ...(preference.mentionUserIds.length > 0
@@ -58,7 +60,7 @@ export class NotificationDispatcher {
       return false;
     }
     if (preference.sinks.length > 0) {
-      await this.broadcastSinks(preference.sinks, scope, event, title, detail);
+      await this.broadcastSinks(preference.sinks, scope, event, title);
     }
     return true;
   }
@@ -70,7 +72,7 @@ export class NotificationDispatcher {
    * proactive Feishu reminders. When the scope preference explicitly enables
    * the `urgent` event it is also sent to Feishu.
    */
-  async notifyUrgent(scope: string, title: BilingualTitle, detail?: string): Promise<void> {
+  async notifyUrgent(scope: string, title: BilingualTitle): Promise<void> {
     const channels = this.deps.sinks?.enabledChannels() ?? [];
     if (channels.length > 0) {
       await this.broadcastSinks(
@@ -78,7 +80,6 @@ export class NotificationDispatcher {
         scope,
         'urgent',
         title,
-        detail,
       );
     }
     const preference = this.deps.preferences.resolve(scope, this.defaultPreference);
@@ -88,7 +89,7 @@ export class NotificationDispatcher {
       : this.deps.scopeDirectory.resolve(scope);
     if (!destination) return;
     try {
-      await this.deps.send(destination.chatId, renderFeishuBody(title, scope, detail), {
+      await this.deps.send(destination.chatId, bilingualMarkdown(title.zh, title.en), {
         ...(destination.threadId ? { threadId: destination.threadId } : {}),
         ...(destination.messageId ? { replyTo: destination.messageId } : {}),
       });
@@ -97,10 +98,10 @@ export class NotificationDispatcher {
     }
   }
 
-  scheduleApprovalReminder(scope: string, toolName: string): () => void {
+  scheduleApprovalReminder(scope: string, toolName: string, task: TaskContext): () => void {
     const preference = this.deps.preferences.resolve(scope, this.defaultPreference);
     if (!preference?.events.includes('approval')) return () => undefined;
-    const timer = setTimeout(() => { void this.notify(scope, 'approval', `tool \`${toolName}\``); }, preference.approvalReminderMs);
+    const timer = setTimeout(() => { void this.notify(scope, 'approval', task, toolName); }, preference.approvalReminderMs);
     timer.unref?.();
     return () => clearTimeout(timer);
   }
@@ -110,15 +111,12 @@ export class NotificationDispatcher {
     scope: string,
     event: NotificationEvent,
     title: BilingualTitle,
-    detail?: string,
   ): Promise<void> {
     if (!this.deps.sinks || channelIds.length === 0) return;
     try {
       const outcome = await this.deps.sinks.broadcast(channelIds, {
-        scope,
         event,
         title,
-        ...(detail === undefined ? {} : { detail }),
       });
       if (outcome.failures.length > 0) {
         log.warn('notification', 'sink-failures', { scope, event, failures: outcome.failures });
@@ -130,24 +128,29 @@ export class NotificationDispatcher {
   }
 }
 
-function titleForEvent(event: NotificationEvent): BilingualTitle {
+/** Says which project and task it is about: the reader may have several of them and this may arrive elsewhere. */
+function titleForEvent(event: Exclude<NotificationEvent, 'urgent'>, task: TaskContext, toolName?: string): BilingualTitle {
+  const project = projectName(task);
+  const lines = (headline: string, locale: 'zh_cn' | 'en_us', remark?: string): string =>
+    [headline, taskReminder(task, locale), remark].filter(Boolean).join('\n');
+  const remark = lastRemark(task);
   switch (event) {
     case 'completed':
-      return { zh: '✅ 任务已完成', en: '✅ Task completed' };
+      return {
+        zh: lines(`✅ **${project}** 做完了`, 'zh_cn', remark && `结果：${remark}`),
+        en: lines(`✅ **${project}** is done`, 'en_us', remark && `Result: ${remark}`),
+      };
     case 'failed':
-      return { zh: '⚠️ 任务执行失败', en: '⚠️ Task failed' };
+      return {
+        zh: lines(`⚠️ **${project}** 没做完，出错了`, 'zh_cn', remark && `停在：${remark}`),
+        en: lines(`⚠️ **${project}** stopped with an error`, 'en_us', remark && `Got to: ${remark}`),
+      };
     case 'approval':
-      return { zh: '⏳ 任务仍在等待操作审批', en: '⏳ Task is still waiting for tool approval' };
-    case 'urgent':
-      return { zh: '🔴 突发 / 故障', en: '🔴 Urgent / fault' };
+      return {
+        zh: lines(`⏳ **${project}** 还在等你允许${toolName ? `：${toolVerb(toolName, 'zh_cn')}` : ''}`, 'zh_cn'),
+        en: lines(`⏳ **${project}** is still waiting for your approval${toolName ? `: ${toolVerb(toolName, 'en_us')}` : ''}`, 'en_us'),
+      };
   }
-}
-
-function renderFeishuBody(title: BilingualTitle, scope: string, detail?: string): string {
-  return bilingualMarkdown(
-    `${title.zh}（scope \`${scope}\`）${detail ? `：${detail}` : ''}`,
-    `${title.en} (scope \`${scope}\`)${detail ? `: ${detail}` : ''}`,
-  );
 }
 
 function clonePreference(preference: NotificationPreference | undefined): NotificationPreference | undefined {

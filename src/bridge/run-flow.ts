@@ -7,13 +7,16 @@ import type {
   UserQuestionAnswer,
   UserQuestionRequest,
 } from '../adapters/types.js';
-import type { ActiveRuns } from '../bot/active-runs.js';
+import type { ActiveRunHandle, ActiveRuns } from '../bot/active-runs.js';
+import { taskOf } from '../bot/running-tasks.js';
+import { lastRemark, type TaskContext } from '../card/task-context.js';
 import { ApprovalRegistry } from '../bot/approvals.js';
 import type { DensityStore } from '../bot/density-store.js';
 import type { RunPolicyStore } from '../bot/run-policy.js';
 import type { QuestionRegistry } from '../bot/questions.js';
 import type { PlanApprovalRegistry } from '../bot/plan-approvals.js';
 import { bilingualMarkdown } from '../card/i18n.js';
+import { deniedNotice } from '../card/denied-notice.js';
 import { renderApprovalCard } from '../card/approval-card.js';
 import {
   approvalSettledText,
@@ -38,7 +41,6 @@ import type { QuestionCardInput } from '../card/question-card.js';
 import type { SendOptions } from './send-options.js';
 import type { PermissionPolicyStore } from '../bot/permission-policy-store.js';
 import type { ExecutionMode } from '../bot/execution-mode-store.js';
-import { permissionPolicyDenial, policyDenialText } from '../policy/tool-policy.js';
 import { renderChannelContext, type ChannelContext } from './channel-context.js';
 
 export interface RunFlowInput {
@@ -63,7 +65,7 @@ export interface RunFlowInput {
   maxConcurrency?: number;
   approvals?: ApprovalRegistry;
   permissionPolicies?: PermissionPolicyStore;
-  onApprovalWaiting?: (scope: string, toolName: string) => () => void;
+  onApprovalWaiting?: (scope: string, toolName: string, task: TaskContext) => () => void;
   questions?: QuestionRegistry;
   plans?: PlanApprovalRegistry;
   densityStore?: DensityStore;
@@ -94,7 +96,7 @@ export interface RunFlowInput {
   /** Quote the user's message only on the first output (private chats). */
   quoteOnce?: boolean;
   /** Called once the run can be steered. */
-  onStarted?: () => void;
+  onStarted?: (run: ActiveRunHandle) => void;
   /** Visible member identity when the group uses member-isolated scopes. */
   scopeOwner?: string;
   /** Trusted peer identities available for an explicit lark_notify handoff. */
@@ -263,7 +265,7 @@ function runOptions(
           },
         }
       : {}),
-    ...humanInputHandlers(input, runId, replyOptions),
+    ...humanInputHandlers(input, runId, workspaceCwd, replyOptions),
   };
 }
 
@@ -284,9 +286,14 @@ export async function presentFollowUp(
 function humanInputHandlers(
   input: RunFlowInput,
   runId: string,
+  workspaceCwd: string,
   sendOptions: SendOptions,
 ): Pick<AgentRunOptions, 'onApprovalRequest' | 'onUserQuestion'> {
-  const shared = { channel: input.channel, chatId: input.chatId, scope: input.scope, ownerSessionId: runId, sendOptions };
+  const task = (): TaskContext => {
+    const run = input.activeRuns.list(input.scope).find((candidate) => candidate.runId === runId);
+    return run ? taskOf(run) : { cwd: workspaceCwd };
+  };
+  const shared = { channel: input.channel, chatId: input.chatId, scope: input.scope, task, ownerSessionId: runId, sendOptions };
   return {
     ...(input.approvals
       ? {
@@ -305,10 +312,13 @@ function humanInputHandlers(
 }
 
 async function answerUserQuestions(
-  input: Parameters<typeof questionHandlerFor>[0],
+  input: Parameters<typeof questionHandlerFor>[0] & { task: () => TaskContext },
   request: UserQuestionRequest,
 ): Promise<UserQuestionAnswer[] | undefined> {
   const ask = questionHandlerFor(input);
+  // dsh's own question tool has no field for it; what the agent wrote before asking is the background.
+  const task = input.task();
+  const background = lastRemark(task);
   const answers: UserQuestionAnswer[] = [];
   for (const question of request.questions) {
     const labels = question.options.map((option) => option.label);
@@ -317,6 +327,8 @@ async function answerUserQuestions(
       .map((option) => `- **${option.label}**：${option.description!}`);
     const reply = await ask({
       id: question.id,
+      task,
+      ...(background === undefined ? {} : { background }),
       kind: labels.length === 0 ? 'text' : question.multiSelect ? 'multi' : 'single',
       question: [question.question, ...details].join('\n'),
       ...(labels.length === 0 ? {} : { options: labels }),
@@ -349,15 +361,18 @@ async function followRun(
   let outcome: RunOutcome = 'done';
   let failure: string | undefined;
 
-  input.activeRuns.set(input.scope, {
+  const handle: ActiveRunHandle = {
     runId,
     workspaceCwd,
+    ...(input.messages[0] ? { request: input.messages[0] } : {}),
+    lastSaid: () => presenter.lastSaid,
     sessionId: () => activeSessionId,
     stop: run.stop,
     ...(input.speakers ? { speakers: input.speakers } : {}),
     ...(run.steer ? { steer: run.steer } : {}),
-  });
-  input.onStarted?.();
+  };
+  input.activeRuns.set(input.scope, handle);
+  input.onStarted?.(handle);
   const presenter = new RunPresenter({
     channel: input.channel,
     chatId: input.chatId,
@@ -607,24 +622,21 @@ export function approvalHandlerFor(
     } & CardUpdater;
     chatId: string;
     scope: string;
+    task: () => TaskContext;
     ownerSessionId?: string;
     sendOptions?: SendOptions;
     permissionPolicies?: PermissionPolicyStore;
-    onApprovalWaiting?: (scope: string, toolName: string) => () => void;
+    onApprovalWaiting?: (scope: string, toolName: string, task: TaskContext) => () => void;
   },
 ): (request: ApprovalRequest) => Promise<ApprovalOutcome> {
   return async (request) => {
     const policy = input.permissionPolicies?.get(input.scope) ?? 'ask';
     if (policy === 'allow' || policy === 'bypass') return 'allowed-once';
     if (policy === 'deny') {
-      const denial = permissionPolicyDenial(input.scope, request.toolName);
       try {
         await input.channel.sendMarkdown(
           input.chatId,
-          bilingualMarkdown(
-            `⛔ **权限策略拒绝**\n\n\`\`\`text\n${policyDenialText(denial)}\n\`\`\``,
-            `⛔ **Permission policy denial**\n\n\`\`\`text\n${policyDenialText(denial)}\n\`\`\``,
-          ),
+          deniedNotice(input.task(), request.toolName, request.toolInput),
           input.sendOptions,
         );
       } catch (error) {
@@ -633,6 +645,7 @@ export function approvalHandlerFor(
       return 'rejected';
     }
     if (!input.approvals) return 'cancelled';
+    const task = input.task();
     const cardRequest: ApprovalRequest = {
       ...request,
       id: `approval-${randomUUID().replaceAll('-', '')}`,
@@ -645,6 +658,7 @@ export function approvalHandlerFor(
         input.chatId,
         renderApprovalCard({
           id: cardRequest.id,
+          task,
           toolName: cardRequest.toolName,
           reason: cardRequest.reason,
           ...(cardRequest.toolInput === undefined ? {} : { toolInput: cardRequest.toolInput }),
@@ -658,7 +672,7 @@ export function approvalHandlerFor(
       input.approvals.cancel(input.scope, cardRequest.id);
       return 'cancelled';
     }
-    const cancelReminder = input.onApprovalWaiting?.(input.scope, cardRequest.toolName);
+    const cancelReminder = input.onApprovalWaiting?.(input.scope, cardRequest.toolName, task);
     let outcome: ApprovalOutcome;
     try {
       outcome = await promise;
