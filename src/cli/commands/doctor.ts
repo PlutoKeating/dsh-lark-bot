@@ -1,8 +1,8 @@
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { createLarkChannel } from '@larksuite/channel';
 import { buildAgentAdapter } from '../../adapters/index.js';
 import { ScopeDirectory } from '../../bridge/scope-directory.js';
+import { openLarkChannel } from '../../bridge/sdk-channel.js';
 import { ownPackageInfo } from '../../adapters/dsh/own-package.js';
 import { resolveSdkLaunch } from '../../adapters/dsh/sdk-runtime.js';
 import { resolveDshHome } from '../../config/dsh-runtime.js';
@@ -275,7 +275,7 @@ async function probeGroupHistoryAccess(input: {
   tenant: 'feishu' | 'lark';
   chatId: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  const channel = createLarkChannel({
+  const channel = openLarkChannel({
     appId: input.appId,
     appSecret: input.appSecret,
     domain:
