@@ -52,6 +52,7 @@ import {
   type GroupHistorySource,
 } from './group-message-poller.js';
 import type { ScopeDirectory } from './scope-directory.js';
+import { createSdkLogger } from './sdk-logger.js';
 import { isolatedScope, memberOwnerForScope } from './scope-isolation.js';
 import { ReconnectNotifier } from './reconnect-notifier.js';
 import type { BotHandoffGuard } from '../bot/handoff-guard.js';
@@ -203,6 +204,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     domain:
       deps.tenant === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn',
     source: 'dsh-lark-bot',
+    logger: createSdkLogger(),
     policy: {
       ...accessPolicy(),
       // Reply-to-question messages in groups intentionally do not require an

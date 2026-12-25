@@ -32,6 +32,7 @@ import type { RuntimeEnv } from '../config/env.js';
 import { restartInstalledProfileService } from '../service/integration.js';
 import { ConfigStore, type ProfileConfig } from '../config/profile-store.js';
 import { isEventFresh } from '../config/security.js';
+import { createSdkLogger } from '../bridge/sdk-logger.js';
 import { log } from '../core/logger.js';
 import {
   parseGuardianCommand,
@@ -552,6 +553,7 @@ export class GuardianService {
       domain:
         config.tenant === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn',
       source: 'dsh-lark-bot-guardian',
+      logger: createSdkLogger(),
       policy: {
         dmMode: config.access.allowedUsers.length ? 'allowlist' : 'open',
         requireMention: true,

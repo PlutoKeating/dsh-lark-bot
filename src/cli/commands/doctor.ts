@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { createLarkChannel } from '@larksuite/channel';
 import { buildAgentAdapter } from '../../adapters/index.js';
 import { ScopeDirectory } from '../../bridge/scope-directory.js';
+import { createSdkLogger } from '../../bridge/sdk-logger.js';
 import { ownPackageInfo } from '../../adapters/dsh/own-package.js';
 import { resolveSdkLaunch } from '../../adapters/dsh/sdk-runtime.js';
 import { resolveDshHome } from '../../config/dsh-runtime.js';
@@ -283,6 +284,7 @@ async function probeGroupHistoryAccess(input: {
         ? 'https://open.larksuite.com'
         : 'https://open.feishu.cn',
     source: 'dsh-lark-bot-doctor',
+    logger: createSdkLogger(),
   });
   const response = await channel.rawClient.im.message.list({
     params: {

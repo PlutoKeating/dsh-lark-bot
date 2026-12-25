@@ -1,0 +1,60 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Writable } from 'node:stream';
+import { createLarkChannel } from '@larksuite/channel';
+import { describe, expect, it } from 'vitest';
+import { createSdkLogger } from '../../src/bridge/sdk-logger.js';
+import { createLogger } from '../../src/core/logger.js';
+
+const SECRET = 'secretvalue0123456789';
+const TOKEN = 't-tokenvalue0123456789';
+
+function capture() {
+  let text = '';
+  const output = new Writable({
+    write(chunk, _encoding, done) {
+      text += String(chunk);
+      done();
+    },
+  });
+  return { logger: createSdkLogger(createLogger(output)), text: () => text };
+}
+
+async function failingRequest(domain: string) {
+  const { logger, text } = capture();
+  const channel = createLarkChannel({ appId: 'cli_test', appSecret: SECRET, domain, logger });
+  await channel.rawClient
+    .request({ method: 'GET', url: '/open-apis/im/v1/chats', params: { page_token: 'pagevalue' } })
+    .catch(() => undefined);
+  return text();
+}
+
+describe('createSdkLogger', () => {
+  it('keeps the App Secret out of the log when the token request cannot connect', async () => {
+    const text = await failingRequest('http://127.0.0.1:1');
+    expect(text).toContain('ECONNREFUSED');
+    expect(text).toContain('/open-apis/auth/v3/tenant_access_token/internal');
+    expect(text).not.toContain(SECRET);
+  });
+
+  it('keeps the access token out of the log and shows why Feishu refused', async () => {
+    const server = createServer((request, response) => {
+      response.setHeader('content-type', 'application/json');
+      if (request.url?.includes('tenant_access_token')) {
+        response.end(JSON.stringify({ code: 0, tenant_access_token: TOKEN, expire: 7200 }));
+        return;
+      }
+      response.statusCode = 400;
+      response.end(JSON.stringify({ code: 99991672, msg: 'Access denied' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const text = await failingRequest(`http://127.0.0.1:${String(port)}`);
+    server.close();
+    expect(text).toContain('99991672');
+    expect(text).toContain('Access denied');
+    expect(text).not.toContain(TOKEN);
+    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain('pagevalue');
+  });
+});
